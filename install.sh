@@ -25,27 +25,14 @@ LOG=.venv/pip.log                                   # pip's warnings, shown only
 "$VPY" -m pip install --quiet --upgrade pip 2>"$LOG" &&
     "$VPY" -m pip install --quiet -e . 2>>"$LOG" || { cat "$LOG"; echo "Installing failed (the messages above say why)."; exit 1; }
 
-say "Making your private home (~/.vaultone)"
-"$VPY" -m harness init
-
-say "Checking Ollama (runs the AI model)"
-if ! command -v ollama >/dev/null 2>&1; then
-    echo "Ollama is not installed: see https://ollama.com/download, then run this again to finish."
-    exit 1
-fi
-MODEL=$("$VPY" -c "import yaml; d = yaml.safe_load(open('models.yaml', encoding='utf-8')); print(d['models'][d['default']]['model'])")
-if ollama list | grep -qF "$MODEL"; then
-    echo "$MODEL is already downloaded"
-else
-    echo "The default model is $MODEL (about 36 GB; it needs a GPU with 24 GB+ or lots of RAM)."
-    echo "A smaller one works too: put its name in models.yaml under 'model:' and run this again."
-    printf 'Download %s now? [Y/n] ' "$MODEL"; read -r ans || ans=n
-    case "$ans" in [nN]*) ;; *) ollama pull "$MODEL" ;; esac
-fi
+say "Setting up: your model, what the agent may do, and your own context"
+"$VPY" -m harness setup || { echo "Setup failed (see above). Run it again with: ./run.sh setup"; exit 1; }
 
 say "Done"
 cat <<'EOF'
   ./run.sh                chat in this terminal
+  ./run.sh setup          change the model or your context again
+  ./run.sh permissions    see or change what the agent may do without asking
   ./run.sh serve          the phone app (needs Tailscale; see docs/GATEWAY.md)
   ./run.sh serve --show-token   the login code for your phone
   ./run.sh media          what the video studio still needs (docs/SETUP-MEDIA.md)

@@ -160,6 +160,12 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("action", choices=["list", "test"])
     m.add_argument("--only", help="test a single model (even if disabled)")
     sub.add_parser("init", help="create the private home from templates/ (never overwrites)")
+    st = sub.add_parser("setup", help="first-run setup: model, API key, permissions, your context (asks; --yes for defaults)")
+    for f in ("provider", "model", "base-url", "key-env", "api-key", "permissions", "about", "style", "folder"):
+        st.add_argument(f"--{f}")
+    st.add_argument("--yes", action="store_true", help="take every default, ask nothing")
+    pm = sub.add_parser("permissions", help="show or change what agents may do: show | preset NAME | set TOOL GLOB do|ask|never")
+    pm.add_argument("rest", nargs="*")
     g = sub.add_parser("serve", help="phone gateway: web UI on 127.0.0.1 + your Tailscale IP")
     g.add_argument("--port", type=int, default=8765, help="port (default: 8765)")
     g.add_argument("--bind", action="append", help="address to listen on (repeatable; loopback or Tailscale only)")
@@ -187,6 +193,14 @@ def main(argv: list[str] | None = None) -> int:
             con.print(f"  {'[green]created[/]' if what == 'created' else '[dim]kept   [/]'} {rel}")
         con.print(f"home: {home}  — edit SOUL.md, USER.md, AGENTS.md and DELEGATION.md there.")
         return 0
+    if args.cmd in ("setup", "permissions"):
+        from . import setup as su
+        from .instructions import vaultone_home
+        home = os.path.realpath(os.path.expanduser(args.home or vaultone_home()))
+        if args.cmd == "permissions":
+            return su.permissions(home, args.rest)
+        return su.setup(home, {k: getattr(args, k) for k in ("provider", "model", "base_url", "key_env", "api_key",
+                                                              "permissions", "about", "style", "folder", "yes")})
     if args.cmd == "models":
         return cmd_models(args)
     if args.cmd == "serve":

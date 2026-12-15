@@ -14,7 +14,9 @@ has been run on Windows 11 with one 16 GB NVIDIA GPU (RTX 5070 Ti) and 64 GB RAM
 against `DELEGATION.md`, a plain list of `Do`, `Ask` and `Never` rules
 (`tool: glob`). The strictest match wins, anything unmatched is Ask, any error
 is Never. No language model takes part in the decision, so a jailbroken or
-uncensored model cannot talk its way past it. It was red-teamed against an
+uncensored model cannot talk its way past it. **The rules are yours:** loosen or tighten
+them at any time, by hand or with `harness permissions` (presets `cautious`,
+`balanced`, `autonomous`, or one rule at a time). Agents can never edit them. It was red-teamed against an
 abliterated model: see `docs/security/`.
 
 **Persistent agents.** An agent is one markdown file: model, tools,
@@ -59,7 +61,7 @@ Checked in December 2026 against the projects' own descriptions.
 | Automatic AI-tell QA with retakes | yes | no | no | no |
 
 What it does not have yet: chat-app channels (WhatsApp, Telegram), a
-one-line installer or Docker image, and testing of the video pipeline on Linux
+Docker image, and testing of the video pipeline on Linux
 or on GPUs other than one 16 GB card.
 
 ## Models and licenses
@@ -97,35 +99,58 @@ files from a repository.
 
 ## Quick start
 
-You need [Python 3.12+](https://www.python.org/downloads/),
-[Ollama](https://ollama.com/download) and git (or use **Code -> Download ZIP** above). Then:
+You need [Python 3.12+](https://www.python.org/downloads/) and git (or use **Code -> Download ZIP** above),
+plus either [Ollama](https://ollama.com/download) for a local model or an API key (OpenAI, Anthropic,
+OpenRouter, or any OpenAI-compatible server such as LM Studio, vLLM or llama.cpp).
 
 ```
 git clone <this repo's URL, from the green Code button>
 cd vaultone-agent
-install.cmd                    # Windows   (Linux/macOS: ./install.sh)
+install.cmd                    # Windows   (Linux/macOS: ./install.sh; Ubuntu/Debian: apt install python3-venv first)
 run.cmd                        # start chatting   (Linux/macOS: ./run.sh)
 ```
 
-The installer:
+The installer sets up Python, then `harness setup` asks five things, each with a default you can take with Enter:
 
-- **Windows:** double-click `install.cmd` (or run it as above).
-- **Linux / macOS:** `./install.sh` (Ubuntu/Debian: `sudo apt install python3-venv` first).
+1. **Your model:** a local Ollama model (it lists what you have and offers to download one), any
+   OpenAI-compatible server or API, or Anthropic. A key is saved in your private home, where the permission
+   gate stops any agent from reading it.
+2. **How much the agent may do on its own:** `cautious` (asks before any change, the default), `balanced` (edits
+   and web reading on its own) or `autonomous` (asks for nothing outside its Never list).
+3. **About you,** 4. **how it should work and talk,** 5. **the folder it works in** (your project). This is your
+   own context, and you can add more any time (below).
 
-It sets everything up, offers to download the default model
-(`qwen4:35b-a3b-q4_K_M`, 36 GB: it sees images and calls tools well), and is
-safe to run again. Any model that supports tool calls works: set it in
-`models.yaml`. Afterwards:
+Run `run.cmd setup` again to change any of it. `run.cmd setup --yes` takes every default, for scripts.
+
+### Make it yours
+
+Everything about you lives in your private home, `~/.vaultone`, never in this repo:
+
+| File | What it does |
+|---|---|
+| `USER.md` | who you are and what you want help with |
+| `SOUL.md` | how the agent behaves and talks |
+| `AGENTS.md` | standing instructions (a project's own `AGENTS.md` is read too) |
+| `DELEGATION.md` | what it may do without asking: edit it, or use `harness permissions` |
+| `skills/` | your own skills (a folder with a `SKILL.md`), loaded when relevant |
+| `mcp.json` | MCP servers to plug in your own tools and data |
+| `models.yaml` | your models; add as many as you like |
 
 ```
-run.cmd                        # chat in the terminal          (Linux/macOS: ./run.sh)
+run.cmd permissions                          # show the rules
+run.cmd permissions preset balanced          # cautious | balanced | autonomous
+run.cmd permissions set bash "*" do          # let it run commands...
+run.cmd permissions set bash "rm *" ask      # ...but ask before deleting (the strictest match wins)
+```
+
+More:
+
+```
 run.cmd serve                  # the phone app (docs/GATEWAY.md)
 run.cmd serve --show-token     # the login code for your phone
+run.cmd wake                   # persistent agent: runs the jobs in ~/.vaultone/schedule.yaml
 run.cmd media                  # what the video studio still needs (docs/SETUP-MEDIA.md)
 ```
-
-Your settings live in `~/.vaultone`: `SOUL.md` (who the agent is), `USER.md`
-(about you), `AGENTS.md` and `DELEGATION.md` (what it may do without asking).
 
 **By hand**, or with llama.cpp's `llama-server` instead of Ollama:
 
@@ -134,7 +159,7 @@ python -m venv .venv
 .venv\Scripts\activate             # Linux: source .venv/bin/activate
 pip install -e .
 ollama pull qwen4:35b-a3b-q4_K_M
-python -m harness init           # copy templates into ~/.vaultone (never overwrites)
+python -m harness setup          # model, permissions, your context (--yes for defaults)
 python -m harness models test    # capability table for every enabled model
 python -m harness                # REPL  (--home DIR, --workspace DIR, --model NAME, --mode chat|agent)
 python -m harness serve          # phone gateway on 127.0.0.1 + Tailscale (docs/GATEWAY.md)

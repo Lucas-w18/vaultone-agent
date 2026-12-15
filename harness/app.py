@@ -81,7 +81,9 @@ class Project:
            models_path: str | None = None) -> "Project":
         home = os.path.realpath(os.path.expanduser(home or vaultone_home()))
         os.makedirs(home, exist_ok=True)
-        ws = os.path.realpath(os.path.expanduser(workspace or os.path.join(home, "workspace")))
+        from .setup import load_keys, workspace_for   # noqa: PLC0415
+        load_keys(home)                                # <home>/.env from `harness setup`
+        ws = os.path.realpath(os.path.expanduser(workspace or workspace_for(home) or os.path.join(home, "workspace")))
         os.makedirs(ws, exist_ok=True)
         if not models_path:
             personal = os.path.join(home, "models.yaml")

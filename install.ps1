@@ -34,27 +34,15 @@ $log = ".venv\pip.log"                                 # pip's warnings, shown o
 & $vpy -m pip install --quiet -e . 2>> $log
 if ($LASTEXITCODE) { Get-Content $log; Stop-Setup "Installing failed (the messages above say why)." }
 
-Say "Making your private home (~\.vaultone)"
-& $vpy -m harness init
-if ($LASTEXITCODE) { Stop-Setup "Setup of ~\.vaultone failed (see the error above)." }
-
-Say "Checking Ollama (runs the AI model)"
-if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) {
-    Stop-Setup ("Ollama is not installed. Get it from https://ollama.com/download " +
-                "or run: winget install Ollama.Ollama`nThen run this again to finish.")
-}
-$model = & $vpy -c "import yaml; d = yaml.safe_load(open('models.yaml', encoding='utf-8')); print(d['models'][d['default']]['model'])"
-if ((ollama list) -match [regex]::Escape($model)) {
-    Write-Host "$model is already downloaded"
-} else {
-    Write-Host "The default model is $model (about 36 GB; it needs a GPU with 24 GB+ or lots of RAM)."
-    Write-Host "A smaller one works too: put its name in models.yaml under 'model:' and run this again."
-    if ((Read-Host "Download $model now? [Y/n]") -notmatch "^[nN]") { ollama pull $model }
-}
+Say "Setting up: your model, what the agent may do, and your own context"
+& $vpy -m harness setup
+if ($LASTEXITCODE) { Stop-Setup "Setup failed (see the error above). Run it again with: run.cmd setup" }
 
 Say "Done"
 Write-Host @"
   run.cmd                chat in this window
+  run.cmd setup          change the model or your context again
+  run.cmd permissions    see or change what the agent may do without asking
   run.cmd serve          the phone app (needs Tailscale; see docs\GATEWAY.md)
   run.cmd serve --show-token   the login code for your phone
   run.cmd media          what the video studio still needs (docs\SETUP-MEDIA.md)
