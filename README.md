@@ -150,7 +150,13 @@ run.cmd serve                  # the phone app (docs/GATEWAY.md)
 run.cmd serve --show-token     # the login code for your phone
 run.cmd wake                   # persistent agent: runs the jobs in ~/.vaultone/schedule.yaml
 run.cmd media                  # what the video studio still needs (docs/SETUP-MEDIA.md)
+run.cmd run "fix the failing test"         # headless: one task, then exit (scripts, CI, other tools)
+run.cmd run --json "..." | jq .text        # {text, stop_reason, reason, model, workspace}
 ```
+
+Headless runs deny every Ask rule, since nobody is there to approve, unless you pass `--yes`. Never rules hold
+either way. The media tools default to `C:/ai` on Windows and `~/ai` elsewhere: set `VAULTONE_AI_DIR` (and
+`VAULTONE_MODELS_DIR`) or `<home>/media.json` to put them anywhere.
 
 **By hand**, or with llama.cpp's `llama-server` instead of Ollama:
 

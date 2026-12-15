@@ -36,17 +36,21 @@ import time
 
 import httpx
 
-FFMPEG_GLOB = "C:/ai/ffmpeg/*/bin/ffmpeg.exe"
-KOKORO_DIR = "C:/ai/kokoro"
+# Where the media tools and models live. Each path can also be set in <home>/media.json (keys below in setup()).
+AI_DIR = os.environ.get("VAULTONE_AI_DIR") or ("C:/ai" if os.name == "nt" else os.path.expanduser("~/ai"))
+MODELS_DIR = os.environ.get("VAULTONE_MODELS_DIR") or ("C:/models/owned" if os.name == "nt"
+                                                       else os.path.join(AI_DIR, "models"))
+FFMPEG_GLOB = f"{AI_DIR}/ffmpeg/*/bin/ffmpeg*"
+KOKORO_DIR = f"{AI_DIR}/kokoro"
 KOKORO_FILES = ("kokoro-v1.0.onnx", "voices-v1.0.bin")
 KOKORO_VOICES = ("af_heart", "af_bella", "af_nicole", "am_adam", "am_michael", "am_onyx")
-QWEN_TTS_DIR = "C:/ai/qwen-tts"              # venv/ + models/Qwen3-TTS-12Hz-1.7B-VoiceDesign
+QWEN_TTS_DIR = f"{AI_DIR}/qwen-tts"              # venv/ + models/Qwen3-TTS-12Hz-1.7B-VoiceDesign
 PHONON_VOICES = {"Zoey", "Juniper", "Everly", "Harper", "Hadley", "Delia", "Easton", "Micah", "Trevor", "Russell",
                  "Preston", "Miles"}
-MING_TTS_DIR = "C:/ai/ming-tts"              # the inclusionAI/Ming-3.0-tts code + .venv (with faster-whisper)
-MING_MODEL = "C:/models/owned/hf/inclusionAI__Ming-3.0-tts-0.5B"
-WHISPER_DIR = "C:/models/owned/hf/whisper"   # small.en, to time each line on the words actually spoken
-FONT = "C:/Windows/Fonts/ariblk.ttf"         # Arial Black: the bold caption look
+MING_TTS_DIR = f"{AI_DIR}/ming-tts"              # the inclusionAI/Ming-3.0-tts code + .venv (with faster-whisper)
+MING_MODEL = f"{MODELS_DIR}/hf/inclusionAI__Ming-3.0-tts-0.5B"
+WHISPER_DIR = f"{MODELS_DIR}/hf/whisper"   # small.en, to time each line on the words actually spoken
+FONT = "C:/Windows/Fonts/ariblk.ttf" if os.name == "nt" else "/usr/share/fonts/truetype/msttcorefonts/Arial_Black.ttf"         # Arial Black: the bold caption look
 W, H, FPS = 1080, 1920, 24                   # LTX's own rate; 24 -> 30 repeats frames and judders
 GAP = 0.25                                   # pause between spoken lines (Kokoro)
 TAIL = 1.6                                   # seconds the last shot runs on after the voice, under the price

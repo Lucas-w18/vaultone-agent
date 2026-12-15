@@ -29,7 +29,7 @@ def main() -> int:
         print(__doc__)
         return 2
     video, out = args[0], (args[1] if len(args) > 1 and not args[1].replace(".", "").isdigit() else None)
-    ffmpeg = shutil.which("ffmpeg") or r"C:\ai\ffmpeg\ffmpeg-master-latest-win64-gpl\bin\ffmpeg.exe"
+    ffmpeg = shutil.which("ffmpeg") or (shutil.which("ffmpeg") or next(iter(glob.glob(os.path.join(os.environ.get("VAULTONE_AI_DIR", "C:/ai"), "ffmpeg", "*", "bin", "ffmpeg*"))), "ffmpeg"))
     codex = shutil.which("codex") or shutil.which("codex.cmd")
     if not codex:
         print("codex is not installed (npm install -g @openai/codex, then codex login)")

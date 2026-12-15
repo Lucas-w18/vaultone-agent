@@ -23,7 +23,8 @@ import uuid
 
 import httpx
 
-DEFAULT_DIR = "C:/ai/ComfyUI_windows_portable"
+DEFAULT_DIR = (os.environ.get("VAULTONE_AI_DIR") or ("C:/ai" if os.name == "nt" else os.path.expanduser("~/ai"))) + (
+    "/ComfyUI_windows_portable" if os.name == "nt" else "/ComfyUI")
 URL = "http://127.0.0.1:8188"
 OLLAMA = "http://localhost:11434"
 LLAMA = os.environ.get("VAULTONE_LLAMA_URL", "http://localhost:8080")   # llama.cpp router (no Ollama)

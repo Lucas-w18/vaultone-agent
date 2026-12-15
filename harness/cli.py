@@ -118,6 +118,32 @@ def _start_scheduled_agents(project, con):
     return sch
 
 
+def cmd_run(args) -> int:
+    """Headless: one agent turn on a task, then exit. For scripts, CI and tools that drive harnesses.
+    Ask-rules are denied (nobody is there to approve) unless --yes; Never always holds."""
+    import json
+    from .app import Project
+    from .sessions import Session
+    project = Project.at(args.home, args.workspace, args.models)
+    task = " ".join(args.task) if args.task and args.task != ["-"] else sys.stdin.read()
+    if not task.strip():
+        print("give a task: harness run \"...\"  (or - to read it from stdin)", file=sys.stderr)
+        return 2
+    skills = project.skills()
+    client = project.client(args.model)
+    client.activate()
+    d = project.dispatcher(skills, approve=lambda call, reason: bool(args.yes))
+    s = Session.create(project.sessions_dir, client.cfg.name, project.system_prompt(skills, "agent"))
+    res = s.run_turn(client, d, task, step_cap=args.step_cap, handoff_path=project.handoff_path)
+    s.close(project.state_path, res)
+    if args.json:
+        print(json.dumps({"text": res.text, "stop_reason": res.stop_reason, "reason": res.reason,
+                          "model": client.cfg.name, "workspace": d.workspace}, ensure_ascii=False))
+    else:
+        print(res.text or res.reason or "")
+    return 0 if res.stop_reason != "error" else 1
+
+
 def cmd_wake(args) -> int:
     from .app import Project
     from .scheduler import Scheduler, SchedulerBusy, load_prompt_jobs
@@ -175,6 +201,12 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--rotate-token", action="store_true", help="replace the token (logs out every device) and exit")
     md = sub.add_parser("media", help="image/video setup: what is installed; `media get <piece>` downloads")
     md.add_argument("rest", nargs="*", help="get <piece> ...")
+    r = sub.add_parser("run", help="headless: do one task and exit (`run \"task\"`, `run -` reads stdin)")
+    r.add_argument("task", nargs="*")
+    r.add_argument("--model", help="model name from models.yaml")
+    r.add_argument("--json", action="store_true", help="print {text, stop_reason, reason, model, workspace}")
+    r.add_argument("--yes", action="store_true", help="approve every Ask rule (Never still refused)")
+    r.add_argument("--step-cap", type=int, default=40)
     w = sub.add_parser("wake", help="persistent agent: run the prompt jobs in <home>/schedule.yaml forever")
     w.add_argument("--schedule", help="schedule file (default: <home>/schedule.yaml)")
     w.add_argument("--once", action="store_true", help="run whatever is due now, then exit")
@@ -207,6 +239,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_serve(args)
     if args.cmd == "wake":
         return cmd_wake(args)
+    if args.cmd == "run":
+        return cmd_run(args)
     if args.cmd == "media":
         from . import media, media_setup
         from .instructions import vaultone_home

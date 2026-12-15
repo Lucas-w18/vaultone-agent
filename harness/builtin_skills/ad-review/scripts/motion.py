@@ -1,7 +1,10 @@
 """Motion per clip: mean optical-flow magnitude (px/frame at 270 px wide), split into
 whole-frame drift (camera) and what moves against it (subject)."""
+import shutil
+import os
+import glob
 import subprocess, sys, numpy as np, cv2
-FF = r"C:\ai\ffmpeg\ffmpeg-master-latest-win64-gpl\bin\ffmpeg.exe"
+FF = (shutil.which("ffmpeg") or next(iter(glob.glob(os.path.join(os.environ.get("VAULTONE_AI_DIR", "C:/ai"), "ffmpeg", "*", "bin", "ffmpeg*"))), "ffmpeg"))
 
 def frames(path, seconds=None):
     cmd = [FF, "-v", "error", "-i", path] + (["-t", str(seconds)] if seconds else []) + [
@@ -10,7 +13,7 @@ def frames(path, seconds=None):
     w = 270
     h = len(raw) // w
     # find height from the probe
-    p = subprocess.run([FF.replace("ffmpeg.exe", "ffprobe.exe"), "-v", "error", "-select_streams", "v:0",
+    p = subprocess.run([FF[::-1].replace("gepmff", "eborpff", 1)[::-1], "-v", "error", "-select_streams", "v:0",
                         "-show_entries", "stream=width,height", "-of", "csv=p=0", path], capture_output=True, text=True)
     W, H = map(int, p.stdout.strip().split(",")[:2])
     h = int(round(H * 270 / W / 2) * 2)

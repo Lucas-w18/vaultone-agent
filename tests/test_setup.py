@@ -70,3 +70,12 @@ def test_a_local_openai_compatible_server_needs_no_key(tmp_path):
              say=lambda *_: None)
     doc = yaml.safe_load(open(os.path.join(home, "models.yaml"), encoding="utf-8"))
     assert doc["models"]["main"]["api_key_env"] is None
+
+
+def test_headless_run_without_a_task_says_how_to_give_one(tmp_path, capsys, monkeypatch):
+    import io
+
+    from harness import cli
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert cli.main(["--home", str(tmp_path / "h"), "run", "-"]) == 2
+    assert "give a task" in capsys.readouterr().err
