@@ -87,6 +87,8 @@ def _fake(tmp_path, monkeypatch):
     monkeypatch.setattr(qa, "bodies", lambda png, **kw: {"ok": True, "problem": ""})
     monkeypatch.setattr(qa, "physics", lambda shots, **kw: {"ok": True, "problem": ""})
     monkeypatch.setattr(qa, "placed", lambda product, png, **kw: {"ok": True, "problem": ""})
+    if not ads.setup({}):
+        pytest.skip("ffmpeg + a voice model (Kokoro, Qwen3-TTS or Ming) not installed")
     ff = ads.setup({})["ffmpeg"]
     monkeypatch.setattr("harness.lipsync.available", lambda cfg: False)   # tests that want SyncNet fake it
 
