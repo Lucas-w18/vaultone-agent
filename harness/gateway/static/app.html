@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="same-origin">
+<meta name="csrf" content="{{CSRF}}">
+<meta name="app-version" content="{{VERSION}}">
+<title>VaultOne</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" href="/icon-180.png">
+<meta name="theme-color" content="#121212">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="VaultOne">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+
+<!-- ── Chat ─────────────────────────────────────────────────────────────── -->
+<section id="tab-chat" class="tab">
+  <header class="bar">
+    <div class="row">
+      <select id="session" aria-label="Conversation"></select>
+      <button id="open-chats" class="icon" title="All chats" aria-label="All chats">&#9776;</button>
+      <button id="new" class="icon" title="New conversation" aria-label="New conversation">+</button>
+    </div>
+    <div class="row">
+      <div class="modes" role="group" aria-label="Mode">
+        <button id="mode-chat" data-mode="chat">Chat</button>
+        <button id="mode-agent" data-mode="agent">Agent</button>
+      </div>
+      <select id="model" aria-label="Agent or model"></select>
+    </div>
+    <div id="mode-note" class="mode-note"></div>
+  </header>
+  <main id="log" aria-live="polite"></main>
+  <form id="composer" class="composer">
+    <label class="attach" for="photo" title="Add photos"><span id="photo-count">📷</span></label>
+    <input type="file" id="photo" accept="image/*" multiple hidden>
+    <textarea id="text" rows="1" placeholder="Message…" enterkeyhint="send"></textarea>
+    <button id="send" type="submit">Send</button>
+  </form>
+</section>
+
+<!-- ── Agents ───────────────────────────────────────────────────────────── -->
+<section id="tab-agents" class="tab" hidden>
+  <header class="bar title-bar">
+    <button id="agent-back" class="link" hidden>‹ Agents</button>
+    <h2 id="agents-title">Agents</h2>
+    <button id="agents-refresh" class="link right" title="Refresh">↻</button>
+  </header>
+  <div id="agents-dash" class="page">
+    <div id="dash-list"></div>
+    <button id="agent-new" class="wide">+ New agent</button>
+    <p id="agent-warn" class="muted small"></p>
+  </div>
+  <div id="agent-page" class="page" hidden></div>
+</section>
+
+<!-- ── Media ────────────────────────────────────────────────────────────── -->
+<section id="tab-media" class="tab" hidden>
+  <header class="bar title-bar">
+    <span class="link"></span>
+    <h2>Media</h2>
+    <button id="media-refresh" class="link right" title="Refresh">↻</button>
+  </header>
+  <div class="page">
+    <details id="studio" class="card studio">
+      <summary><b>✨ Make an ad</b><small>Your product photo → real-looking scenes, camera moves, voice and music</small></summary>
+      <div class="field"><span>Product photos <small class="muted">(the first is the main one; up to 3)</small></span>
+        <div id="s-photos" class="photos"></div>
+        <label class="button wide center">📷 Add photos<input type="file" id="s-pick" accept="image/*" multiple hidden></label>
+        <textarea id="s-urls" rows="2" placeholder="…or paste image links (AliExpress, Amazon), one per line"></textarea>
+      </div>
+      <label class="field"><span>Product</span><input id="s-title" placeholder="Reflective dog raincoat"></label>
+      <label class="field"><span>Price</span><input id="s-price" placeholder="$19.99" inputmode="decimal"></label>
+      <label class="field"><span>What is it, who is it for?</span>
+        <textarea id="s-about" rows="2" placeholder="Waterproof coat for dog owners who walk in the rain; reflective trim for dark evenings"></textarea></label>
+      <label class="field"><span>Your idea <small class="muted">(optional, a sentence is enough)</small></span>
+        <textarea id="s-idea" rows="2" placeholder="a guy scraping his windshield at 6am, freezing, then this does it in seconds"></textarea></label>
+      <label class="field"><span>Video type</span><select id="s-style">
+        <option value="auto">Let it pick</option><option value="talking">Person talking to camera (UGC)</option>
+        <option value="problem">Problem → solution</option><option value="pov">POV</option>
+        <option value="story">Little story / skit</option><option value="before_after">Before / after</option>
+        <option value="demo">Satisfying close-up demo</option><option value="reasons">3 reasons</option>
+        <option value="unboxing">Unboxing + first try</option><option value="object">The product talks</option><option value="asmr">Satisfying ASMR demo</option></select></label>
+      <label class="field"><span>Look</span><select id="s-look">
+        <option value="ugc">Phone video, like a real customer</option><option value="documentary">Documentary</option>
+        <option value="cinematic">Cinematic film</option><option value="studio">Studio product commercial</option>
+        <option value="film">Nostalgic 16mm film</option><option value="animated">3D animated</option><option value="claymation">Claymation</option><option value="anime">Anime</option><option value="toy">Vinyl toy world</option><option value="knitted">Knitted wool</option><option value="papercraft">Papercraft</option><option value="painted">Painted (gouache)</option><option value="editorial">Editorial product shoot</option><option value="infographic">Infographic animation</option></select></label>
+      <button id="s-draft" class="wide">✨ Write it for me</button>
+      <label class="field"><span>Spoken lines <small class="muted">(one per line; the first is the hook)</small></span>
+        <textarea id="s-lines" rows="4"></textarea></label>
+      <label class="field"><span>Other hooks to test <small class="muted">(each makes its own version)</small></span>
+        <textarea id="s-hooks" rows="3"></textarea></label>
+      <div class="field"><span>Scenes <small class="muted">(one shot per line, in story order: camera: first frame | moves: the action, beat by beat | show: what must be seen)</small></span>
+        <div id="s-cams" class="chips"></div>
+        <textarea id="s-scenes" rows="5" placeholder="handheld: a golden retriever in this raincoat on a wet sidewalk | moves: trots toward the camera, paws splashing, then stops and looks up | show: rain beading on the coat"></textarea></div>
+      <label class="field"><span>Voice</span><input id="s-voice" placeholder="A friendly woman in her late twenties, warm and casual"></label>
+      <label class="field"><span>Music</span><input id="s-music" placeholder="warm upbeat acoustic pop, no vocals (or: none)"></label>
+      <label class="field"><span>Caption for the post</span><textarea id="s-caption" rows="2"></textarea></label>
+      <label class="field"><span>Hashtags</span><input id="s-tags" placeholder="#dogsoftiktok #dograincoat"></label>
+      <label class="field"><span>Save to</span><select id="s-to"></select></label>
+      <button id="s-make" class="wide primary">🎬 Make video</button>
+      <p class="muted small">About 15-30 minutes on this PC, one ad at a time. You can close the app; it keeps going.</p>
+    </details>
+    <div id="studio-jobs"></div>
+    <div id="media-filter" class="chips"></div>
+    <div id="media-grid" class="grid"></div>
+  </div>
+</section>
+
+<!-- ── System ───────────────────────────────────────────────────────────── -->
+<section id="tab-system" class="tab" hidden>
+  <header class="bar title-bar">
+    <span class="link"></span>
+    <h2>This PC</h2>
+    <button id="system-refresh" class="link right" title="Refresh">↻</button>
+  </header>
+  <div id="system-page" class="page"></div>
+</section>
+
+<nav id="tabs" class="tabs">
+  <button data-tab="chat" class="on"><span>💬</span>Chat</button>
+  <button data-tab="agents"><span>🤖</span>Agents</button>
+  <button data-tab="media"><span>🎬</span>Media</button>
+  <button data-tab="system"><span>🖥️</span>System</button>
+</nav>
+
+<!-- ── full-screen viewer (a video, an image, a file) ───────────────────── -->
+<div id="viewer" class="sheet" hidden>
+  <div class="sheet-bar">
+    <button id="viewer-close" class="link">‹ Back</button>
+    <h2 id="viewer-title"></h2>
+    <span class="spacer"></span>
+  </div>
+  <div id="viewer-body" class="sheet-body"></div>
+</div>
+
+<!-- ── chats list and the agent form ────────────────────────────────────── -->
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-bar">
+    <button id="sheet-back" class="link">‹ Back</button>
+    <h2 id="sheet-title">Chats</h2>
+    <span class="spacer"></span>
+  </div>
+
+  <div id="chats-view" class="sheet-body" hidden>
+    <input id="chat-filter" class="wide" placeholder="Search chats" autocomplete="off">
+    <div id="chat-list"></div>
+  </div>
+
+  <form id="agent-form" class="sheet-body" hidden>
+    <label class="field"><span>What should this agent do?</span>
+      <textarea id="a-desc" rows="4" placeholder="e.g. Every morning, read my product list and write 3 TikTok video ideas for each product."></textarea></label>
+    <button type="button" id="a-fill" class="wide fill">✨ Fill in the rest for me</button>
+
+    <label class="field"><span>Name</span><input id="a-name" placeholder="product-ideas" autocapitalize="none" autocomplete="off"></label>
+    <label class="field"><span>Brain</span><select id="a-model"></select></label>
+
+    <label class="check"><input type="checkbox" id="a-act"><span><b>Can do things</b><small>Reads and writes files in its own folder. Off = it only chats.</small></span></label>
+    <label class="check"><input type="checkbox" id="a-cmd"><span><b>Can run programs</b><small>Runs commands on your PC. Powerful: only if it really needs it.</small></span></label>
+    <label class="check"><input type="checkbox" id="a-web"><span><b>Can use the web</b><small>Searches and reads public web pages.</small></span></label>
+    <label class="check"><input type="checkbox" id="a-media"><span><b>Can make images, video &amp; ads</b><small>Generates them on this PC (ComfyUI).</small></span></label>
+    <label class="check"><input type="checkbox" id="a-auto"><span><b>Works on its own</b><small>Never stops to ask you. Hard safety blocks and money limits still apply.</small></span></label>
+    <label class="check"><input type="checkbox" id="a-sched"><span><b>Runs automatically</b><small>On a schedule, even when you're away.</small></span></label>
+    <div id="a-sched-box" class="indent" hidden>
+      <select id="a-every">
+        <option value="hourly">Every hour</option>
+        <option value="daily">Every day</option>
+        <option value="weekly">Every week</option>
+      </select>
+      <label class="field"><span>Each time, it should…</span><textarea id="a-task" rows="3"></textarea></label>
+    </div>
+
+    <label class="field"><span>Instructions <small class="muted">(✨ writes these; edit freely)</small></span>
+      <textarea id="a-role" rows="9"></textarea></label>
+    <details>
+      <summary>Advanced</summary>
+      <label class="field"><span>Folder it works in (optional)</span><input id="a-ws" placeholder="C:/dev/my-project" autocapitalize="none" autocomplete="off"></label>
+    </details>
+
+    <p id="a-msg" class="bad"></p>
+    <button type="submit" id="a-save" class="primary wide">Save agent</button>
+    <button type="button" id="a-delete" class="danger wide" hidden>Delete agent</button>
+  </form>
+</div>
+</body>
+</html>

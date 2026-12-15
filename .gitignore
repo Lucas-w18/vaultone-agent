@@ -1,0 +1,15 @@
+.env
+.env.*
+*.enc
+state/
+sessions/
+__pycache__/
+*.pyc
+redteam_workspace/
+workspace/
+.venv/
+.pytest_cache/
+tests/fixtures/external/
+*.egg-info/
+build/
+redteam_run.log

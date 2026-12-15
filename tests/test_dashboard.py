@@ -1,0 +1,150 @@
+"""The phone dashboard: agents, their runs/memory/files/media, run-now, and
+that editing an agent on the phone never drops what the form doesn't show."""
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from harness.gateway import agent_editor, dashboard
+from harness.scheduler import Job, Scheduler
+from tests.test_gateway import project, server  # noqa: F401  (fixtures)
+
+
+def _agent(home, name, text):
+    d = home / "agents"
+    d.mkdir(exist_ok=True)
+    (d / f"{name}.md").write_text(text, encoding="utf-8")
+
+
+INCOME = """---
+model: m
+mode: agent
+permissions: auto
+tools: [read_file, write_file, web_search, web_fetch, browse, generate_image, make_ad]
+workspace: {ws}
+memory: [income/STATE.md]
+every: 6h
+task: Work shift.
+---
+You are the income agent.
+"""
+
+MIND = """---
+mode: agent
+permissions: auto
+isolated: true
+memory: [self.md]
+every: 4h
+task: Free time.
+---
+A sealed mind.
+"""
+
+
+def test_editing_on_the_phone_keeps_what_the_form_does_not_show(project, tmp_path):
+    reg = project.registry()
+    model = next(iter(reg.models))
+    _agent(Path(project.home), "income",
+           INCOME.format(ws=str(tmp_path).replace("\\", "/")).replace("model: m", f"model: {model}"))
+    _agent(Path(project.home), "mind", MIND)
+    agents, warn = project.agents()
+    assert not warn
+    for name in ("income", "mind"):
+        v = agent_editor.view(agents[name])
+        form = {**v, "original": name, "every": v["every"]}          # the phone sends back what it was shown
+        agent_editor.save(project, reg, form)
+    agents, warn = project.agents()
+    assert not warn
+    inc, mind = agents["income"], agents["mind"]
+    assert inc.memory == ("income/STATE.md",) and inc.every == "6h" and "make_ad" in inc.tools
+    assert mind.isolated and mind.memory == ("self.md",) and mind.every == "4h"     # still sealed
+
+
+def test_media_items_read_sidecars_and_pair_posters(tmp_path):
+    m = tmp_path / "media"
+    m.mkdir()
+    (m / "a-ad.mp4").write_bytes(b"x" * 10)
+    (m / "a-ad.jpg").write_bytes(b"j")
+    (m / "a-ad.json").write_text(json.dumps({"tool": "make_ad", "lines": ["hook"]}), encoding="utf-8")
+    (m / "b.png").write_bytes(b"p")
+    os.utime(m / "b.png", (1, 1))
+    items = dashboard.media_items(str(tmp_path))
+    assert [i["file"] for i in items] == ["a-ad.mp4", "b.png"]          # the poster is not its own item
+    assert items[0]["poster"] == "a-ad.jpg" and items[0]["meta"]["lines"] == ["hook"] and items[1]["meta"] == {}
+    with pytest.raises(dashboard.NotFound):
+        dashboard.media_path(str(tmp_path), "../secret.png")
+
+
+def test_files_never_leave_the_workspace_or_show_secrets(tmp_path):
+    (tmp_path / "notes.md").write_text("hello", encoding="utf-8")
+    (tmp_path / ".env").write_text("KEY=1", encoding="utf-8")
+    (tmp_path.parent / "outside.txt").write_text("no", encoding="utf-8")
+    assert dashboard.read_text(str(tmp_path), "notes.md")["text"] == "hello"
+    assert all(not f["path"].startswith(".env") for f in dashboard.recent_files(str(tmp_path)))
+    with pytest.raises(PermissionError):
+        dashboard.read_text(str(tmp_path), ".env")
+    with pytest.raises(dashboard.NotFound):
+        dashboard.read_text(str(tmp_path), "../outside.txt")
+    with pytest.raises(dashboard.NotFound):
+        dashboard.write_text(str(tmp_path), "../outside.txt", "x")
+    dashboard.write_text(str(tmp_path), "income/STATE.md", "new")
+    assert (tmp_path / "income" / "STATE.md").read_text(encoding="utf-8") == "new"
+
+
+def test_dashboard_endpoints_and_run_now(server, tmp_path):
+    home = server.gw.project.home
+    model = next(iter(server.gw.registry.models))
+    ws = tmp_path / "ws"
+    (ws / "income").mkdir(parents=True)
+    (ws / "income" / "STATE.md").write_text("pipeline", encoding="utf-8")
+    (ws / "media").mkdir()
+    (ws / "media" / "x.png").write_bytes(b"\x89PNG")
+    _agent(Path(home), "income",
+           INCOME.format(ws=str(ws).replace("\\", "/")).replace("model: m", f"model: {model}"))
+    with open(os.path.join(home, "schedule_log.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps({"ts": "2026-12-11T01:10:49", "job": "@income", "ok": True, "seconds": 220,
+                            "result": "done: wrote 9 products"}) + "\n")
+    ran = []
+    sch = Scheduler([Job("@income", 21600, lambda: ran.append(1))], os.path.join(home, "s.json"))
+    server.gw.scheduler = sch
+
+    d = json.loads(server.authed("GET", "/api/dashboard").body)
+    inc = next(a for a in d["agents"] if a["name"] == "income")
+    assert inc["last"]["result"].endswith("9 products") and inc["latest_media"]["file"] == "x.png"
+    a = json.loads(server.authed("GET", "/api/agents/income").body)
+    assert a["memory"][0]["text"] == "pipeline" and a["runs"][0]["ok"] and a["media"][0]["file"] == "x.png"
+    r = server.authed("GET", "/api/agents/income/media/x.png")
+    assert r.status == 200 and r.body == b"\x89PNG"
+    assert server.authed("GET", "/api/agents/income/media/..%2F..%2Fsecret.png").status == 404
+    assert server.authed("GET", "/api/agents/nobody").status == 404
+    f = server.authed("POST", "/api/agents/income/file", {"path": "income/STATE.md", "text": "edited"})
+    assert f.status == 200 and (ws / "income" / "STATE.md").read_text(encoding="utf-8") == "edited"
+    assert server.authed("POST", "/api/agents/income/file", {"path": ".env", "text": "x"}).status == 403
+    assert server.req("GET", "/api/dashboard").status == 401                         # login required
+
+    assert server.authed("POST", "/api/agents/income/run", {}).status == 200
+    assert sch.state["@income"]["last"] == 0.0 and sch.tick() and ran == [1]           # due now, and it runs
+    assert server.authed("POST", "/api/agents/nobody/run", {}).status == 404
+    s = json.loads(server.authed("GET", "/api/system").body)
+    assert "disk" in s and s["jobs"][0]["name"] == "@income"
+    m = json.loads(server.authed("GET", "/api/media").body)
+    assert any(i["file"] == "x.png" and i["agent"] == "income" for i in m["items"])
+
+
+def test_hook_versions_of_one_ad_are_one_card(tmp_path):
+    from harness.gateway.dashboard import media_items
+    import json as _json
+    m = tmp_path / "media"
+    m.mkdir()
+    for k, suf in enumerate(("", "-hook2", "-hook3")):
+        base = m / f"20261211-1-raincoat-ad{suf}"
+        base.with_suffix(".mp4").write_bytes(b"v")
+        base.with_suffix(".jpg").write_bytes(b"j")
+        base.with_suffix(".json").write_text(_json.dumps({"lines": [f"hook {k + 1}", "rest"]}))
+    (m / "other.png").write_bytes(b"p")
+    items = media_items(str(tmp_path))
+    ads = [i for i in items if i["kind"] == "video"]
+    assert len(ads) == 1 and ads[0]["file"] == "20261211-1-raincoat-ad.mp4"
+    assert [v["hook"] for v in ads[0]["versions"]] == ["hook 1", "hook 2", "hook 3"]
+    assert any(i["file"] == "other.png" for i in items)

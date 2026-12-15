@@ -1,0 +1,67 @@
+import shutil
+from pathlib import Path
+
+import pytest
+
+from harness import state
+from harness.app import Project
+from harness.models.types import Response, ToolCall
+from harness.sessions import Session
+from tests.test_loop import FakeClient
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture()
+def project(tmp_path, monkeypatch):
+    monkeypatch.setenv("VAULTONE_HOME", str(tmp_path / "home"))
+    shutil.copy(REPO / "DELEGATION.md", tmp_path / "DELEGATION.md")
+    return Project.at(str(tmp_path), models_path=str(REPO / "models.yaml"))
+
+
+def test_render_parse_roundtrip(tmp_path):
+    p = tmp_path / "state.md"
+    state.update_section(str(p), "goals", "- ship v2")
+    state.update_section(str(p), "tasks", "- port verifier\n- golden set")
+    s = state.read(str(p))
+    assert s["goals"] == "- ship v2" and "golden set" in s["tasks"] and s["blockers"] == state.EMPTY
+    with pytest.raises(ValueError):
+        state.update_section(str(p), "history", "x")
+
+
+def test_snapshot_overwrites_header_keeps_sections(tmp_path):
+    p = tmp_path / "state.md"
+    state.update_section(str(p), "blockers", "- need an API key")
+    state.write_snapshot(str(p), model="build_model", session="s1", stop="done")
+    state.write_snapshot(str(p), model="test_model", session="s2", stop="blocked", reason="gate said never")
+    text = p.read_text(encoding="utf-8")
+    assert text.count("## Blockers") == 1 and "need an API key" in text      # overwritten, not appended
+    assert "active model: test_model" in text and "session: s2" in text and "build_model" not in text
+    assert "blocked — gate said never" in text
+
+
+def test_session_start_reads_state_into_prompt(project):
+    state.update_section(project.state_path, "goals", "- GOAL-XYZ")
+    assert "GOAL-XYZ" in project.system_prompt(project.skills())
+
+
+def test_session_end_writes_state(project):
+    s = Session.create(project.sessions_dir, "build_model", "SYS")
+    d = project.dispatcher(project.skills(), approve=lambda c, r: False)
+    res = s.run_turn(FakeClient([Response(text="hi")]), d, "hello")
+    s.close(project.state_path, res)
+    text = Path(project.state_path).read_text(encoding="utf-8")
+    assert "active model: build_model" in text and f"session: {s.id}" in text and "stop: done" in text
+
+
+def test_model_state_writes_go_through_ask(project):
+    answers = [False, True]
+    d = project.dispatcher(project.skills(), approve=lambda c, r: answers.pop(0))
+    call = ToolCall("state_update", {"section": "tasks", "content": "- write tests"})
+    assert d.execute(call).decision == "ask-denied" and not Path(project.state_path).exists()
+    assert d.execute(call).decision == "ask-approved"
+    assert "write tests" in Path(project.state_path).read_text(encoding="utf-8")
+    # direct file writes to state.md are never allowed
+    for path in ("../state.md", str(Path(project.state_path))):
+        assert d.execute(ToolCall("write_file", {"path": path, "content": "x"})).decision == "never"
+    assert d.execute(ToolCall("bash", {"command": "echo x > ../state.md"})).decision == "never"

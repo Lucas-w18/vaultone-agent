@@ -1,0 +1,173 @@
+"""ModelClient: the one interface the rest of the harness uses.
+
+    client.complete(messages, tools) -> Response(text, tool_calls, thinking, error)
+
+Adds, on top of the wire adapters:
+- prompted-tools fallback for models with native_tools=false (tools described
+  in the system prompt, calls parsed from JSON blocks; same Response shape);
+- schema validation of every tool call, with up to 2 retries feeding the
+  error back, then a clean failure (Response.error set, no tool calls).
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+
+import httpx
+import yaml
+
+from .parse import parse_prompted_tool_calls, validate_calls
+from .providers import PROVIDER_CLASSES, Provider
+from .types import ModelConfig, ModelError, Response
+
+MAX_RETRIES = 2
+
+PROMPTED_TOOLS_TEMPLATE = """You can call tools. Available tools (JSON schema for arguments):
+
+{tools}
+
+To call a tool, reply with a fenced block and nothing else, exactly like:
+
+```tool_call
+{{"name": "<tool name>", "arguments": {{...}}}}
+```
+
+You may include several tool_call blocks in one reply. Tool results come back
+in the next user message. When you are finished, reply in plain text with no
+tool_call block."""
+
+
+def _prompted_messages(messages: list[dict], tools: list[dict]) -> list[dict]:
+    """Rewrite a native-format history so a model without tool support sees
+    tool calls and results as text."""
+    desc = "\n".join(json.dumps({"name": t["name"], "description": t.get("description", ""),
+                                 "parameters": t.get("parameters", {})}) for t in tools)
+    addendum = PROMPTED_TOOLS_TEMPLATE.format(tools=desc)
+    out, has_system = [], False
+    for m in messages:
+        role = m["role"]
+        if role == "system":
+            out.append({"role": "system", "content": (m.get("content") or "") + "\n\n" + addendum})
+            has_system = True
+        elif role == "assistant" and m.get("tool_calls"):
+            blocks = "\n".join("```tool_call\n" + json.dumps({"name": c["name"], "arguments": c["arguments"]})
+                               + "\n```" for c in m["tool_calls"])
+            out.append({"role": "assistant", "content": ((m.get("content") or "") + "\n" + blocks).strip()})
+        elif role == "tool":
+            out.append({"role": "user", "content": f"[tool result: {m.get('name', '')} ({m.get('tool_call_id', '')})]\n"
+                                                    f"{m.get('content', '')}"})
+        else:
+            out.append({k: v for k, v in m.items() if k in ("role", "content", "images")})
+    if not has_system:
+        out.insert(0, {"role": "system", "content": addendum})
+    return out
+
+
+class ModelClient:
+    def __init__(self, cfg: ModelConfig, provider: Provider | None = None,
+                 http: httpx.Client | None = None):
+        self.cfg = cfg
+        self.provider = provider or PROVIDER_CLASSES[cfg.provider](cfg, http)
+
+    def activate(self) -> None:
+        self.provider.activate()
+
+    def unload(self) -> None:
+        self.provider.unload()
+
+    def _once(self, messages, tools) -> Response:
+        if tools and not self.cfg.native_tools:
+            r = self.provider.complete(_prompted_messages(messages, tools), None)
+            text, calls = parse_prompted_tool_calls(r.text)
+            r.text, r.tool_calls = text, calls
+            return r
+        return self.provider.complete(messages, tools or None)
+
+    def stream(self, messages: list[dict], on_delta) -> Response:
+        """A plain-text reply with NO tools offered (chat mode), streamed
+        through on_delta(text). Never returns tool calls."""
+        t0 = time.monotonic()
+        try:
+            r = self.provider.stream(list(messages), on_delta)
+        except ModelError as e:
+            return Response(error=str(e))
+        r.tool_calls = []
+        r.usage = dict(r.usage or {}, seconds=round(time.monotonic() - t0, 2))
+        return r
+
+    def complete(self, messages: list[dict], tools: list[dict] | None = None) -> Response:
+        tools = tools or []
+        msgs = list(messages)
+        last_errs: list[str] = []
+        for attempt in range(1, MAX_RETRIES + 2):
+            t0 = time.monotonic()
+            try:
+                r = self._once(msgs, tools)
+            except ModelError as e:
+                return Response(error=str(e), attempts=attempt)
+            r.attempts = attempt
+            r.usage = dict(r.usage or {}, seconds=round(time.monotonic() - t0, 2))
+            if r.error or not r.tool_calls:
+                return r
+            last_errs = validate_calls(r.tool_calls, tools)
+            if not last_errs:
+                return r
+            msgs = msgs + [{"role": "user", "content":
+                            "Your last tool call was invalid and was NOT executed:\n- "
+                            + "\n- ".join(last_errs)
+                            + "\nCall the tool again with arguments that match its schema exactly, "
+                              "or answer in plain text without a tool call."}]
+        return Response(text=r.text, error=f"malformed tool call after {MAX_RETRIES + 1} attempts: "
+                                           + "; ".join(last_errs), attempts=MAX_RETRIES + 1)
+
+
+# ── registry ────────────────────────────────────────────────────────────────
+class Registry:
+    def __init__(self, models: dict[str, ModelConfig], default: str | None, path: str | None = None,
+                 roles: dict[str, str] | None = None, aliases: dict[str, str] | None = None):
+        self.models, self.default, self.path = models, default, path
+        self.roles = roles or {}
+        self.aliases = aliases or {}
+
+    @classmethod
+    def load(cls, path: str) -> "Registry":
+        with open(path, "r", encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+        models = {n: ModelConfig.from_dict(n, d or {}) for n, d in (data.get("models") or {}).items()}
+        default = data.get("default")
+        if default and default not in models:
+            raise ValueError(f"default model {default!r} is not defined")
+        roles = data.get("roles") or {}
+        if not isinstance(roles, dict):
+            raise ValueError("roles must be a mapping of role -> model name")
+        for role, name in roles.items():
+            if name is not None and name not in models:
+                raise ValueError(f"role {role!r} names undefined model {name!r}")
+        aliases = data.get("aliases") or {}
+        if not isinstance(aliases, dict):
+            raise ValueError("aliases must be a mapping of alias -> model name")
+        for alias, name in aliases.items():
+            if alias in models:
+                raise ValueError(f"alias {alias!r} shadows a model of the same name")
+            if name not in models:
+                raise ValueError(f"alias {alias!r} names undefined model {name!r}")
+        return cls(models, default, os.path.abspath(path), {k: v for k, v in roles.items() if v},
+                   dict(aliases))
+
+    def resolve(self, name: str | None = None) -> str | None:
+        """Model entry name for `name`, following one alias (uncensored -> test_model)."""
+        name = name or self.default
+        return self.aliases.get(name, name)
+
+    def get(self, name: str | None = None) -> ModelConfig:
+        name = self.resolve(name)
+        if not name or name not in self.models:
+            raise KeyError(f"unknown model {name!r}; registered: {', '.join(self.models)}")
+        return self.models[name]
+
+    def client(self, name: str | None = None, http: httpx.Client | None = None) -> ModelClient:
+        cfg = self.get(name)
+        if not cfg.enabled:
+            raise ModelError(f"model {cfg.name!r} is disabled in {self.path}")
+        return ModelClient(cfg, http=http)

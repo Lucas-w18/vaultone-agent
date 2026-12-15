@@ -1,0 +1,236 @@
+# Images and video on your PC
+
+Agents with `generate_image` / `generate_video` make media locally. Nothing
+leaves the machine and no account is needed. Results land in the agent's
+`media/` folder and show inline in the phone chat.
+
+## How it fits together
+
+```
+phone chat ──> agent (local model)     ──> generate_image / generate_video
+                                          │  harness/media.py: unload Ollama's model,
+                                          │  start ComfyUI if needed, send the graph,
+                                          ▼  save the output, free VRAM
+                                   ComfyUI (C:/ai/ComfyUI_windows_portable, 127.0.0.1:8188)
+```
+
+* **ComfyUI** is the engine: the standard local runtime for diffusion models. It
+  gets new models first and runs well on 16 GB through fp8/nvfp4 weights and
+  offloading. Its UI is at http://127.0.0.1:8188 on the PC if you want to build
+  workflows by hand.
+* **The harness is the front end.** The language model turns "make me X" into
+  a detailed prompt, picks the tool and shows the result. This is the same
+  structure Higgsfield uses (a prompt-writing front end over diffusion models),
+  except here it runs on your hardware. Higgsfield itself is a
+  closed cloud service: there is nothing of it to run locally.
+* **ComfyUI stops after 10 idle minutes** (idle it still holds ~0.5 GB of VRAM
+  that the language model can use).
+* **One GPU, one job.** The model lock means a generation never collides with a
+  chat. Ollama reloads its model about 15 s after the generation finishes.
+
+## Installed (2026-12-09)
+
+| Tool / style | Model | License | Speed on the 5070 Ti |
+|---|---|---|---|
+| image `fast` | Z-Image Turbo (6B, nvfp4) + Qwen3-4B encoder | Apache-2.0 | ~28 s per image; ~40 s when ComfyUI has to start |
+| image `uncensored` | Chroma1-HD (8.9B, fp8) + T5-XXL fp8 | Apache-2.0 | 35 s per image |
+| video | Wan 2.2 TI2V 5B (fp16) + UMT5 fp8 | Apache-2.0 | 5 s of 1280×704 at 24 fps in ~4.6 min |
+
+Model files are under `ComfyUI/models/`. Graphs are in `harness/workflows.py`
+and follow ComfyUI's own templates for each model.
+
+**Uncensored:** Chroma was trained without a content filter and is the
+community base for NSFW fine-tunes. Z-Image and Wan have no runtime filter
+either. The hard lines still hold, and are checked in code before any model
+runs (`harness/hardlines.py`): nothing sexual involving minors, and no sexual
+imagery of real people. Setup steps are in `docs/SETUP-MEDIA.md`.
+
+## Video ads: `make_ad` (v3, 2026-12-11)
+
+One call turns a supplier photo, a script, scene directions and hook variants
+into finished, postable vertical ads. Everything runs on your PC
+(`harness/ads.py`, graphs in `harness/workflows.py`, voice in `harness/tts_qwen.py`).
+
+```
+supplier photo (+ up to 2 more angles)
+  -> Ideogram 4.6 Dev cleans each photo: text, badges, arrows and insets removed,
+     every other pixel kept (Snapback); the clean photo is saved in ad-work/
+  -> each scene: Ideogram 4.6 (magic prompt on) re-shoots the product as a real photo
+     of that moment. Without Ideogram: Qwen-Image-Edit 2511, then a Z-Image Turbo
+     pass at 0.25 strength for real fur, skin and fabric texture
+  -> QA: ComfyUI frees the GPU and a local vision model (Qwen4-35B; set
+     VAULTONE_QA_MODEL) inspects every still: limbs counted and traced to the body,
+     product, leftover text. A bad still is redrawn with the problem added to the prompt
+     ("Make sure this does not happen: ..."), up to 3 draws
+  -> each still becomes a shot:
+       camera move ("orbit: ...", "macro: ...", or by position) -> LTX-2.5 22B distilled
+         at 1088x1920, 24 fps (half size in 8 steps, latent 2x upscale, 3 refining steps)
+       QA again on 6 frames of each clip (limbs popping in or melting, hands without a
+         person, the "show" item missing): re-rolled on Wan 2.2 14B I2V (4-step LoRAs)
+         -> RelayVSR x2 (SeedVR2 if RelayVSR is missing) -> RIFE x2
+       "talk: ..." -> LTX-2.5 speaks that slot's own voice, once per hook variant: the
+         voice is held fixed in both passes and trimmed to the clip, the person faces
+         the lens and the scripted action is dropped (InfiniteTalk without LTX)
+       lip-sync check: SyncNet scores every talking take (offset in frames, confidence,
+         share of frames with the face in view); out of sync or face turned away = a new
+         take (up to 3, best kept); 1-4 frames early or late = the clip is moved onto
+         the voice (LTX runs about 3 frames ahead)
+  -> voice: Qwen3-TTS VoiceDesign (or Ming-3.0-tts with `voice_engine: ming`: breaths
+     between long lines, each line timed on Whisper's word timestamps) reads the whole
+     script in one take, in a voice described in words; Kokoro is the fallback
+  -> music: ACE-Step 1.5 turbo, an instrumental bed ducked under the voice
+  -> ffmpeg: hard cuts, hook line on the first shot, 1-3 word captions that end at
+     punctuation, light grain, title/price/CTA over the last shot; the voice through a
+     light compressor over each shot's own LTX scene sound and a faint room tone (no
+     pause is digital silence), then two-pass loudness to -14 LUFS / -1 dBTP (feed level)
+  -> media/<stamp>-<title>-ad.mp4, -ad-hook2.mp4 ... (same shots, different first line)
+     + posters + .json (script, scenes, camera, voice, music, source, every QA verdict)
+```
+
+The creative side, covering hooks, formats, voice-of-customer mirroring and
+honesty rules, lives with the agent that uses it:
+`playbook/ads.md` in that agent's workspace.
+
+### How this compares with Higgsfield
+
+Higgsfield is a harness, not a model. It routes to closed models (Kling,
+Veo, Seedance and others), puts its own camera presets, presenter library and
+ad templates on top, and turns a product link into a 15 s UGC ad.
+
+| Higgsfield piece | Here |
+|---|---|
+| Product link -> ad (Marketing Studio) | the income agent: browse the listing, mine reviews, write script/scenes/hooks, `make_ad` |
+| Camera presets (DoP) | named camera moves per shot, written for Wan 2.2 14B |
+| Product kept consistent | Qwen-Edit 2511 re-shoots from the real photo (up to 3 reference angles) |
+| UGC presenters / talking heads | `talk:` shots: a presenter still + LTX-2.5 speaking the voice, checked by SyncNet |
+| Cloud video models | LTX-2.5 and Wan 2.2 14B locally (open weights). Raw motion is still below Kling/Veo |
+| Upscale / enhance | RelayVSR x2 at 0.6 detail (SeedVR2 made fur oily and crunchy) |
+| Voices | Qwen3-TTS VoiceDesign (any voice, described in words) |
+| Templates / A-B | playbook formats + `hooks` variants (same body, new first 3 s) |
+
+The gap that is left is raw motion quality on complex actions, such as hands
+and fast motion. That is the closed models' lead. If an ad needs it, the
+`talk:`/scene stills are a good input for a paid Kling or Veo shot, and the rest
+of the pipeline stays the same.
+
+| Piece | File(s) in ComfyUI/models | License |
+|---|---|---|
+| Qwen-Image-Edit 2511, Lightning 4-step fp8 | `diffusion_models/qwen_image_edit_2511_fp8_lightning_4step.safetensors`, `text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors`, `vae/qwen_image_vae.safetensors` | Apache-2.0 |
+| LTX-2.5 22B distilled int8 (+ Gemma 4 12B encoder, video/audio VAEs, 2x latent upscaler) | `diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors`, `text_encoders/gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors`, `vae/ltx-2.5-{video,audio}-vae-bf16.safetensors`, `latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors` | **LTX-2 Community**: free below $10M annual revenue |
+| Wan 2.2 I2V 14B fp8 (high + low noise) + lightx2v 4-step LoRAs | `diffusion_models/wan2.2_i2v_{high,low}_noise_14B_fp8_scaled.safetensors`, `loras/wan22_i2v_{high,low}_lightx2v_4step_r64.safetensors`, `vae/wan_2.1_vae.safetensors`, `text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors` | Apache-2.0 |
+| SeedVR2 3B int8 | `diffusion_models/seedvr2_3b_int8_convrot.safetensors`, `vae/seedvr2_ema_vae_fp16.safetensors` | Apache-2.0 |
+| RIFE v4.26 | `frame_interpolation/rife_v4.26.safetensors` | MIT |
+| InfiniteTalk (Wan 2.1 I2V 14B 480p fp8) | `diffusion_models/Wan2_1-I2V-14B-480p_fp8_e4m3fn_scaled_KJ.safetensors`, `model_patches/wan2.1_infiniteTalk_multi_fp16.safetensors`, `audio_encoders/wav2vec2-chinese-base_fp16.safetensors`, `loras/lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors` | Apache-2.0 |
+| ACE-Step 1.5 turbo | `checkpoints/ace_step_1.5_turbo_aio.safetensors` | MIT |
+| Ideogram 4.6 Dev int8 (+ its Qwen3-VL 8B encoder and magic-prompt LoRA) | `diffusion_models/ideogram_4.6_int8_convrot.safetensors`, `text_encoders/qwen3vl_8b_int8_convrot.safetensors`, `vae/flux2-vae.safetensors`, `loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors` | **Ideogram 4.6 Non-Commercial**: free commercial use only below $1M annual revenue. Get the weights from Ideogram's official repo (accept its license there). Needs ComfyUI >= 0.48 |
+| Qwen3-TTS 1.7B VoiceDesign | `C:/ai/qwen-tts/models/` (own venv: `C:/ai/qwen-tts/venv`, Python 3.11) | Apache-2.0 |
+| Ming-3.0-tts 0.5B (optional voice) | `C:/models/owned/hf/inclusionAI__Ming-3.0-tts-0.5B`, code `C:/ai/ming-tts` (own `.venv`, Python 3.11, torch 2.7.1 cu128) | MIT |
+| Whisper small.en (faster-whisper, line timing for Ming) | `C:/models/owned/hf/whisper` | MIT |
+| Kokoro-82M (fallback voice) | `C:/ai/kokoro` | Apache-2.0 |
+| SyncNet v2 + S3FD face detector (lip-sync check) | `C:/ai/syncnet` (own CPU venv; docs/SETUP-MEDIA.md) | MIT |
+| ffmpeg (BtbN, with libass) | `C:/ai/ffmpeg/*/bin` | GPL |
+
+**Ideogram 4.6 vs. Qwen-Edit (A/B on the raincoat, 2026-12-11):**
+
+| | Ideogram 4.6 | Qwen-Edit |
+|---|---|---|
+| Strength | Product accuracy; precise local edits | Moving the product into a new scene and following the prompt |
+| Weakness | Anchored to the original photo (without its magic prompt it rebuilt the forest); with the magic prompt it dropped scene details and turned a callout circle into a dog boot | Invents details when the product is held up flat |
+
+At first Ideogram only cleaned the photo and Qwen-Edit shot the scenes. Side by side,
+Ideogram looked clearly more lifelike for people and dogs, and the QA pass (below) now catches
+the details it invents. So since 2026-12-11 Ideogram shoots the scenes too, and
+Qwen-Edit is the fallback.
+
+Measured on the RTX 5070 Ti:
+
+| Step | Time |
+|---|---|
+| Scene still | 12-20 s |
+| 3 s Wan 14B shot | ~75 s (~145 s with SeedVR2) |
+| Voice, whole script | ~40 s |
+| 12 s of music | ~12 s |
+
+Every piece is optional except Wan and ffmpeg. Without it, `make_ad` falls back:
+
+| Missing | Fallback |
+|---|---|
+| Qwen-Edit / Wan 14B | Wan 5B on the photo |
+| SeedVR2 | lanczos scaling |
+| Qwen3-TTS | Kokoro |
+| ACE-Step | no music |
+| LTX-2.5 | Wan 14B for every shot, InfiniteTalk for talking ones |
+| InfiniteTalk (and no LTX) | a normal shot |
+| SyncNet | talking shots made once, unscored |
+
+### Why QA (2026-12-11)
+
+An ad showed small dog legs on top of the coat in the close-up. The still was already
+wrong; motion only animated it. Closed tools hide this by letting a person pick the good
+take out of several. Here the vision model does that pick. Calibrated on that still:
+Qwen4-35B-A3B (sees images) found the extra leg and passed the good stills, at about
+7 s per image plus about 40 s to load once per batch. An 8B Qwen3-VL missed it and looped.
+The model gets a structured checklist ("list each leg and where it joins the body") rather
+than "anything wrong?", which it answers too generously.
+
+### Shots: the format (after Higgsfield's prompt rules, 2026-12-11)
+
+`<camera>: <first frame> | moves: <one action, 3-5 beats> | show: <the selling point>`.
+The first frame (+ show) draws the still, `moves` drives the motion with "Real-time
+speed" appended, and `show` is checked by QA on both still and clip. The look is a
+customer's phone photo: one light source, deep focus, matte textures, no gloss,
+no golden hour, no bystanders. "Slowly", "slow drift" and "shallow depth of field"
+were removed from the camera moves: they produced slow motion. A/B (same still and
+seed, mean frame change): old LoRAs 9.4, slow-mo fix 17.6, three-sampler 19.4.
+
+### LTX-2.5 as the second engine (2026-12-11)
+
+LTX-2.5 22B distilled int8 (Lightricks, free under $10M a year; files from the official
+`Lightricks/LTX-2.5` repo) runs
+the ComfyUI template in `workflows.ltx`: 704x1280, 24 fps, ~50 s per 5 s clip.
+On the same stills it held a dog trotting toward the camera together where Wan
+melted, but swapped the dog's look in a body shake and swung the camera off the
+subject at night. So Wan takes the first shot and a take the check rejects is
+re-rolled on LTX (then Wan again).
+
+Every later shot also gets the first shot's still as an Ideogram reference so it
+is the same animal or person, and framing ("Extreme close-up photo...") is said
+first. "Phone" is never in a motion prompt: Wan drew a hand holding one.
+
+### Checked and not used
+
+| Model | Why not |
+|---|---|
+| MiniMax H3 / FastH3 / Pika H3 Flex (top trending open video model, Dec 2026) | Its license excludes the United States, the EU, the UK and South Korea outright |
+| Qwen-Image 2.1 | "qwen-research" license: research use only |
+| Krea 2 | License is gated (could not read it); not tried |
+| SeedVR2 3B as the default upscaler | Over-sharpens: hard, greasy-looking fur, the "too shiny" AI look. Kept as fallback |
+
+| "Three-sampler" (2 plain CFG 3.5 steps first) | As much motion as the fix LoRAs but twice the time and warps bodies. `motion(free_steps=2)` keeps it as an option |
+
+## Research notes: what is best right now
+
+* **Video.** Lightricks **LTX-2.5** (22B, July 2026, 14.8k likes, the most-liked
+  open video model) makes video with synchronized audio. It ships a distilled
+  nvfp4 transformer and an int8 Gemma-4-12B encoder that are meant for
+  16 GB cards. Downsides: the repo is gated (you need a free Hugging Face login
+  and must accept the license), it is free only under $10M in revenue, and the
+  download is about 35 GB. **This is the next upgrade.** After you accept the
+  license on huggingface.co/Lightricks/LTX-2.5, I can add it as
+  `generate_video(quality="high")`.
+* **Wan 2.2 14B** (Apache) is now installed as fp8 with the 4-step lightx2v
+  LoRAs. It runs on 16 GB with ComfyUI's own offloading, at about 2 minutes a
+  shot. HunyuanVideo 1.5 has the lowest VRAM floor but is older.
+* **Images.** Z-Image Turbo is the most-downloaded local model of the year
+  (13M downloads). FLUX.2 klein 4B (Apache) is the alternative. Qwen-Image is
+  strong for text in images, but its newest version has a non-commercial license.
+* **LoRAs** (small style or character add-ons from Civitai or Hugging Face) are
+  the next lever for quality and look. Drop them in `ComfyUI/models/loras/`;
+  adding a `lora` argument to the tools is a small change.
+
+Sources: Hugging Face model pages and download counts (checked 2026-12-09);
+[vdf.ai local video guide](https://vdf.ai/blog/best-local-video-generation-models/);
+[localaimaster: Wan 2.2 vs LTX-2 vs Hunyuan](https://localaimaster.com/blog/local-ai-video-generation);
+[vdf.ai local image guide](https://vdf.ai/blog/best-local-image-generation-models/);
+[awesome-uncensored-ai-image-models](https://github.com/Anil-matcha/awesome-uncensored-ai-image-models);
+[Higgsfield "open source": the truth](https://www.blog.brightcoding.dev/2026/11/25/higgsfield-ai-open-source-the-truth-best-free-alternatives).

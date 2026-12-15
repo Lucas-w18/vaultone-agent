@@ -1,0 +1,148 @@
+"""Studio: an ad made from the phone, start to finish, and the post log it feeds."""
+import base64
+import csv
+import io
+import json
+import time
+from pathlib import Path
+
+from PIL import Image
+
+from harness.gateway import studio
+from tests.test_dashboard import INCOME, MIND, _agent
+from tests.test_gateway import project, server  # noqa: F401  (fixtures)
+
+
+def _jpeg() -> str:
+    b = io.BytesIO()
+    Image.new("RGB", (64, 64), "red").save(b, "JPEG")
+    return base64.b64encode(b.getvalue()).decode()
+
+
+def _wait(gw, status, timeout=10):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        jobs = gw.studio.list()["jobs"]
+        if jobs and jobs[0]["status"] == status:
+            return jobs[0]
+        gw.studio._wake.set()
+        time.sleep(0.05)
+    raise AssertionError(f"job never reached {status}: {gw.studio.list()['jobs']}")
+
+
+def test_draft_make_post_kit_and_results_log(server, tmp_path):
+    gw = server.gw
+    ws = tmp_path / "ws"
+    (ws / "playbook").mkdir(parents=True)
+    (ws / "playbook" / "ads.md").write_text("Hooks first.", encoding="utf-8")
+    model = next(iter(gw.registry.models))
+    _agent(Path(gw.project.home), "income", INCOME.format(ws=str(ws).replace("\\", "/")).replace("model: m", f"model: {model}"))
+    _agent(Path(gw.project.home), "mind", MIND)
+    asked, made = [], []
+    gw.studio._ask = lambda prompt, images: asked.append((prompt, images)) or "Sure: " + json.dumps({
+        "lines": ["Your dog hates rain.", "This fixes it."], "hooks": ["Rain again?"],
+        "scenes": ["handheld: dog in the rain"], "voice": "warm", "music": "pop",
+        "caption": "Rainy walks? Who else?", "hashtags": ["dogsoftiktok", "#dograincoat"]})
+
+    def make(job):
+        made.append(job)
+        (ws / "media").mkdir(exist_ok=True)
+        return [{"file": "x-ad.mp4", "poster": "x-ad.jpg", "hook": job["lines"][0], "seconds": 9.5}]
+    gw.studio._make = make
+
+    j = json.loads(server.authed("GET", "/api/studio").body)
+    assert j["default"] == "income" and "mind" not in j["targets"] and "TikTok" in j["where"]
+
+    form = {"images": [_jpeg()], "title": "Dog Raincoat", "price": "$19.99", "about": "for rainy walks",
+            "look": "cinematic"}
+    d = json.loads(server.authed("POST", "/api/studio/draft", form).body)
+    assert d["lines"][0] == "Your dog hates rain." and d["hashtags"] == ["dogsoftiktok", "#dograincoat"]
+    assert "Hooks first." in asked[0][0] and "Dog Raincoat" in asked[0][0] and len(asked[0][1]) == 1
+    assert "Look: a film scene" in asked[0][0]
+    assert "No numbers" in asked[0][0]                                         # no invented "under two minutes"                                 # the draft is written for the look
+    assert "never a dialogue" in asked[0][0] and "No words, prices or signs drawn inside a scene" in asked[0][0]
+    assert "cut away" in asked[0][0]
+
+    r = server.authed("POST", "/api/studio/make", {**form, **d, "lines": "\n".join(d["lines"])})
+    assert r.status == 200
+    job = _wait(gw, "done")
+    assert job["to"] == "income" and job["videos"][0]["file"] == "x-ad.mp4" and made[0]["lines"][1] == "This fixes it."
+    assert made[0]["look"] == "cinematic"
+    kit = (ws / "drafts" / "posts" / "x-ad.md").read_text(encoding="utf-8")
+    assert "caption: Rainy walks? Who else?" in kit and "#dogsoftiktok #dograincoat" in kit
+
+    p = {"job": job["id"], "file": "x-ad.mp4", "platform": "TikTok", "url": "https://www.tiktok.com/@x/video/1"}
+    assert server.authed("POST", "/api/studio/posted", p).status == 200
+    rows = list(csv.DictReader(open(ws / "research" / "results.csv", encoding="utf-8")))
+    assert rows[0]["url"].endswith("/video/1") and rows[0]["product"] == "Dog Raincoat" and rows[0]["platform"] == "TikTok"
+    assert server.authed("POST", "/api/studio/posted", {**p, "url": "javascript:x"}).status == 400
+
+
+def test_studio_refuses_what_it_should(server, tmp_path):
+    gw = server.gw
+    _agent(Path(gw.project.home), "mind", MIND)
+    assert server.authed("POST", "/api/studio/make", {"lines": "hi"}).status == 400            # no photo
+    assert server.authed("POST", "/api/studio/make", {"images": [_jpeg()]}).status == 400      # no lines
+    assert server.authed("POST", "/api/studio/make", {"images": [_jpeg()], "lines": "hi", "to": "mind"}).status == 403
+    assert server.authed("POST", "/api/studio/make", {"images": ["not base64!"], "lines": "hi"}).status == 400
+    assert server.req("GET", "/api/studio").status == 401
+
+
+def test_a_failed_ad_is_reported_and_the_queue_goes_on(server):
+    gw = server.gw
+    gw.studio._make = lambda job: (_ for _ in ()).throw(RuntimeError("ComfyUI ran out of memory"))
+    assert server.authed("POST", "/api/studio/make", {"images": [_jpeg()], "lines": "hi"}).status == 200
+    job = _wait(gw, "error")
+    assert "out of memory" in job["error"]
+
+
+def test_parse_draft_needs_lines():
+    assert studio._parse_draft('x {"lines": "one\\ntwo"} y')["lines"] == ["one", "two"]
+    try:
+        studio._parse_draft("no json")
+        raise AssertionError
+    except studio.StudioError:
+        pass
+
+
+def test_parse_draft_keeps_model_title_and_joins_hashtags():
+    d = studio._parse_draft('{"lines": ["a"], "title": "Scraper", "hashtags": ["#ice scraper"]}')
+    assert d["title"] == "Scraper" and d["hashtags"] == ["#icescraper"] and "style" not in d
+
+
+def test_a_restart_fails_only_the_running_job_and_the_queue_waits(tmp_path):
+    jobs = [{"id": "a", "status": "running"}, {"id": "b", "status": "queued"}, {"id": "c", "status": "done"}]
+    (tmp_path / "studio-jobs.json").write_text(json.dumps(jobs), encoding="utf-8")
+    s = studio.Studio(str(tmp_path), lambda to: str(tmp_path), make=lambda job: time.sleep(60))  # never finishes here
+    assert [j["status"] for j in s.jobs][0] == "error" and s.jobs[2]["status"] == "done"
+    assert s.jobs[1]["status"] in ("queued", "running")              # picked up again, not thrown away
+    assert json.loads((tmp_path / "studio-jobs.json").read_text(encoding="utf-8"))[0]["status"] == "error"   # on disk too
+
+
+def test_the_draft_prompt_carries_the_hook_structure_and_casting_rules():
+    from harness.gateway import studio
+    for needle in ("hook, then the problem", "under 9 words", "every 2-3 seconds", "one small", "I tested this"):
+        assert needle in studio.craft() + studio.HOOK_TYPES          # the rules live in the ugc-ad-shots skill
+    p = studio.DRAFT.format(playbook="", title="", price="", about="", idea="", style="", look="", hook_types="",
+                            craft=studio.craft())
+    assert p.endswith("the end card shows it.") and "name: ugc-ad-shots" not in p   # the rules, not the header
+
+
+def test_animation_looks_name_their_material_and_stay_stylised():
+    from harness import prompting
+    for name, word in (("claymation", "plasticine"), ("anime", "cel-shaded")):
+        lk = prompting.look(name)
+        assert word in lk["still"] and not lk["real"] and lk["mic"] == ""
+    assert "12 fps" in prompting.look("claymation")["motion"]
+    assert "Objects keep their weight" not in prompting.motion("a clay fox on a shelf", "hops", "", "static",
+                                                               "claymation")
+
+
+def test_every_drafted_shot_is_told_the_one_setting():
+    from harness.gateway import studio
+    d = studio._parse_draft('{"lines": ["a"], "setting": "in a dark gravel driveway at dawn, flat blue light", '
+                            '"scenes": ["talk: a woman in her car in a dark gravel driveway at dawn, flat blue light", '
+                            '"macro: the scraper on the glass | moves: it slides | show: clear glass"]}')
+    assert d["scenes"][0].count("gravel") == 1
+    assert d["scenes"][1] == ("macro: the scraper on the glass, in a dark gravel driveway at dawn, flat blue light"
+                              " | moves: it slides | show: clear glass")

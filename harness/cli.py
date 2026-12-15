@@ -1,0 +1,206 @@
+"""Command line entry point: `harness [models|init|serve|wake] | [repl options]`."""
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+
+from rich.console import Console
+from rich.table import Table
+
+from . import REPO_DIR
+
+
+def models_path(arg: str | None = None, home: str | None = None) -> str:
+    """Same precedence as Project.at(): explicit > VAULTONE_MODELS > <home>/models.yaml > engine default."""
+    from .instructions import vaultone_home
+    home = os.path.realpath(os.path.expanduser(home or vaultone_home()))
+    for p in (arg, os.environ.get("VAULTONE_MODELS"), os.path.join(home, "models.yaml"),
+              os.path.join(os.getcwd(), "models.yaml"), os.path.join(REPO_DIR, "models.yaml")):
+        if p and os.path.isfile(p):
+            return p
+    raise SystemExit("models.yaml not found: use --models or VAULTONE_MODELS, or run it from a clone of the repo, installed with `pip install -e .` (the engine's templates and models.yaml live in the clone)")
+
+
+def cmd_models(args) -> int:
+    from .models import Registry
+    from .models import smoke
+    con = Console()
+    reg = Registry.load(models_path(args.models, args.home))
+    if args.action == "list":
+        t = Table("name", "provider", "model", "native_tools", "thinking", "ctx", "enabled")
+        for m in reg.models.values():
+            t.add_row(m.name, m.provider, m.model, str(m.native_tools), m.thinking,
+                      str(m.context_length), "yes" if m.enabled else "no")
+        con.print(t)
+        return 0
+    names = [args.only] if args.only else [n for n, m in reg.models.items() if m.enabled]
+    rows = []
+    for n in names:
+        con.print(f"[bold]testing {n}[/] …")
+        from .models import ModelClient
+        rows.append(smoke.run(ModelClient(reg.get(n))))
+    t = Table("model", "provider", "native_tools", "thinking", "plain", "tool call", "recovery", "time (s)")
+    mark = lambda r, k: ("[green]pass[/]" if r[k] else "[red]FAIL[/]") + f" {r[k + '_s']}s"
+    for r in rows:
+        t.add_row(r["model"], r["provider"], str(r["native_tools"]), r["thinking"],
+                  mark(r, "plain"), mark(r, "tool"), mark(r, "recovery"), str(r["total_s"]))
+    con.print(t)
+    for r in rows:
+        for k in ("plain", "tool", "recovery"):
+            con.print(f"  {r['model']:<22} {k:<9} {r[k + '_note']}")
+    disabled = [n for n, m in reg.models.items() if not m.enabled]
+    if disabled and not args.only:
+        con.print(f"[dim]skipped (disabled): {', '.join(disabled)}[/]")
+    return 0 if all(r["plain"] and r["tool"] and r["recovery"] for r in rows) else 1
+
+
+def cmd_serve(args) -> int:
+    from .app import Project
+    from .gateway.security import BindRefused, check_bind, load_or_create_token, rotate_token, tailscale_info
+    con = Console()
+    project = Project.at(args.home, args.workspace, args.models)
+    tok_path = project.gateway_token_path
+    if args.rotate_token:
+        rotate_token(tok_path)
+        con.print(f"new token written to {tok_path}; every logged-in device must log in again")
+    if args.show_token or args.rotate_token:
+        con.print(load_or_create_token(tok_path)[0], markup=False, highlight=False)
+        return 0
+    names = list(args.allow_host or [])
+    try:
+        binds = [check_bind(b) for b in (args.bind or ["127.0.0.1"])]
+        if not args.bind and not args.no_tailscale:
+            ts_ip, ts_name = tailscale_info()
+            if ts_ip:
+                binds.append(ts_ip)
+                names.append(ts_name or "")
+            else:
+                con.print("[yellow]Tailscale address not found: listening on 127.0.0.1 only[/]")
+    except BindRefused as e:
+        con.print(f"[red]{e}[/]")
+        return 2
+    gi = os.path.join(project.home, ".gitignore")
+    if os.path.isdir(os.path.join(project.home, ".git")):
+        txt = open(gi, encoding="utf-8").read() if os.path.isfile(gi) else ""
+        if "gateway_token" not in txt:
+            con.print(f"[yellow]warning: your home is a git repo; add `gateway_token` to {gi}[/]")
+    sch = _start_scheduled_agents(project, con)
+    from .gateway.server import serve
+    return serve(project, args.port, binds, names, out=lambda m: con.print(m, markup=False, highlight=False),
+                 scheduler=sch)
+
+
+def _start_scheduled_agents(project, con):
+    """The always-on gateway also runs scheduled agents (every/task), in a
+    background thread, so one process is the whole persistent agent."""
+    import threading
+
+    from .scheduler import Scheduler, SchedulerBusy, load_prompt_jobs
+    try:
+        jobs = load_prompt_jobs(project)
+    except (OSError, ValueError) as e:
+        con.print(f"[yellow]scheduled agents not started: {e}[/]")
+        return None
+    sch = Scheduler(jobs, os.path.join(project.home, "schedule_state.json"),
+                    os.path.join(project.home, "schedule_log.jsonl"), reload=lambda: load_prompt_jobs(project))
+    show = lambda r: con.print(f"{r['ts']} {r['job']} {'ok' if r['ok'] else 'FAILED'} "   # noqa: E731
+                               f"{r.get('result') or r.get('error', '')}"[:300], markup=False, highlight=False)
+
+    def run():
+        try:
+            sch.run_forever(on_run=show)
+        except SchedulerBusy:
+            con.print("scheduled agents: another `harness wake` is running them")
+    threading.Thread(target=run, daemon=True, name="scheduler").start()
+    con.print("scheduled agents: " + (", ".join(f"{j.name} every {j.every:g}s" for j in jobs) or "none yet")
+              + " (new schedules are picked up within a minute)")
+    return sch
+
+
+def cmd_wake(args) -> int:
+    from .app import Project
+    from .scheduler import Scheduler, SchedulerBusy, load_prompt_jobs
+    con = Console()
+    project = Project.at(args.home, args.workspace, args.models)
+    path = args.schedule or os.path.join(project.home, "schedule.yaml")
+    for w in project.agents()[1]:
+        con.print(f"[yellow]skipped {w}[/]")
+    jobs = load_prompt_jobs(project, path)
+    if not jobs:
+        con.print(f"[red]nothing to run:[/] no {path} and no agent with every/task in {project.home}/agents")
+        return 2
+    sch = Scheduler(jobs, os.path.join(project.home, "schedule_state.json"),
+                    os.path.join(project.home, "schedule_log.jsonl"))
+    for j in jobs:
+        con.print(f"  {j.name}: every {j.every:g}s")
+    show = lambda r: con.print(f"{r['ts']} {r['job']} {'ok' if r['ok'] else 'FAILED'} {r['seconds']}s "
+                               f"{r.get('result') or r.get('error', '')}", markup=False, highlight=False)
+    if args.once:
+        for r in sch.tick():
+            show(r)
+        return 0
+    try:
+        sch.run_forever(on_run=show)
+    except SchedulerBusy as e:
+        con.print(f"[red]{e}[/]")
+        return 2
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="harness")
+    ap.add_argument("--models", help="path to models.yaml")
+    ap.add_argument("--home", help="private home (default: VAULTONE_HOME or ~/.vaultone)")
+    ap.add_argument("--workspace", help="agent sandbox (default: <home>/workspace)")
+    sub = ap.add_subparsers(dest="cmd")
+    m = sub.add_parser("models", help="list or smoke-test registered models")
+    m.add_argument("action", choices=["list", "test"])
+    m.add_argument("--only", help="test a single model (even if disabled)")
+    sub.add_parser("init", help="create the private home from templates/ (never overwrites)")
+    g = sub.add_parser("serve", help="phone gateway: web UI on 127.0.0.1 + your Tailscale IP")
+    g.add_argument("--port", type=int, default=8765, help="port (default: 8765)")
+    g.add_argument("--bind", action="append", help="address to listen on (repeatable; loopback or Tailscale only)")
+    g.add_argument("--no-tailscale", action="store_true", help="listen on 127.0.0.1 only")
+    g.add_argument("--allow-host", action="append", help="extra Host name to accept (e.g. a MagicDNS name)")
+    g.add_argument("--show-token", action="store_true", help="print the login token and exit")
+    g.add_argument("--rotate-token", action="store_true", help="replace the token (logs out every device) and exit")
+    md = sub.add_parser("media", help="image/video setup: what is installed; `media get <piece>` downloads")
+    md.add_argument("rest", nargs="*", help="get <piece> ...")
+    w = sub.add_parser("wake", help="persistent agent: run the prompt jobs in <home>/schedule.yaml forever")
+    w.add_argument("--schedule", help="schedule file (default: <home>/schedule.yaml)")
+    w.add_argument("--once", action="store_true", help="run whatever is due now, then exit")
+    args, rest = ap.parse_known_args(argv)
+    for stream in (sys.stdout, sys.stderr):      # cp1252 consoles/log files: never crash on a stray arrow
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    if args.cmd == "init":
+        from .init import init_home
+        from .instructions import vaultone_home
+        home = os.path.realpath(os.path.expanduser(args.home or vaultone_home()))
+        con = Console()
+        for rel, what in init_home(home):
+            con.print(f"  {'[green]created[/]' if what == 'created' else '[dim]kept   [/]'} {rel}")
+        con.print(f"home: {home}  — edit SOUL.md, USER.md, AGENTS.md and DELEGATION.md there.")
+        return 0
+    if args.cmd == "models":
+        return cmd_models(args)
+    if args.cmd == "serve":
+        return cmd_serve(args)
+    if args.cmd == "wake":
+        return cmd_wake(args)
+    if args.cmd == "media":
+        from . import media, media_setup
+        from .instructions import vaultone_home
+        home = os.path.realpath(os.path.expanduser(args.home or vaultone_home()))
+        return media_setup.main(media.config(home), args.rest)
+    from .repl import main as repl_main   # noqa: PLC0415  (Phase 6)
+    return repl_main(argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

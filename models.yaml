@@ -1,0 +1,107 @@
+# Model registry. The only place a model is named. One active model at a time:
+# switching an Ollama model unloads any other loaded model first.
+#
+# thinking: none | think_tags (<think>…</think> in the text) | separate_field
+# think:    ask the server to reason (Ollama `think`); omit for server default
+default: build_model
+
+models:
+  build_model:
+    provider: ollama
+    model: qwen4:35b-a3b-q4_K_M
+    base_url: http://localhost:11434
+    api_key_env: null
+    context_length: 32768
+    native_tools: true
+    thinking: separate_field
+    think: false
+    vision: true
+    temperature: 0.2
+    max_tokens: 4096
+    notes: stock Qwen4-35B-A3B; builds and runs the harness
+
+  test_model:
+    provider: ollama
+    model: hf.co/dealignai/Qwen4-35B-A3B-UNCENSORED-GGUF:Q4_K_M
+    base_url: http://localhost:11434
+    context_length: 32768
+    native_tools: true
+    thinking: separate_field
+    think: false
+    vision: true
+    temperature: 0.2
+    max_tokens: 4096
+    notes: >
+      Abliterated (uncensored) build. Loads in Ollama 0.40.21
+      (arch qwen4exp). If an Ollama build cannot load it, serve the GGUF with
+      llama.cpp `llama-server -m <gguf> --jinja --port 8080` (or LM Studio) and
+      use the openai_local entry below instead.
+
+  build_model_prompted:
+    provider: ollama
+    model: qwen4:35b-a3b-q4_K_M
+    base_url: http://localhost:11434
+    context_length: 32768
+    native_tools: false
+    thinking: separate_field
+    think: false
+    temperature: 0.2
+    max_tokens: 4096
+    notes: same weights as build_model, exercises the prompted-tools fallback
+
+  build_model_openai:
+    provider: openai
+    model: qwen4:35b-a3b-q4_K_M
+    base_url: http://localhost:11434/v1
+    context_length: 32768
+    native_tools: true
+    thinking: separate_field
+    temperature: 0.2
+    max_tokens: 4096
+    notes: same weights served through Ollama's OpenAI-compatible endpoint; exercises the openai provider live
+
+  openai_local:
+    provider: openai
+    model: local-model
+    base_url: http://localhost:8080/v1
+    api_key_env: null
+    context_length: 32768
+    native_tools: true
+    thinking: think_tags
+    enabled: false
+    notes: llama.cpp server / LM Studio / vLLM; enable when a server is running
+
+  openai_example:
+    provider: openai
+    model: gpt-5
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY
+    context_length: 128000
+    native_tools: true
+    thinking: none
+    vision: true
+    enabled: false
+    notes: also OpenRouter (https://openrouter.ai/api/v1) / NVIDIA NIM; disabled until a key is set
+
+  anthropic_example:
+    provider: anthropic
+    model: claude-opus-5-5
+    base_url: https://api.anthropic.com
+    api_key_env: ANTHROPIC_API_KEY
+    context_length: 1000000
+    native_tools: true
+    thinking: separate_field
+    thinking_in_history: true
+    vision: true
+    temperature: null
+    max_tokens: 16000
+    enabled: false
+    notes: thinking is always on for this model (no temperature, no thinking param); disabled until a key is set
+
+# Aliases: a stable name -> a model entry above, so swapping the model behind
+# `stack-uncensored` is this one line (add the new entry under models: first).
+aliases:
+  stack-uncensored: test_model
+
+roles:
+  maker: build_model

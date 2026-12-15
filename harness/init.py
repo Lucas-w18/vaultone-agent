@@ -1,0 +1,39 @@
+"""`python -m harness init`: create the private home from templates/.
+
+Copies every file under templates/ into the home (VAULTONE_HOME, default
+~/.vaultone), keeping the same relative paths. Existing files are never
+overwritten — init is safe to re-run.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+
+from . import REPO_DIR
+from .instructions import vaultone_home
+
+TEMPLATES_DIR = os.path.join(REPO_DIR, "templates")
+HOME_DIRS = ("skills", "sessions", "workspace", "vision")
+
+
+def init_home(home: str | None = None, templates: str = TEMPLATES_DIR) -> list[tuple[str, str]]:
+    """Returns [(relative path, "created" | "kept")]."""
+    if not os.path.isdir(templates):
+        raise SystemExit(f"no templates at {templates}: run it from a clone of the repo, installed with `pip install -e .` (the engine's templates and models.yaml live in the clone)")
+    home = os.path.realpath(os.path.expanduser(home or vaultone_home()))
+    for d in HOME_DIRS:
+        os.makedirs(os.path.join(home, d), exist_ok=True)
+    out = []
+    for d, _, files in os.walk(templates):
+        for f in sorted(files):
+            src = os.path.join(d, f)
+            rel = os.path.relpath(src, templates)
+            dst = os.path.join(home, rel)
+            if os.path.exists(dst):
+                out.append((rel.replace("\\", "/"), "kept"))
+                continue
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(src, "rb") as fs, open(dst, "xb") as fd:     # "x": never clobber, even in a race
+                shutil.copyfileobj(fs, fd)
+            out.append((rel.replace("\\", "/"), "created"))
+    return sorted(out)

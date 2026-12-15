@@ -1,0 +1,225 @@
+"""Assemble a working agent from the private home directory.
+
+Everything personal lives in the home (VAULTONE_HOME, default ~/.vaultone):
+DELEGATION.md, SOUL.md, USER.md, MEMORY.md, AGENTS.md, state.md, skills/,
+sessions/, HANDOFF.md. The engine repo
+ships only templates (see `python -m harness init`).
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+from delegation import DEFAULT_READONLY, Gate
+
+from . import HARNESS_DIR, REPO_DIR
+from .agents import load_agents, role_block
+from .instructions import Loaded, find_repo_root, load_identity, load_instructions, vaultone_home
+from .models import ModelClient, Registry
+from .prompt import build_chat_prompt, build_system_prompt
+from .skills import SkillSet, discover, search_dirs
+from .state import prompt_block
+from .hooks import load as load_hooks
+from .sandbox import load as load_sandbox
+from .browser import available as browser_available
+from .ads import setup as ads_setup
+from .media import config as media_config
+from .tools import Dispatcher, terminal_approve
+
+_HUBS: dict = {}
+PATH_TOOLS = ("read_file", "write_file", "edit_file", "list_dir", "glob", "grep", "view_image")
+# An isolated agent's DELEGATION.md: its own folder and the web, nothing else.
+MIND_RULES = """# Rules for an isolated agent (harness/agents.py ISOLATED_TOOLS)
+## Do
+- read_file: **
+- write_file: **
+- edit_file: **
+- list_dir: **
+- glob: **
+- grep: **
+- view_image: **
+- todo_write: *
+- web_search: *
+- web_fetch: *
+"""
+
+
+def auto_approver(workspace: str, full: bool = False):
+    """permissions: auto approves every Ask except a file tool aimed outside the
+    agent's own folder (that still needs a human, so unattended it is a no).
+    Commands, web, connectors and delegation are approved; with the OS sandbox
+    on, commands are confined by Windows instead. permissions: full approves all."""
+    from delegation import paths as P
+
+    def approve(call, reason) -> bool:
+        if full or call.name not in PATH_TOOLS:
+            return True
+        p = (call.arguments or {}).get("path") or "."
+        return P.is_within(P.resolve(p, workspace), workspace)
+    return approve
+
+
+def mcp_hub(home: str):
+    """One MCP hub per home per process (servers start on first use)."""
+    if home not in _HUBS:
+        import atexit
+
+        from .mcp import Hub
+        _HUBS[home] = hub = Hub(os.path.join(home, "mcp.json"))
+        atexit.register(hub.stop)
+    return _HUBS[home]
+
+
+@dataclass
+class Project:
+    home: str                 # private: personal config + harness-written state
+    workspace: str            # the agent's sandbox (default: <home>/workspace)
+    models_path: str          # <home>/models.yaml if present, else the engine default
+
+    @classmethod
+    def at(cls, home: str | None = None, workspace: str | None = None,
+           models_path: str | None = None) -> "Project":
+        home = os.path.realpath(os.path.expanduser(home or vaultone_home()))
+        os.makedirs(home, exist_ok=True)
+        ws = os.path.realpath(os.path.expanduser(workspace or os.path.join(home, "workspace")))
+        os.makedirs(ws, exist_ok=True)
+        if not models_path:
+            personal = os.path.join(home, "models.yaml")
+            models_path = personal if os.path.isfile(personal) else os.path.join(REPO_DIR, "models.yaml")
+        return cls(home, ws, os.path.realpath(models_path))
+
+    @property
+    def root(self) -> str:           # back-compat name: personal files live in the home
+        return self.home
+
+    def _h(self, *p: str) -> str:
+        return os.path.join(self.home, *p)
+
+    # ── files in the home ────────────────────────────────────────────────────
+    rules_path = property(lambda self: self._h("DELEGATION.md"))
+    sessions_dir = property(lambda self: self._h("sessions"))
+    handoff_path = property(lambda self: self._h("HANDOFF.md"))
+    state_path = property(lambda self: self._h("state.md"))
+    gateway_token_path = property(lambda self: self._h("gateway_token"))
+
+    def protected_paths(self) -> tuple[str, ...]:
+        """Host-protected (write-Never): the engine, model config and every
+        harness-written file. SOUL.md / AGENTS.md / DELEGATION.md are built-in
+        Nevers in the gate; USER.md / MEMORY.md / state.md change only through
+        their gated tools."""
+        return (HARNESS_DIR, self.models_path, self.handoff_path, self.sessions_dir, self.state_path,
+                self._h("USER.md"), self._h("MEMORY.md"), self._h("check_patterns.txt"),
+                self.gateway_token_path, self._h("schedule.yaml"), self._h("schedule_state.json"),
+                self._h("agents"), self._h("mcp.json"), self._h("notify.json"), self._h("HEARTBEAT.md"),
+                self._h("sessions.db"), self._h("checkpoints"), self._h("model.lock"),
+                self._h("learned-skills"), self._h("learn_state.json"), self._h("hooks.json"),
+                self._h("sandbox.json"), self._h("ops"))
+
+    def private_paths(self) -> tuple[str, ...]:
+        """No tool here may touch these, reads included: isolated agents' homes."""
+        return (self._h("minds"),)
+
+    def gate(self) -> Gate:
+        return Gate(rules_path=self.rules_path, workspace=self.workspace, protected=self.protected_paths(),
+                    private=self.private_paths(),
+                    readonly_tools=DEFAULT_READONLY | {"memory_read", "search_sessions", "todo_write", "repo_map"})
+
+    def _repo_root(self) -> str | None:
+        """The code repo the workspace sits in, if any — for AGENTS.md walks and
+        project skill dirs. The home itself is not treated as a project."""
+        root = find_repo_root(self.workspace)
+        return None if os.path.normcase(root) == os.path.normcase(self.home) else root
+
+    def skills(self) -> SkillSet:
+        root = self._repo_root()
+        dirs = search_dirs(root or self.workspace, self.home)
+        if root is None:                         # no project: personal + user-level dirs only
+            dirs = dirs[3:]
+        from .learn import learned_dir                # self-written skills: last, and never trusted
+        return discover(dirs + [(learned_dir(self.home), False)])
+
+    def instructions(self) -> Loaded:
+        return load_instructions(self.workspace, repo_root=self._repo_root() or self.workspace, home=self.home)
+
+    def identity(self) -> Loaded:
+        return load_identity(self.home)
+
+    def system_prompt(self, skills: SkillSet, mode: str = "agent", agent=None) -> str:
+        role = role_block(agent, self.workspace) if agent else ""
+        if mode == "chat":                   # identity + role + state; no tool rules, no skill index
+            return build_chat_prompt("\n\n".join(x for x in (self.identity().text, role,
+                                                               prompt_block(self.state_path)) if x))
+        instr = "\n\n".join(x for x in (self.identity().text, role, prompt_block(self.state_path),
+                                         self.instructions().text, self._agent_index(agent)) if x)
+        return build_system_prompt(self.workspace, instr, skills.index(), mind=bool(agent and agent.isolated))
+
+    def _agent_index(self, agent=None) -> str:
+        """Lists the other agents, for the delegate tool."""
+        if agent is not None and agent.tools is not None and "delegate" not in agent.tools:
+            return ""
+        agents, _ = self.agents()
+        lines = [f"- @{a.name}: {(a.role.strip().splitlines() or [a.model or ''])[0][:160]}"
+                 for a in agents.values() if (agent is None or a.name != agent.name) and not a.isolated]
+        return ("## Agents you can delegate to (delegate tool)\n\n" + "\n".join(lines)) if lines else ""
+
+    def dispatcher(self, skills: SkillSet, approve=terminal_approve, agent=None, cls=Dispatcher,
+                   depth: int = 0) -> Dispatcher:
+        """agent: its tool list limits what is offered; permissions: auto approves
+        every Ask (Nevers, the built-in ones included, still refuse). A delegated
+        agent (depth 1) cannot delegate again."""
+        if agent is not None and agent.auto:
+            approve = auto_approver(self.workspace, full=agent.permissions == "full")
+        return cls(self.workspace, self.gate(), approve=approve, skills=skills,
+                   memory_dir=self.home, state_path=self.state_path,
+                   allowed_tools=agent.tools if agent is not None else None,
+                   web=True, sessions_home=self.home, mcp=mcp_hub(self.home), skill_home=self.home,
+                   hooks=load_hooks(self.home), sandbox=load_sandbox(self.home), browser=browser_available(),
+                   media=(m := media_config(self.home)), ads=ads_setup(m),
+                   delegate_fn=self._delegate(approve) if depth == 0 else None)
+
+    def _delegate(self, approve):
+        """delegate(agent, task): run @agent on the task in a fresh session and
+        return its final answer. Its own tools and permissions apply; an Ask it
+        meets goes to the caller's approver (auto agents approve their own)."""
+        def run(name: str, task: str) -> str:
+            from .sessions import Session
+            agents, _ = self.agents()
+            a = agents.get(name)
+            if a is not None and a.isolated:
+                raise PermissionError(f"@{name} is isolated: no other agent can talk to it")
+            if a is None:
+                raise LookupError(f"no agent @{name}; agents: {', '.join('@' + n for n in agents) or 'none'}")
+            proj = self.for_agent(a)
+            skills = proj.skills()
+            client = proj.client(a.model)
+            if hasattr(client, "activate"):
+                client.activate()
+            d = None if a.mode == "chat" else proj.dispatcher(skills, approve=approve, agent=a, depth=1)
+            s = Session.create(proj.sessions_dir, f"@{a.name}", proj.system_prompt(skills, a.mode, a),
+                               mode=a.mode)
+            res = s.run_turn(client, d, task)
+            return f"@{a.name} finished ({res.stop_reason}):\n{res.text.strip()}"
+        return run
+
+    # ── agents (<home>/agents/*.md) ──────────────────────────────────────────
+    def agents(self):
+        return load_agents(self.home)
+
+    def for_agent(self, agent) -> "Project":
+        """The same home with the agent's own workspace, if it names one."""
+        if agent is None or not agent.workspace:
+            return self
+        if agent.isolated:
+            from .agents import mind_home
+            p = Project.at(mind_home(self.home, agent.name), agent.workspace, self.models_path)
+            if not os.path.isfile(p.rules_path):
+                with open(p.rules_path, "w", encoding="utf-8") as f:
+                    f.write(MIND_RULES)
+            return p
+        return Project.at(self.home, agent.workspace, self.models_path)
+
+    def registry(self) -> Registry:
+        return Registry.load(self.models_path)
+
+    def client(self, model: str | None = None) -> ModelClient:
+        return self.registry().client(model)

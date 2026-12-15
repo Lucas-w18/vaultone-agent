@@ -1,0 +1,292 @@
+"""Wake-up loop: run jobs on a schedule, forever, one at a time.
+
+A job is a name, an interval and a function. Last-run times persist in a JSON
+file, so a restart neither re-runs everything at once nor forgets a job. A job
+that raises is logged and retried with backoff; it never kills the loop. One
+scheduler per state file (an OS file lock), so two copies cannot double-run.
+
+    harness wake            runs the prompt jobs in <home>/schedule.yaml:
+
+    jobs:
+      - name: morning-check
+        every: 1d                      # s / m / h / d
+        prompt: "Read state.md and list what is left to do."
+        model: build_model             # optional, default model otherwise
+
+Agents with `every:` and `task:` (<home>/agents/*.md) are jobs too, named
+@agent. Jobs run unattended through the normal gate. Nobody is there to
+answer an Ask, so every Ask is denied and lands in HANDOFF.md as refused,
+unless the agent has `permissions: auto` (every Ask approved; Nevers still refuse).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import threading
+import time
+import traceback
+from dataclasses import dataclass
+from typing import Callable
+
+_EVERY = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([smhd]?)\s*$")
+_UNIT = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+def parse_every(v) -> float:
+    if isinstance(v, (int, float)) and v > 0:
+        return float(v)
+    m = _EVERY.match(str(v))
+    if not m or float(m.group(1)) <= 0:
+        raise ValueError(f"bad interval {v!r} (use e.g. 90s, 15m, 6h, 1d)")
+    return float(m.group(1)) * _UNIT[m.group(2)]
+
+
+@dataclass
+class Job:
+    name: str
+    every: float                       # seconds between successful runs
+    fn: Callable[[], object]           # its return value is logged (str() of it, clipped)
+    backoff: float = 300.0             # first retry after a failure; doubles, capped at `every`
+
+
+class SchedulerBusy(RuntimeError):
+    pass
+
+
+class _Lock:
+    """Exclusive, non-blocking OS lock on a file; released when the process dies."""
+    def __init__(self, path: str):
+        self.path, self.f = path, None
+
+    def __enter__(self):
+        self.f = open(self.path, "a+")
+        try:
+            if os.name == "nt":
+                import msvcrt
+                self.f.seek(0)
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(self.f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            self.f.close()
+            raise SchedulerBusy(f"another scheduler holds {self.path}") from None
+        return self
+
+    def __exit__(self, *exc):
+        self.f.close()
+
+
+class Scheduler:
+    def __init__(self, jobs: list[Job], state_path: str, log_path: str | None = None, *,
+                 clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep,
+                 reload: Callable[[], list[Job]] | None = None):
+        names = [j.name for j in jobs]
+        if len(set(names)) != len(names):
+            raise ValueError("job names must be unique")
+        self.jobs, self.state_path, self.log_path = jobs, state_path, log_path
+        self.clock, self.sleep, self.reload = clock, sleep, reload
+        self.state = self._load()
+        self.running: str | None = None                   # the job running right now (for the dashboard)
+        self._wake = threading.Event()
+
+    def run_soon(self, name: str) -> None:
+        """Make a job due now ("Run now" on the phone); the loop wakes for it."""
+        if name not in {j.name for j in self.jobs}:
+            raise KeyError(name)
+        self.state[name] = {**self.state.get(name, {}), "last": 0.0, "ok": True, "failures": 0}
+        self._save()
+        self._wake.set()
+
+    def _nap(self, seconds: float) -> None:
+        if self.sleep is time.sleep:                      # the real loop: sleep, but wake for run_soon
+            self._wake.wait(seconds)
+            self._wake.clear()
+        else:
+            self.sleep(seconds)
+
+    def _load(self) -> dict:
+        try:
+            with open(self.state_path, encoding="utf-8-sig") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save(self) -> None:
+        tmp = self.state_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(self.state, f, indent=1)
+        os.replace(tmp, self.state_path)
+
+    def next_run(self, job: Job) -> float:
+        s = self.state.get(job.name)
+        if not s:
+            return 0.0                                    # never ran: due now
+        if s.get("ok", True):
+            return s["last"] + job.every
+        return s["last"] + min(job.backoff * 2 ** (s.get("failures", 1) - 1), job.every)
+
+    def tick(self) -> list[dict]:
+        """Run every due job once, in order. Returns one log record per run."""
+        out = []
+        for job in self.jobs:
+            if self.clock() < self.next_run(job):
+                continue
+            t0 = self.clock()
+            prev = self.state.get(job.name, {})
+            # recorded before it runs: a run cut short (gateway restart) waits for its next
+            # slot instead of starting over on every restart
+            self.state[job.name] = {**prev, "last": t0, "ok": prev.get("ok", True)}
+            self._save()
+            self.running = job.name
+            try:
+                result, ok = job.fn(), True
+                rec = {"result": str(result)[:500] if result is not None else ""}
+            except Exception as e:                        # a job never kills the loop
+                ok = False
+                rec = {"error": f"{type(e).__name__}: {e}", "trace": traceback.format_exc()[-1500:]}
+            finally:
+                self.running = None
+            self.state[job.name] = {"last": t0, "ok": ok,
+                                    "failures": 0 if ok else prev.get("failures", 0) + 1}
+            self._save()
+            rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t0)), "job": job.name,
+                   "ok": ok, "seconds": round(self.clock() - t0, 1), **rec}
+            if self.log_path:
+                with open(self.log_path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            out.append(rec)
+        return out
+
+    def run_forever(self, *, stop: Callable[[], bool] = lambda: False, max_sleep: float = 60.0,
+                    on_run: Callable[[dict], None] | None = None) -> None:
+        with _Lock(self.state_path + ".lock"):
+            while not stop():
+                if self.reload:                           # pick up new/changed schedules without a restart
+                    try:
+                        self.jobs = self.reload()
+                    except Exception:                     # a bad edit keeps the last good job list
+                        pass
+                for rec in self.tick():
+                    if on_run:
+                        try:
+                            on_run(rec)
+                        except Exception:                 # showing a result must never stop the schedule
+                            pass
+                wait = min((self.next_run(j) for j in self.jobs), default=self.clock() + max_sleep)
+                self._nap(max(1.0, min(max_sleep, wait - self.clock())))
+
+
+# ── prompt jobs from <home>/schedule.yaml ───────────────────────────────────
+QUIET = "HEARTBEAT_OK"
+SCHEDULED_STEPS = 60       # unattended shifts: research and builds take more steps than a chat turn
+SCHEDULED_NOTE = (f"\n\n(This is a scheduled run; nobody is watching. Your final answer is sent to the user's "
+                  f"phone. If there is nothing worth telling them, reply exactly {QUIET}.)")
+
+
+def prompt_job(project, name: str, every, prompt, model: str | None = None, agent=None) -> Job:
+    """A job that runs one unattended agent turn in a fresh session. The final
+    answer is pushed to the phone (notify.json) unless it is HEARTBEAT_OK;
+    a failed run is pushed too. prompt may be a function (read at run time)."""
+    from .sessions import Session
+
+    def fn():
+        from . import notify
+        from .gpu import model_turn
+        try:
+            with model_turn(project.home):
+                out, text = run()
+        except Exception as e:
+            notify.send(project.home, f"{name} failed", f"{type(e).__name__}: {e}")
+            raise
+        if text and not text.strip().upper().startswith(QUIET):
+            notify.send(project.home, name, text)
+        return out
+
+    def run():
+        proj = project.for_agent(agent)
+        skills = proj.skills()
+        client = proj.client(model or (agent.model if agent else None))
+        client.activate()
+        d = proj.dispatcher(skills, approve=lambda call, reason: False, agent=agent)   # Ask = no, unless auto
+        s = Session.create(proj.sessions_dir, f"@{agent.name}" if agent else client.cfg.name,
+                           proj.system_prompt(skills, "agent", agent))
+        task = prompt() if callable(prompt) else prompt
+        from .checkpoints import checkpoint
+        checkpoint(d.workspace, proj.home, f"{name}: {task[:200]}")
+        from . import live
+        rec = live.Recorder(project.home, name)          # the phone's Live view of this run
+        try:
+            res = s.run_turn(client, d, task + SCHEDULED_NOTE, step_cap=SCHEDULED_STEPS,
+                             handoff_path=proj.handoff_path, on_event=rec)
+        except Exception as e:
+            rec.end("error", f"{type(e).__name__}: {e}")
+            raise
+        rec.end(res.stop_reason, res.text or res.reason or "")
+        s.close(proj.state_path, res)
+        if res.stop_reason == "error":
+            raise RuntimeError(res.reason or "model error")
+        return f"{res.stop_reason}: {res.text.strip()[:300]}", res.text
+    return Job(name, parse_every(every), fn)
+
+
+def load_prompt_jobs(project, path: str | None = None) -> list[Job]:
+    """schedule.yaml jobs (if the file exists) + every agent with every/task."""
+    import yaml
+    path = path or os.path.join(project.home, "schedule.yaml")
+    data = {}
+    if os.path.isfile(path):
+        with open(path, encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+    agents, _ = project.agents()
+    from .learn import recap_prompt
+    jobs = [prompt_job(project, "@" + a.name, a.every, recap_prompt(project.for_agent(a) if a.isolated else project, a) if a.memory else a.task, agent=a)
+            for a in agents.values() if a.every]
+    for j in data.get("jobs") or []:
+        if not isinstance(j, dict) or not j.get("name") or not j.get("prompt") or not j.get("every"):
+            raise ValueError(f"{path}: each job needs name, every and prompt: {j!r}")
+        jobs.append(prompt_job(project, j["name"], j["every"], j["prompt"], j.get("model")))
+    hb = heartbeat_job(project)
+    if data.get("learn", True) is not False:
+        from .learn import learn_job
+        jobs.append(learn_job(project))
+    return jobs + ([hb] if hb else [])
+
+
+HEARTBEAT_EVERY = "1h"
+
+
+def _heartbeat(path: str) -> tuple[str, str]:
+    """(every, checklist) from HEARTBEAT.md; checklist is "" if it has only comments/blank lines."""
+    import re
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    every = HEARTBEAT_EVERY
+    m = re.match(r"\A---\s*\n(.*?)\n---\s*\n", text, re.S)
+    if m:
+        import yaml
+        every = str((yaml.safe_load(m.group(1)) or {}).get("every") or every)
+        text = text[m.end():]
+    body = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    useful = [ln for ln in body.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+    return every, body.strip() if useful else ""
+
+
+def heartbeat_job(project):
+    """OpenClaw-style heartbeat: <home>/HEARTBEAT.md is a checklist the default
+    model goes through every hour (or `every:` in its front matter). It stays
+    silent unless something needs you. Edits to the file apply at the next beat."""
+    path = os.path.join(project.home, "HEARTBEAT.md")
+    if not os.path.isfile(path):
+        return None
+    every, checklist = _heartbeat(path)
+    if not checklist:
+        return None
+
+    def prompt():
+        _, now = _heartbeat(path)
+        return ("Heartbeat check. Go through this checklist, using your tools to look where needed. "
+                "Do not start new work; report only what needs the user's attention.\n\n" + now)
+    return prompt_job(project, "heartbeat", every, prompt)
