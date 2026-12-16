@@ -18,7 +18,8 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 
 MEDIA_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
-               ".gif": "image/gif", ".mp4": "video/mp4", ".webm": "video/webm"}
+               ".gif": "image/gif", ".mp4": "video/mp4", ".webm": "video/webm",
+               ".glb": "model/gltf-binary", ".flac": "audio/flac", ".mp3": "audio/mpeg", ".wav": "audio/wav"}
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "ad-work"}
 MAX_TEXT = 200_000
 LOG_TAIL = 2_000_000          # bytes of schedule_log.jsonl read from the end
@@ -78,7 +79,7 @@ def media_items(ws: str, limit: int = 120) -> list[dict]:
         if ext in MEDIA_TYPES and os.path.isfile(p):
             files.append((os.path.getmtime(p), n, ext))
     files.sort(reverse=True)
-    videos = {os.path.splitext(n)[0] for _, n, e in files if e in (".mp4", ".webm")}
+    videos = {os.path.splitext(n)[0] for _, n, e in files if e in (".mp4", ".webm", ".glb")}
     out = []
     for ts, n, ext in files:
         base = os.path.splitext(n)[0]
@@ -89,9 +90,10 @@ def media_items(ws: str, limit: int = 120) -> list[dict]:
             meta = json.load(open(os.path.join(d, base + ".json"), encoding="utf-8"))
         except (OSError, ValueError):
             pass
-        kind = "video" if ext in (".mp4", ".webm") else "image"
+        kind = ("model" if ext == ".glb" else "video" if ext in (".mp4", ".webm")
+                else "audio" if ext in (".flac", ".mp3", ".wav") else "image")
         item = {"file": n, "kind": kind, "ts": ts, "size": os.path.getsize(os.path.join(d, n)), "meta": meta}
-        if kind == "video" and os.path.isfile(os.path.join(d, base + ".jpg")):
+        if kind != "image" and os.path.isfile(os.path.join(d, base + ".jpg")):
             item["poster"] = base + ".jpg"
         out.append(item)
     return _group_versions(out)[:limit]

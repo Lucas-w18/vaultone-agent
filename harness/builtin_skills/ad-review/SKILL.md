@@ -53,9 +53,28 @@ Story and continuity:
 - **The before already shows the after:** the problem shot already shows the product, or the line claims
   a result ("Done") that the picture doesn't show.
 - **Continuity break:** the place, light, weather or clothes jump between shots without a reason.
+- **Reference angles:** compare the face and clothing across cuts. Check which cheek is lit
+  as well as where the lamp sits. Look for a second subject or a panel seam copied from a
+  reference sheet. Compare side details with a supplied view at the same angle. Reject
+  invented features and hold any detail the source cannot verify.
 
 Frame:
+- **Opening blink:** decode frame zero and the next 11 frames of the final export in order.
+  A sampled sheet can skip the opening. If the trim lands on a blink, compare a short lead
+  from the original take. Delay speech, speech captions and cuts by the same frame count.
+  Check the MP4 disclosure and enable the platform AI label when posting. Review each caption change and
+  re-score the exported talking section with its mixed audio.
 - **Boxed or garbled:** white or black bands, a frame within the frame, or garbled text inside the scene.
+
+### Checking a small feature
+
+For one uncut vertical take, run `python scripts/detail.py VIDEO X Y WIDTH HEIGHT` in the
+motion-meter environment with NumPy and OpenCV. Select a textured rectangle around a bow,
+button or other feature in the first frame scaled to 360 by 640. Coordinates start at zero
+in the upper left. Inspect the first weak frame and worst frame against the original.
+The first frame is frame zero. A view change or motion blur can reduce similarity below
+0.5 on a usable take. A high score can miss a shape change outside the selected rectangle.
+This is a review aid. Always inspect contact, geometry, lighting and framing separately.
 
 ## 3. Decide
 

@@ -41,7 +41,8 @@ def missing(cfg_models: set[str], files) -> list[str]:
     return [f for f in files if f not in cfg_models]
 
 
-def image(cfg: dict, prompt: str, style: str = "fast", width=1024, height=1024) -> dict:
+def image(cfg: dict, prompt: str, style: str = "fast", width=1024, height=1024, lora: str = "",
+          lora_strength: float = 1.0) -> dict:
     from .media import available_models
     files = CHROMA if style == "uncensored" else Z_IMAGE
     gone = missing(available_models(cfg), files)
@@ -68,10 +69,13 @@ def image(cfg: dict, prompt: str, style: str = "fast", width=1024, height=1024) 
         }
     else:
         g = _loaders(files, "lumina2")
+        if lora:                     # a product taught to the model (harness/train.py): it draws that exact product
+            g["lora"] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["unet", 0], "lora_name": lora,
+                                                                         "strength_model": lora_strength}}
         g |= {
             "pos": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0], "text": prompt}},
             "neg": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["pos", 0]}},
-            "ms": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["unet", 0], "shift": 3}},
+            "ms": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["lora" if lora else "unet", 0], "shift": 3}},
             "latent": {"class_type": "EmptySD3LatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}},
             "run": {"class_type": "KSampler", "inputs": {"model": ["ms", 0], "positive": ["pos", 0], "negative": ["neg", 0],
                     "latent_image": ["latent", 0], "seed": _seed(), "steps": 8, "cfg": 1,
@@ -490,18 +494,18 @@ def relayvsr(images: list, detail: float = 0.6) -> dict:
     }
 
 
-def music(cfg: dict, tags: str, seconds: float, bpm: int = 110) -> dict:
+def music(cfg: dict, tags: str, seconds: float, bpm: int = 110, lyrics: str = "") -> dict:
     """ACE-Step 1.5 turbo: an instrumental bed for an ad (MIT; the project says
     it was trained only on licensed and royalty-free music)."""
     from .media import available_models
     if ACE_STEP not in available_models(cfg):
         raise RuntimeError("model file not installed: " + ACE_STEP)
-    secs = round(max(5.0, min(float(seconds), 120.0)), 1)
+    secs = round(max(5.0, min(float(seconds), 240.0)), 1)
     seed = _seed() % 2**31
     return {
         "ckpt": {"class_type": "CheckpointLoaderSimple", "inputs": {"ckpt_name": ACE_STEP}},
         "pos": {"class_type": "TextEncodeAceStepAudio1.5", "inputs": {
-            "clip": ["ckpt", 1], "tags": tags, "lyrics": "[Instrumental]", "seed": seed, "bpm": int(bpm),
+            "clip": ["ckpt", 1], "tags": tags, "lyrics": lyrics.strip() or "[Instrumental]", "seed": seed, "bpm": int(bpm),
             "duration": secs, "timesignature": "4", "language": "en", "keyscale": "C major",
             "generate_audio_codes": True, "cfg_scale": 2.0, "temperature": 0.85, "top_p": 0.9, "top_k": 0,
             "min_p": 0.0}},

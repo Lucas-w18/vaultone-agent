@@ -76,7 +76,7 @@ def test_dispatcher_offers_make_ad_only_when_set_up(tmp_path):
 _CANDID = dict(prompting.CANDID)
 
 
-def _fake(tmp_path, monkeypatch):
+def _fake(tmp_path, monkeypatch, clip_seconds=2):
     monkeypatch.setattr(ads, "PRODUCT_SHEETS", False)          # the product-sheet test turns it on
     monkeypatch.setattr(ads, "PIN_ENDS", False)                # the pinned-clip test turns it on
     monkeypatch.setattr(ads, "ISOLATE_PRODUCT", False)
@@ -104,7 +104,7 @@ def _fake(tmp_path, monkeypatch):
     monkeypatch.setattr(qa, "ask", lambda images, prompt, **kw: {"ok": True, "problem": ""})
     monkeypatch.setattr(qa, "unload", lambda *a: None)
     src = tmp_path / "src.mp4"
-    clip(str(src), 2)
+    clip(str(src), clip_seconds)
     graphs, uploads = [], []
 
     def handler(req):
@@ -237,6 +237,8 @@ def test_every_hook_talking_clip_is_synccheck_rerolled_and_shifted(tmp_path, mon
     from harness import lipsync
     ff, comfy, graphs, uploads = _fake(tmp_path, monkeypatch)
     monkeypatch.setattr(lipsync, "available", lambda cfg: True)
+    crops = []
+    monkeypatch.setattr(lipsync, "portrait", lambda cfg, png: (crops.append(1) or b"close", (1, 2, 301, 535)))
     said = iter([{"offset": 9, "conf": 1.2}, {"offset": -2, "conf": 8.1},       # hook 1: off, then good but late
                  {"offset": 0, "conf": 7.5}])                                     # hook 2: good first time
     scored, shifted = [], []
@@ -254,6 +256,9 @@ def test_every_hook_talking_clip_is_synccheck_rerolled_and_shifted(tmp_path, mon
     assert [_kind(g) for g in graphs].count("ltx") == 4                     # 2 takes for hook 1, 1 for hook 2, + shot 2
     assert scored == ["talk1-1.wav", "talk1-1.wav", "talk1-2.wav"]          # each hook scored on its own words
     assert shifted == [("clip1-1.mp4", -2, ads.LEAD), ("clip1-2.mp4", 0, ads.LEAD)]   # lead beat cut; hook 1 moved
+    assert crops == [1]
+    assert next((tmp_path / "ws").rglob("presenter1.png")).read_bytes() == b"close"
+    assert any(q.get("crop") == (1, 2, 301, 535) for q in r["qa"])
     sync = [(q["variant"], q["try"], q["ok"]) for q in r["qa"] if q["of"] == "sync"]
     assert sync == [(1, 1, False), (1, 2, True), (2, 1, True)] and "syncnet" in r["pipeline"]
     assert [v["lipsync"] for v in r["variants"]] == [[{"shot": 1, "ok": True, "conf": 8.1, "shifted": -2}],
@@ -266,6 +271,35 @@ def test_lipsync_prefers_in_sync_then_confidence():
     assert not lipsync.good({"offset": 7, "conf": 9})
     assert lipsync.better({"offset": 7, "conf": 9}, {"offset": 1, "conf": 5.5})
     assert not lipsync.better({"offset": 0, "conf": 8}, {"offset": 0, "conf": 6})
+
+
+def test_portrait_keeps_headroom_and_skips_ambiguous_or_tight_faces():
+    from harness.lipsync import portrait_box
+    face = (235, 250, 471, 571)
+    size = (768, 1344)
+    x, y, r, b = portrait_box(size, [face])
+    assert x < face[0] < face[2] < r and y + 70 < face[1] < face[3] < b - 140
+    assert abs((r - x) / (b - y) - 9 / 16) < 0.002
+    for faces in ([], [face, face], [(10, 100, 200, 380)], [(120, 20, 650, 900)],
+                  [(250, 100, 310, 180)], [(150, 800, 400, 1343)]):
+        assert portrait_box(size, faces) is None
+
+
+def test_portrait_uses_pixels_and_falls_back_when_detector_fails(monkeypatch):
+    from harness import lipsync
+    from types import SimpleNamespace
+    from PIL import Image
+    import io
+    png = _png(768, 1344)
+    monkeypatch.setattr(lipsync, "_paths", lambda cfg: ("python", "src"))
+    def detect(*args, **kwargs):
+        assert kwargs["input"] == png
+        return SimpleNamespace(stdout=b'{"faces":[[235,250,471,571]]}')
+    monkeypatch.setattr(lipsync.subprocess, "run", detect)
+    cropped, box = lipsync.portrait({}, png)
+    assert Image.open(io.BytesIO(cropped)).size == (box[2] - box[0], box[3] - box[1])
+    monkeypatch.setattr(lipsync.subprocess, "run", lambda *a, **kw: SimpleNamespace(stdout=b""))
+    assert lipsync.portrait({}, png) == (png, None)
 
 
 def test_camera_presets_by_name_or_position():
@@ -805,6 +839,7 @@ def test_every_real_look_names_real_skin():
 
 def test_a_flaw_no_take_can_fix_is_judged_on_every_take_and_reported(tmp_path, monkeypatch):
     ff, comfy, graphs, uploads = _fake(tmp_path, monkeypatch)
+    monkeypatch.setattr(ads, "DROP_FAILED_CUTAWAYS", False)
     monkeypatch.setattr(qa, "kept", lambda *a, **k: {"ok": True, "problem": ""})
     monkeypatch.setattr(qa, "still", lambda *a, **k: {"ok": False, "problem": "six legs"})
     monkeypatch.setattr(qa, "clip", lambda *a, **k: {"ok": False, "problem": "melts"})
@@ -1023,6 +1058,7 @@ def test_push_makes_a_still_into_a_clip_of_the_right_length(tmp_path):
 @need_ffmpeg
 def test_a_clip_that_fails_every_take_becomes_a_push_in_on_its_still(tmp_path, monkeypatch):
     ff, comfy, graphs, uploads = _fake(tmp_path, monkeypatch)
+    monkeypatch.setattr(ads, "DROP_FAILED_CUTAWAYS", False)
     monkeypatch.setattr(ads, "STILL_ON_FAIL", True)
     monkeypatch.setattr(ads, "SETTLE_LAST", False)
     pushed = []
@@ -1038,9 +1074,48 @@ def test_a_clip_that_fails_every_take_becomes_a_push_in_on_its_still(tmp_path, m
     assert any(q.get("held_still") for q in meta["qa"])
 
 
+def test_drop_failed_caps_short_neighbours_and_uses_distant_footage():
+    durations = {0: 4.0, 1: 2.1, 3: 2.4}
+    dropped, (row,) = ads.drop_failed([[2.0] * 4], durations, [2])
+    assert dropped == {2}
+    assert [row[i] for i in durations] == pytest.approx([3.5, 2.1, 2.4])
+    assert all(row[i] <= limit for i, limit in durations.items())
+
+
+def test_drop_failed_rolls_back_if_one_hook_is_short():
+    lengths = [[1., 2.], [2., 2.]]
+    assert ads.drop_failed(lengths, {1: 3.}, [0]) == (set(), lengths)
+    assert ads.drop_failed(lengths, {}, [0, 1]) == (set(), lengths)
+
+
+@pytest.mark.parametrize("seconds, expected", [(3, ["clip2.mp4"]), (2, ["clip1.mp4", "clip2.mp4"])])
+def test_failed_cutaway_without_a_presenter(tmp_path, monkeypatch, seconds, expected):
+    monkeypatch.setattr(ads, "DROP_FAILED_CUTAWAYS", True)
+    ff, comfy, graphs, uploads = _fake(tmp_path, monkeypatch, seconds)
+    pushed = []
+    monkeypatch.setattr(ads, "push", lambda *args: pushed.append(args))
+    monkeypatch.setattr(ads, "STILL_ON_FAIL", True)
+    monkeypatch.setattr(ads, "SETTLE_LAST", False)
+    monkeypatch.setattr(qa, "clip", lambda ffmpeg, path, *a, **kw:
+                        {"ok": False, "problem": "dog is frozen", "fix": "move naturally"}
+                        if path.endswith("clip1.mp4") else {"ok": True, "problem": ""})
+    assembled = {}
+    monkeypatch.setattr(ads, "assemble", lambda ffmpeg, work, clips, lengths, *a, **kw:
+                        assembled.update(clips=clips, lengths=lengths))
+    monkeypatch.setattr(ads, "poster", lambda *a, **kw: None)
+    ads.make_ad({"comfy_dir": "x"}, ads.setup({}), str(tmp_path / "ws"), _png(500, 500), ["Frost again?"],
+                scenes=["dog lying by the door", "dog walking through the yard"], music="none", comfy=comfy,
+                unload=lambda: None)
+    assert assembled["clips"] == expected
+    assert len(pushed) == len(expected) - 1
+    assert max(assembled["lengths"]) <= seconds
+    assert sum(assembled["lengths"]) == pytest.approx(sum(ads.plan([(0.0, 1.4)], 2)))
+
+
 def test_a_held_still_shot_and_a_talking_shot_in_one_ad(tmp_path, monkeypatch):
     # the held-still list once reused the name of the product sentence talking shots add: the ad crashed
     ff, comfy, graphs, uploads = _fake(tmp_path, monkeypatch)
+    monkeypatch.setattr(ads, "DROP_FAILED_CUTAWAYS", False)
     monkeypatch.setattr(ads, "STILL_ON_FAIL", True)
     monkeypatch.setattr(ads, "SETTLE_LAST", False)
     monkeypatch.setattr(ads, "EMPTY_TALK", False)             # the product sentence is what this test needs
@@ -1196,6 +1271,7 @@ def test_a_clip_that_fails_every_take_ends_on_small_movements_and_ships_moving(t
     # A/B 5: the check failed every take of every raincoat cutaway (mostly "a leg bends backward"), and each went
     # out as a zoom on its still; small-movement takes read as phone footage on the bench
     ff, comfy, graphs, uploads = _fake(tmp_path, monkeypatch)
+    monkeypatch.setattr(ads, "DROP_FAILED_CUTAWAYS", False)
     monkeypatch.setattr(ads, "STILL_ON_FAIL", True)
     pushed = []
     monkeypatch.setattr(ads, "push", lambda *a: pushed.append(a))
@@ -1354,3 +1430,18 @@ def test_a_cutaway_no_take_could_make_is_said_by_the_presenter_not_held_as_a_pho
     assert shots == ["clip1-1.mp4", "aroll2-1.mp4", "aroll3-1.mp4"] and all(talks)
     meta = json.loads((tmp_path / "ws" / (r["video"][:-4] + ".json")).read_text())
     assert sum(bool(q.get("presenter_instead")) for q in meta["qa"]) == 2
+
+
+
+@pytest.fixture(autouse=True)
+def _ideogram_allowed(monkeypatch):
+    """These tests cover the Ideogram path; ideogram_ok() itself is tested below."""
+    monkeypatch.setenv("VAULTONE_IDEOGRAM", "noncommercial")
+
+
+def test_ideogram_is_off_for_ads_unless_the_owner_says_noncommercial(monkeypatch):
+    from harness import ads as a
+    monkeypatch.delenv("VAULTONE_IDEOGRAM")
+    assert a.ideogram_ok() is False
+    monkeypatch.setenv("VAULTONE_IDEOGRAM", "NonCommercial")
+    assert a.ideogram_ok() is True

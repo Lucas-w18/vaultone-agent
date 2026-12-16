@@ -1,7 +1,7 @@
 """Studio: make an ad from the phone.
 
 Product photos in, a drafted script (vision model + the ads playbook) to edit,
-then make_ad in a background queue. Each finished ad gets a post kit: caption,
+then make_ad in a background queue. Flagged cuts get review notes. Others get a post kit: caption,
 hashtags, where and when to post. "I posted it" adds a row to the results log
 that the income agent learns from."""
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import csv
 import json
+import io
 import os
 import threading
 import time
@@ -105,6 +106,23 @@ def craft() -> str:
     return body[body.index("How a scroll-stopping ad is built"):]
 
 
+def review_notes(result: dict, variant: int) -> list[str]:
+    """Shared cutaways, but each hook has independent presenter takes."""
+    notes = [f"Shot {u['shot']} ({u['of']}): {u['problem']}" for u in result.get("unresolved", [])]
+    attempts = {}
+    for q in result.get("qa", []):
+        if q.get("variant", variant) != variant:
+            continue
+        if q.get("held_still"):
+            notes.append(f"Shot {q['shot']} uses a still after motion failed.")
+        if q.get("of") == "sync":
+            attempts.setdefault(q["shot"], []).append(q["ok"])
+    for shot, tries in attempts.items():
+        if not any(tries):
+            notes.append(f"Shot {shot} passed 0/{len(tries)} sync checks. Inspect the final cut.")
+    return notes
+
+
 class StudioError(Exception):
     pass
 
@@ -136,8 +154,102 @@ class Studio:
         os.replace(tmp, self.path)
 
     def list(self) -> dict:
+        from .. import media, train
+        cfg = media.config(self.home)
         with self._lock:
-            return {"jobs": list(reversed(self.jobs[-30:])), "where": WHERE}
+            return {"jobs": list(reversed(self.jobs[-30:])), "where": WHERE,
+                    "products": train.trained(cfg["comfy_dir"]) if cfg else []}
+
+    # ── quick jobs: an image, a song, a game ─────────────────────────────────
+    def submit_quick(self, form: dict) -> dict:
+        kind = form.get("kind")
+        text = str(form.get("prompt") or "").strip()
+        if kind not in ("image", "music", "game"):
+            raise StudioError("unknown kind")
+        if not text:
+            raise StudioError({"image": "describe the picture", "music": "describe the music (genre, mood, "
+                               "instruments)", "game": "describe the game"}[kind])
+        to = form.get("to") or ""
+        self.workspace_of(to)
+        jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
+        opts = {"product": str(form.get("product") or "")[:40], "shape": form.get("shape") or "square",
+                "lyrics": str(form.get("lyrics") or "")[:3000], "seconds": max(5, min(int(form.get("seconds") or 30), 240))}
+        job = {"id": jid, "kind": kind, "status": "queued", "created": time.time(), "to": to, "photos": [],
+               "title": text[:80], "prompt": text[:4000], "opts": opts, "lines": [], "hashtags": [], "videos": [],
+               "error": ""}
+        with self._lock:
+            self.jobs.append(job)
+            self._save()
+        self._wake.set()
+        return job
+
+    def _make_quick(self, job: dict) -> list[dict]:
+        import importlib
+        from .. import media, train, workflows
+        from ..gpu import model_turn
+        for m in (media, train, workflows):
+            importlib.reload(m)
+        if job["kind"] == "game":
+            return self._make_game(job)
+        cfg = media.config(self.home)
+        if cfg is None:
+            raise StudioError("ComfyUI is not installed")
+        ws, o, prompt = self.workspace_of(job["to"]), job["opts"], job["prompt"]
+        if job["kind"] == "image":
+            w, h = {"square": (1024, 1024), "tall": (768, 1344), "wide": (1344, 768)}.get(o["shape"], (1024, 1024))
+            lora = ""
+            if o["product"]:
+                lora, prompt = train.lora_file(o["product"]), train.name_of(o["product"]) + ", " + prompt
+            graph = workflows.image(cfg, prompt, "fast", w, h, lora=lora)
+            meta = {"tool": "generate_image", **({"product": o["product"]} if o["product"] else {})}
+        else:
+            graph = workflows.music(cfg, prompt, o["seconds"], lyrics=o["lyrics"])
+            meta = {"tool": "generate_music", "tags": prompt, **({"lyrics": o["lyrics"]} if o["lyrics"] else {})}
+        with model_turn(self.home, timeout=2 * 3600):
+            saved = media.generate(cfg, ws, graph, prompt, meta=meta)
+        return [{"file": os.path.basename(r), "poster": "", "hook": "", "seconds": 0, "review": ""} for r in saved]
+
+    def _make_game(self, job: dict) -> list[dict]:
+        """The coding model writes it with the godot-games skill (headless, in <workspace>/games/<job id>/game);
+        then this checks it, runs its bot and exports the web build, sending errors back to the model once."""
+        d = os.path.join(self.workspace_of(job["to"]), "games", job["id"])
+        game = os.path.join(d, "game")
+        os.makedirs(d, exist_ok=True)
+        note = self._agent(d, "Load the godot-games skill and follow it to make this game in the folder 'game' here: "
+                           + job["prompt"] + "\nEnd with two lines: the game's name, and how to play it.")
+        for attempt in (1, 2):
+            errors = godot_build(game)
+            if not errors:
+                break
+            if attempt == 2:
+                raise StudioError("the game still has errors after one fix: " + errors[-600:])
+            self._agent(d, "The game in the folder 'game' has these Godot errors. Fix them (read the files first), "
+                        "then run the checks from the godot-games skill again:\n" + errors[-3000:])
+        return [{"file": "index.html", "poster": "", "hook": note[-600:], "seconds": 0, "review": ""}]
+
+    def _agent(self, workspace: str, task: str) -> str:
+        import subprocess
+        import sys
+        r = subprocess.run([sys.executable, "-m", "harness", "--home", self.home, "--workspace", workspace, "run",
+                            "--model", GAME_MODEL, "--yes", "--step-cap", "150", "--json", task],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3 * 3600)
+        try:
+            return json.loads(r.stdout.strip().splitlines()[-1]).get("text", "")
+        except (ValueError, IndexError):
+            raise StudioError("the coding agent did not finish: " + (r.stderr or r.stdout or "")[-400:]) from None
+
+    def game_file(self, jid: str, rel: str) -> tuple[str, str]:
+        import mimetypes
+        job = self._job(jid)
+        if job.get("kind") != "game":
+            raise StudioError("not a game")
+        root = os.path.realpath(os.path.join(self.workspace_of(job["to"]), "games", jid, "game", "build"))
+        p = os.path.realpath(os.path.join(root, rel))
+        if not p.startswith(root + os.sep) or not os.path.isfile(p):
+            raise StudioError("no such file")
+        ctype = {".wasm": "application/wasm", ".pck": "application/octet-stream", ".js": "text/javascript",
+                 ".html": "text/html; charset=utf-8"}.get(os.path.splitext(p)[1].lower())
+        return p, ctype or mimetypes.guess_type(p)[0] or "application/octet-stream"
 
     def _job(self, jid: str) -> dict:
         j = next((j for j in self.jobs if j["id"] == jid), None)
@@ -160,7 +272,10 @@ class Studio:
                                       idea=str(form.get("idea") or "-")[:600], style=style,
                                       look=prompting.look(form.get("look"))["about"],
                                       hook_types=HOOK_TYPES, craft=craft()), photos[:1])
-        return _parse_draft(text)
+        out = _parse_draft(text)
+        if form.get("_page"):                       # what was read off a pasted product page, for the form
+            out = {**out, "title": form["title"], "about": form["about"], "price": form.get("price") or ""}
+        return out
 
     def _ask_model(self, prompt: str, images: list[bytes]) -> str:
         from .. import qa
@@ -214,8 +329,13 @@ class Studio:
                     job.update(status="running", started=time.time())
                     self._save()
                 try:
-                    videos = self._make(job)
-                    self._post_kit({**job, "videos": videos})   # the kit exists before the app says done
+                    if job.get("kind") in ("image", "music", "game"):
+                        videos = self._make_quick(job)
+                    elif job.get("kind") in ("3d", "train"):
+                        videos = (self._make_3d if job["kind"] == "3d" else self._make_train)(job)
+                    else:
+                        videos = self._make(job)
+                        self._post_kit({**job, "videos": videos})   # the kit exists before the app says done
                     with self._lock:
                         job.update(status="done", videos=videos, finished=time.time())
                 except Exception as e:             # noqa: BLE001 - a failed ad must not stop the queue
@@ -242,7 +362,125 @@ class Studio:
                             voice=job["voice"], music=job["music"], source=job["source"],
                             look=job.get("look") or "ugc")
         return [{"file": os.path.basename(v["video"]), "poster": os.path.basename(v["poster"]), "hook": v["hook"],
-                 "seconds": v["seconds"]} for v in r["variants"]]
+                 "seconds": v["seconds"], "review": review_notes(r, k)} for k, v in enumerate(r["variants"], 1)]
+
+    def submit_3d(self, form: dict) -> dict:
+        """A 3D model (.glb, textured) of the product in the first photo, queued like an ad."""
+        photos = _photos(form)
+        if not photos:
+            raise StudioError("add a product photo (or a product page link) first")
+        to = form.get("to") or ""
+        self.workspace_of(to)
+        jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
+        os.makedirs(os.path.join(self.home, "studio"), exist_ok=True)
+        p = os.path.join(self.home, "studio", f"{jid}-1.img")
+        open(p, "wb").write(photos[0])
+        job = {"id": jid, "kind": "3d", "status": "queued", "created": time.time(), "to": to, "photos": [p],
+               "title": str(form.get("title") or "3D model")[:80], "lines": [], "hashtags": [],
+               "source": str(form.get("source") or "")[:500], "videos": [], "error": ""}
+        with self._lock:
+            self.jobs.append(job)
+            self._save()
+        self._wake.set()
+        return job
+
+    def submit_train(self, form: dict) -> dict:
+        """Teach the image model this product from its photos (uploads and/or a store or supplier page's gallery)."""
+        from .. import productpage, train
+        photos = []
+        for b in (form.get("images") or [])[:30]:
+            try:
+                photos.append(base64.b64decode(b, validate=True))
+            except (ValueError, TypeError):
+                raise StudioError("a photo could not be read") from None
+        for u in _list(form.get("image_urls"))[:10]:
+            try:
+                photos.append(_fetch(u))
+            except StudioError:
+                try:
+                    page = productpage.fetch(u, max_photos=20)
+                except Exception as e:  # noqa: BLE001
+                    raise StudioError(f"{u[:80]} is neither an image nor a product page we can read ({e})") from None
+                photos += page["photos"]
+                form["title"] = form.get("title") or page["title"]
+        if len(photos) < 4:
+            raise StudioError(f"training needs at least 4 photos of the product (8-30 is better); got {len(photos)}")
+        title = str(form.get("title") or "")
+        name = train.name_of(form.get("name") or " ".join(title.split()[:3]))
+        to = form.get("to") or ""
+        self.workspace_of(to)
+        jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
+        d = os.path.join(self.home, "studio", jid)
+        os.makedirs(d, exist_ok=True)
+        files = []
+        for k, data in enumerate(photos[:30]):
+            files.append(os.path.join(d, f"{k:02d}.img"))
+            open(files[-1], "wb").write(data)
+        job = {"id": jid, "kind": "train", "status": "queued", "created": time.time(), "to": to, "photos": files,
+               "title": title[:80] or name, "name": name, "subject": str(form.get("about") or title)[:300],
+               "lines": [], "hashtags": [], "videos": [], "error": ""}
+        with self._lock:
+            self.jobs.append(job)
+            self._save()
+        self._wake.set()
+        return job
+
+    def _make_train(self, job: dict) -> list[dict]:
+        import importlib
+        from .. import media, train, workflows
+        from ..gpu import model_turn
+        for m in (media, train, workflows):
+            importlib.reload(m)
+        cfg = media.config(self.home)
+        if cfg is None:
+            raise StudioError("ComfyUI is not installed")
+        ws = self.workspace_of(job["to"])
+        photos = [open(p, "rb").read() for p in job["photos"]]
+        with model_turn(self.home, timeout=6 * 3600):
+            media.unload_llms()
+            lora = train.train(cfg["comfy_dir"], os.path.join(ws, "training", job["name"]), photos, job["name"],
+                               job["subject"])
+            out = []
+            for scene in ("on a wooden table by a window, soft daylight, phone photo",
+                          "held in someone's hands outdoors, natural light, phone photo"):
+                prompt = f"{job['name']}, {job['subject']}, {scene}"
+                for rel in media.generate(cfg, ws, workflows.image(cfg, prompt, lora=lora), prompt,
+                                          meta={"tool": "generate_image", "product": job["name"]}):
+                    out.append({"file": os.path.basename(rel), "poster": "", "hook": scene, "seconds": 0, "review": ""})
+        return out
+
+    def _make_3d(self, job: dict) -> list[dict]:
+        import importlib
+        from .. import media, studio3d
+        from ..gpu import model_turn
+        for m in (media, studio3d):
+            importlib.reload(m)
+        cfg = media.config(self.home)
+        if cfg is None:
+            raise StudioError("ComfyUI is not installed")
+        ws = self.workspace_of(job["to"])
+        png = media.as_png(open(job["photos"][0], "rb").read())
+        meta = {"tool": "generate_3d", "title": job["title"], "source": job.get("source", "")}
+        for attempt in (1, 2):    # ComfyUI's VRAM manager sometimes fails a load (IndexError); a second run works
+            try:
+                with model_turn(self.home, timeout=2 * 3600):
+                    saved = media.generate(cfg, ws, lambda c: studio3d.graph(c, c.upload(png, "object.png"), None),
+                                           "3d " + job["title"], meta=meta)
+                break
+            except RuntimeError as e:
+                if attempt == 2 or "list index out of range" not in str(e):
+                    raise
+        models = sorted((r for r in saved if r.endswith(".glb")), key=lambda r: -os.path.getsize(os.path.join(ws, r)))
+        if not models:
+            raise StudioError("the 3D workflow made no .glb file")
+        out = []
+        for k, rel in enumerate(models):             # the source photo is each model's poster in the grid
+            poster = rel[:-4] + ".jpg"
+            from PIL import Image
+            Image.open(io.BytesIO(png)).convert("RGB").save(os.path.join(ws, poster), "JPEG", quality=88)
+            out.append({"file": os.path.basename(rel), "poster": os.path.basename(poster),
+                        "hook": "textured" if k == 0 else "shape only", "seconds": 0, "review": ""})
+        return out
 
     def _post_kit(self, job: dict) -> None:
         """A post package per video in drafts/posts/ (playbook/loop.md), for the agent too."""
@@ -251,6 +489,11 @@ class Studio:
         tags = " ".join(t if t.startswith("#") else "#" + t for t in job["hashtags"])
         for k, v in enumerate(job["videos"]):
             name = v["file"].rsplit(".", 1)[0]
+            if v.get("review"):
+                with open(os.path.join(ws, "drafts", "posts", name + "-review.md"), "w", encoding="utf-8") as f:
+                    f.write("HOLD for visual review. AI-generated draft.\n")
+                    f.write("\n".join(f"- {note}" for note in v["review"]) + "\n")
+                continue
             with open(os.path.join(ws, "drafts", "posts", name + ".md"), "w", encoding="utf-8") as f:
                 f.write(f"video: media/{v['file']}\nhook: {v['hook']}\nplatform: {WHERE}\n"
                         f"caption: {job['caption']}\nhashtags: {tags}\nlink: none yet\nmade in: Studio\n")
@@ -298,8 +541,65 @@ def _photos(form: dict) -> list[bytes]:
         except (ValueError, TypeError):
             raise StudioError("a photo could not be read") from None
     for u in _list(form.get("image_urls"))[:3 - len(out)]:
-        out.append(_fetch(u))
+        if len(out) >= 3:
+            break
+        try:
+            out.append(_fetch(u))
+        except StudioError:
+            out += _from_page(u, form)[:3 - len(out)]     # a product page: its own photos, name and description
     return out
+
+
+GAME_MODEL = os.environ.get("VAULTONE_GAME_MODEL", "stack-code")
+GODOT = os.environ.get("VAULTONE_GODOT") or os.path.join(
+    os.environ.get("VAULTONE_AI_DIR") or ("C:/ai" if os.name == "nt" else os.path.expanduser("~/ai")), "godot",
+    "Godot_v4.8-stable_win64_console.exe" if os.name == "nt" else "godot")
+WEB_PRESET = ('[preset.0]\n\nname="Web"\nplatform="Web"\nrunnable=true\nexport_filter="all_resources"\n'
+              'include_filter=""\nexclude_filter=""\nexport_path="build/index.html"\n\n[preset.0.options]\n\n'
+              'variant/thread_support=false\n')
+
+
+def godot_build(game: str, run=None) -> str:
+    """Import, a bot run, and a web export of a Godot project. Returns the error lines ('' when it built)."""
+    import subprocess
+    run = run or subprocess.run
+    if not os.path.isfile(os.path.join(game, "project.godot")):
+        return "there is no game/project.godot"
+    if not os.path.isfile(os.path.join(game, "export_presets.cfg")):
+        open(os.path.join(game, "export_presets.cfg"), "w", encoding="utf-8").write(WEB_PRESET)
+    os.makedirs(os.path.join(game, "build"), exist_ok=True)
+    out = []
+    for args, limit in ((["--import"], 300), (["--quit-after", "3000", "--", "--bot"], 180),
+                        (["--export-release", "Web", "build/index.html"], 600)):
+        try:
+            r = run([GODOT, "--headless", "--path", game, *args], capture_output=True, text=True,
+                    encoding="utf-8", errors="replace", timeout=limit)
+            text = (r.stdout or "") + (r.stderr or "")
+        except subprocess.TimeoutExpired:
+            text = f"ERROR: godot {' '.join(args)} did not finish in {limit} s (does the game quit when the bot is done?)"
+        out += [ln for ln in text.splitlines() if ("ERROR" in ln or "SCRIPT ERROR" in ln or "Parse Error" in ln)
+                and "include_filter" not in ln and "exclude_filter" not in ln]
+    if not os.path.isfile(os.path.join(game, "build", "index.html")):
+        out.append("ERROR: the web export made no build/index.html")
+    return "\n".join(dict.fromkeys(out))
+SUPPLIERS = ("alibaba.", "aliexpress.", "1688.com", "temu.", "dhgate.", "made-in-china.")
+
+
+def _from_page(url: str, form: dict) -> list[bytes]:
+    """A store or supplier page pasted as the photo: use its gallery, and fill in an empty product name and
+    description (a supplier's price is wholesale, so it never becomes the ad's price)."""
+    from .. import productpage
+    try:
+        page = productpage.fetch(url)
+    except Exception as e:  # noqa: BLE001
+        raise StudioError(f"{url[:80]} is neither an image nor a product page we can read ({e})") from None
+    form["title"] = form.get("title") or page["title"]
+    form["about"] = form.get("about") or page["description"]
+    if not any(s in url for s in SUPPLIERS) and page["price"]:
+        form["price"] = form.get("price") or page["price"]
+    form["source"] = form.get("source") or url
+    form["_page"] = {k: page[k] for k in ("title", "price", "description")}
+    return page["photos"]
 
 
 def _fetch(url: str) -> bytes:

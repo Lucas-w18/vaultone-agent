@@ -172,6 +172,11 @@ class Comfy:
         r = self.http.post(self.url + "/prompt", json={"prompt": graph, "client_id": uuid.uuid4().hex}, timeout=60)
         if r.status_code != 200:
             raise RuntimeError(f"ComfyUI refused the workflow: {r.text[:500]}")
+        bad = r.json().get("node_errors") or {}
+        if bad:            # ComfyUI drops the outputs these feed and runs the rest, which would "succeed" empty
+            first = next(iter(bad.values()))
+            raise RuntimeError(f"ComfyUI rejected {len(bad)} node(s): {first.get('class_type')}: "
+                               + "; ".join(e.get("details") or e.get("message", "") for e in first.get("errors", []))[:400])
         pid = r.json()["prompt_id"]
         seen = time.monotonic()
         while time.monotonic() < deadline:
@@ -187,7 +192,7 @@ class Comfy:
                 if st.get("completed") or h.get("outputs"):
                     files = []
                     for out in h.get("outputs", {}).values():
-                        for key in ("images", "gifs", "videos", "audio"):
+                        for key in ("images", "gifs", "videos", "audio", "3d"):
                             files += [f for f in out.get(key, []) if f.get("type") == "output"]
                     return files
             elif h is True and now - start > STALL_AFTER and self._log_age() > STALL_AFTER:

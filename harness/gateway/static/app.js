@@ -369,7 +369,11 @@ function metaBlock(parent, meta) {
 function openMedia(agent, m) {
   openViewer(m.meta && m.meta.title || m.file, (body) => {
     const src = mediaUrl(agent, m.file);
-    if (m.kind === "video") {
+    if (m.kind === "audio") {
+      const a = el("audio", "media"); a.src = src; a.controls = true; a.autoplay = true; body.appendChild(a);
+    } else if (m.kind === "model") {
+      body.appendChild(modelView(src, m.poster ? mediaUrl(agent, m.poster) : ""));
+    } else if (m.kind === "video") {
       const v = el("video", "media big");
       v.src = src; v.controls = true; v.playsInline = true; v.loop = true; v.autoplay = true;
       if (m.poster) v.poster = mediaUrl(agent, m.poster);
@@ -378,6 +382,8 @@ function openMedia(agent, m) {
       const i = el("img", "media big"); i.src = src; i.alt = m.file; body.appendChild(i);
     }
     // flaws the check found but no take could fix (make_ad's "unresolved"): check these shots before posting
+    if (m.meta?.draft && m.meta.ai_generated)
+      body.appendChild(el("p", "muted small", "AI-generated draft. Review before posting and enable the platform AI label."));
     const unfixed = (m.meta || {}).unresolved || [];
     if (unfixed.length) body.appendChild(el("p", "small", "⚠ Check before posting: " +
       unfixed.map(u => `shot ${u.shot} (${u.of}): ${u.problem}`).join(" · ")));
@@ -412,9 +418,27 @@ function openMedia(agent, m) {
     metaBlock(body, m.meta);
   });
 }
+let viewerLoad = null;
+function modelView(src, poster) {          // <model-viewer> (Apache-2.0), loaded the first time a model opens
+  viewerLoad = viewerLoad || new Promise((ok, bad) => {
+    const s = document.createElement("script"); s.type = "module"; s.src = "/model-viewer.js";
+    s.onload = ok; s.onerror = bad; document.head.appendChild(s);
+  });
+  const mv = document.createElement("model-viewer");
+  mv.className = "media big model";
+  for (const [k, v] of [["src", src], ["poster", poster], ["camera-controls", ""], ["auto-rotate", ""],
+                        ["shadow-intensity", "1"], ["touch-action", "pan-y"]]) if (v !== undefined) mv.setAttribute(k, v);
+  viewerLoad.catch(() => toast("The 3D viewer did not load; use Download"));
+  return mv;
+}
 function thumb(agent, m, withAgent) {
   const t = el("button", "thumb");
-  if (m.kind === "video") {
+  if (m.kind === "audio") {
+    t.appendChild(el("span", "play", "♪"));
+  } else if (m.kind === "model") {
+    if (m.poster) { const i = el("img"); i.src = mediaUrl(agent, m.poster); i.loading = "lazy"; t.appendChild(i); }
+    t.appendChild(el("span", "play", "3D"));
+  } else if (m.kind === "video") {
     if (m.poster) { const i = el("img"); i.src = mediaUrl(agent, m.poster); i.loading = "lazy"; t.appendChild(i); }
     else { const v = el("video"); v.src = mediaUrl(agent, m.file) + "#t=0.5"; v.muted = true; v.preload = "metadata"; v.playsInline = true; t.appendChild(v); }
     t.appendChild(el("span", "play", "▶"));
@@ -631,16 +655,35 @@ async function chatWith(name) {
 }
 
 // ── Media tab ────────────────────────────────────────────────────────────
-let mediaItems = [], mediaAgent = "";
+let mediaItems = [], mediaAgent = "", galleryTimer, galleryRequest = 0;
 async function loadMedia() {
   loadStudio().catch((e) => toast(e.message));
-  mediaItems = (await api("GET", "/api/media")).items;
+  await loadGallery();
+}
+async function loadGallery(background = false) {
+  const request = ++galleryRequest;
+  clearTimeout(galleryTimer);
+  let items;
+  try {
+    items = (await api("GET", "/api/media")).items;
+  } finally {
+    if (request === galleryRequest && currentTab === "media")
+      galleryTimer = setTimeout(() => {
+        if (currentTab === "media") loadGallery(true).catch(() => {});
+      }, 30000);
+  }
+  if (request !== galleryRequest || (background && JSON.stringify(items) === JSON.stringify(mediaItems))) return;
+  mediaItems = items;
+  drawGallery();
+}
+function drawGallery() {
   const agents = [...new Set(mediaItems.map((m) => m.agent))];
+  if (!agents.includes(mediaAgent)) mediaAgent = "";
   const chips = $("media-filter");
   chips.textContent = "";
   for (const a of ["", ...agents]) {
     const c = el("button", "chip" + (a === mediaAgent ? " on" : ""), a ? (a === "_" ? "main" : "@" + a) : "All");
-    c.onclick = () => { mediaAgent = a; loadMedia().catch((e) => toast(e.message)); };
+    c.onclick = () => { mediaAgent = a; drawGallery(); };
     chips.appendChild(c);
   }
   const grid = $("media-grid");
@@ -675,11 +718,55 @@ async function studioDraft(b) {
   try {
     const d = await api("POST", "/api/studio/draft", studioForm());
     if (d.title && !$("s-title").value.trim()) $("s-title").value = d.title;
+    if (d.about && !$("s-about").value.trim()) $("s-about").value = d.about;
+    if (d.price && !$("s-price").value.trim()) $("s-price").value = d.price;
     $("s-lines").value = d.lines.join("\n"); $("s-hooks").value = d.hooks.join("\n");
     $("s-scenes").value = d.scenes.join("\n"); $("s-voice").value = d.voice; $("s-music").value = d.music;
     $("s-caption").value = d.caption; $("s-tags").value = d.hashtags.map((t) => t.startsWith("#") ? t : "#" + t).join(" ");
     toast((d.style ? `Drafted as: ${d.style}. ` : "Drafted. ") + "Change anything you like, then Make video.");
   } finally { b.disabled = false; b.textContent = "✨ Write it for me"; }
+}
+const KINDS = {
+  ad: ["🎬 Ad", "Your product photo or store link → a finished short ad: scenes, camera moves, voice, music. 15-30 min."],
+  image: ["🖼️ Image", "A photo-real picture from a description, a few seconds each. Pick a taught product to show it exactly.",
+          "Describe the picture", "a red rose bear on a café table, morning light, phone photo", "🖼️ Make image",
+          "Queued. Images take under a minute."],
+  "3d": ["🧊 3D", "A product photo or link → a textured 3D model (.glb) you can spin, download, and use in games or Shopify. 3-5 min."],
+  music: ["🎵 Music", "An instrumental or a sung song (add lyrics). For ads, intros, games. About a minute.",
+          "Describe the music", "upbeat summer pop, female vocal, acoustic guitar, 118 bpm", "🎵 Make music",
+          "Queued. Music takes about a minute."],
+  train: ["🎓 Teach", "8-30 photos (or a store link) of one product → the image model learns it, for consistent images. ~45 min."],
+  game: ["🎮 Game", "The coding agent builds a small game with Godot, play-tests it with a bot, and exports a version you can play here. Up to an hour or two.",
+         "Describe the game", "tap to jump between lanes and dodge falling rose petals; score goes up each second", "🎮 Make game",
+         "Queued. The coding agent is on it; it shows below when it's playable."],
+};
+let studioKind = "ad";
+function setKind(k) {
+  studioKind = k;
+  document.querySelectorAll("#studio [data-for]").forEach((e) => { e.hidden = !e.dataset.for.split(" ").includes(k); });
+  document.querySelectorAll("#s-kinds .chip").forEach((c) => c.classList.toggle("on", c.dataset.k === k));
+  const d = KINDS[k];
+  $("s-kind-note").textContent = d[1];
+  if (d[2]) { $("s-prompt-label").textContent = d[2]; $("s-prompt").placeholder = d[3]; $("s-go").textContent = d[4]; }
+}
+async function studioQuick(b) {
+  b.disabled = true;
+  try {
+    await api("POST", "/api/studio/quick", { kind: studioKind, prompt: $("s-prompt").value.trim(), product: $("s-product").value,
+      shape: $("s-shape").value, lyrics: $("s-lyrics").value, seconds: +$("s-seconds").value, to: $("s-to").value });
+    $("studio").open = false;
+    toast(KINDS[studioKind][5]);
+    await loadStudio();
+  } finally { b.disabled = false; }
+}
+async function studioQueue(b, path, msg) {
+  b.disabled = true;
+  try {
+    await api("POST", path, studioForm());
+    $("studio").open = false;
+    toast(msg);
+    await loadStudio();
+  } finally { b.disabled = false; }
 }
 async function studioMake(b) {
   b.disabled = true;
@@ -707,6 +794,10 @@ function videoKit(job, v, text) {
   box.appendChild(th);
   const side = el("div", "kit-side");
   side.appendChild(el("p", "small", v.hook || ""));
+  if (v.review?.length) {
+    side.appendChild(el("strong", "", "Hold for review"));
+    for (const note of v.review) side.appendChild(el("p", "small", note));
+  }
   const row = el("div", "btns");
   let file = null;
   const share = btn("Share…", "primary", async (b) => {
@@ -720,7 +811,7 @@ function videoKit(job, v, text) {
     }
     try { await navigator.share({ files: [file], text }); } catch (e) { if (e.name !== "AbortError") toast(e.message); }
   });
-  row.appendChild(share);
+  if (!v.review?.length) row.appendChild(share);
   const dl = el("a", "button", "Download"); dl.href = src; dl.download = v.file; row.appendChild(dl);
   side.appendChild(row);
   for (const p of v.posts || []) { const a = el("a", "src small", `✓ ${p.platform}: ${p.url}`); a.href = p.url; a.target = "_blank"; a.rel = "noopener noreferrer"; side.appendChild(a); }
@@ -736,11 +827,49 @@ function videoKit(job, v, text) {
   box.appendChild(side);
   return box;
 }
+let studioExpanded = false;
+function studioHistory(list, jobs) {
+  const preview = el("div", "grid");
+  const history = el("div");
+  history.id = "studio-history";
+  const toggle = btn("", "wide", () => {
+    studioExpanded = !studioExpanded;
+    update();
+  });
+  function update() {
+    history.hidden = !studioExpanded;
+    preview.hidden = studioExpanded;
+    toggle.textContent = studioExpanded ? "Show less" : "Show more";
+    toggle.setAttribute("aria-expanded", String(studioExpanded));
+  }
+  toggle.setAttribute("aria-controls", history.id);
+  for (const job of jobs) {
+    if (job.status !== "done" || job.kind === "game") continue;
+    for (const v of job.videos || []) {
+      if (preview.childElementCount === 2) break;
+      const kind = ({ "3d": "model", train: "image", image: "image", music: "audio" })[job.kind] || "video";
+      preview.appendChild(thumb(job.to, { file: v.file, poster: v.poster, kind, ts: job.finished,
+        size: 0, meta: { title: v.review?.length ? "Hold for review" : v.hook || job.title, lines: job.lines } }));
+    }
+  }
+  if (jobs.length) {
+    const failed = jobs.filter(j => j.status === "error").length;
+    list.appendChild(el("h3", null, failed ? `Recent Studio results (${failed} failed)` : "Recent Studio results"));
+    list.appendChild(preview);
+    list.appendChild(toggle);
+    list.appendChild(history);
+    update();
+  }
+  return history;
+}
 async function loadStudio() {
   const s = await api("GET", "/api/studio");
   studioWhere = s.where;
   const to = $("s-to");
   if (!to.options.length) for (const t of s.targets) to.appendChild(new Option(t === "_" ? "main workspace" : "@" + t, t, false, t === s.default));
+  const sel = $("s-product"), keep = sel.value;
+  sel.length = 1;
+  for (const p of s.products || []) sel.appendChild(new Option(p, p, false, p === keep));
   const list = $("studio-jobs");
   list.textContent = "";
   const mine = new Set(s.jobs.filter((j) => j.status === "running").map((j) => j.id.slice(0, 15)));
@@ -751,10 +880,14 @@ async function loadStudio() {
     c.appendChild(el("p", "muted small", `${r.stage} (updated ${hms(r.ts)}). Updates every 20 s.`));
     list.appendChild(c);
   }
-  for (const j of s.jobs.slice(0, 8)) {
+  const done = s.jobs.filter(j => j.status === "done" || j.status === "error");
+  const active = el("div");
+  list.appendChild(active);
+  const history = studioHistory(list, done);
+  for (const j of s.jobs) {
     const c = el("div", "card sjob " + j.status);
     const head = el("div", "row");
-    head.appendChild(el("h3", null, j.title || j.lines[0] || "Ad"));
+    head.appendChild(el("h3", null, ({ "3d": "🧊 ", train: "🎓 ", image: "🖼️ ", music: "🎵 ", game: "🎮 " }[j.kind] || "🎬 ") + (j.title || j.lines[0] || "Ad")));
     const mins = Math.round(((j.finished || Date.now() / 1000) - (j.started || j.created)) / 60);
     const label = { queued: "waiting", running: `making… ${mins} min`, done: `done in ${mins} min`, error: "failed" }[j.status];
     head.appendChild(el("span", "badge" + (j.status === "running" ? " hot" : ""), label));
@@ -767,10 +900,33 @@ async function loadStudio() {
         c.appendChild(el("p", "pre small", text));
         const r = el("div", "btns"); r.appendChild(btn("Copy caption", "", () => copyText(text))); c.appendChild(r);
       }
-      for (const v of j.videos) c.appendChild(videoKit(j, v, text));
+      if (j.kind === "3d") {
+        const r = el("div", "btns");
+        for (const v of j.videos) r.appendChild(btn(v.hook === "textured" ? "🧊 View 3D model" : "Shape only", "",
+          () => openMedia(j.to, { file: v.file, poster: v.poster, kind: "model", meta: { title: j.title }, size: 0, ts: j.finished })));
+        c.appendChild(r);
+        c.appendChild(el("p", "muted small", "A .glb file: open it in Blender, a game engine, or Shopify's 3D product view."));
+      } else if (j.kind === "image" || j.kind === "music") {
+        const r = el("div", "grid");
+        for (const v of j.videos) r.appendChild(thumb(j.to, { file: v.file, kind: j.kind === "music" ? "audio" : "image",
+          meta: { title: j.title }, size: 0, ts: j.finished }));
+        c.appendChild(r);
+      } else if (j.kind === "game") {
+        if (j.videos[0] && j.videos[0].hook) c.appendChild(el("p", "pre small", j.videos[0].hook));
+        const r = el("div", "btns");
+        const play = el("a", "button primary", "🎮 Play"); play.href = `/play/${j.id}/index.html`; play.target = "_blank";
+        r.appendChild(play); c.appendChild(r);
+        c.appendChild(el("p", "muted small", "The web build (index.html + .wasm + .pck) is in the workspace under games/" + j.id + "/game/build: upload that folder to itch.io or any web host."));
+      } else if (j.kind === "train") {
+        c.appendChild(el("p", "small", `Learned as “${j.name}”. Ask any agent: “make a photo of ${j.name} on a kitchen counter” ` +
+          `(generate_image with product ${j.name}). Test photos:`));
+        const r = el("div", "grid");
+        for (const v of j.videos) r.appendChild(thumb(j.to, { file: v.file, kind: "image", meta: { title: v.hook }, size: 0, ts: j.finished }));
+        c.appendChild(r);
+      } else for (const v of j.videos) c.appendChild(videoKit(j, v, text));
       c.appendChild(el("p", "muted small", studioWhere));
     }
-    list.appendChild(c);
+    (done.includes(j) ? history : active).appendChild(c);
   }
   clearTimeout(studioTimer);
   if ((s.rendering || []).length || s.jobs.some((j) => j.status === "running" || j.status === "queued"))
@@ -798,10 +954,20 @@ function initStudio() {
     $("s-cams").appendChild(b);
   }
   $("s-pick").addEventListener("change", async (ev) => {
-    try { for (const f of [...ev.target.files].slice(0, 3 - studioPhotos.length)) studioPhotos.push(await shrink(f, 2048)); }
+    try { for (const f of [...ev.target.files].slice(0, 30 - studioPhotos.length)) studioPhotos.push(await shrink(f, studioPhotos.length < 3 ? 2048 : 1024)); }
     catch (e) { toast("could not read that photo: " + e.message); }
     ev.target.value = ""; showStudioPhotos();
   });
+  for (const k of Object.keys(KINDS)) {
+    const c = el("button", "chip", KINDS[k][0]); c.type = "button"; c.dataset.k = k;
+    c.onclick = () => setKind(k); $("s-kinds").appendChild(c);
+  }
+  setKind("ad");
+  $("s-go").onclick = (e) => { e.preventDefault(); studioQuick(e.target).catch((err) => toast(err.message)); };
+  $("s-3d").onclick = (e) => { e.preventDefault(); studioQueue(e.target, "/api/studio/make3d",
+    "Queued. A 3D model takes about 3-5 minutes; it shows below.").catch((err) => toast(err.message)); };
+  $("s-train").onclick = (e) => { e.preventDefault(); studioQueue(e.target, "/api/studio/train",
+    "Queued. Training takes about 30-60 minutes; two test photos show below when it's done.").catch((err) => toast(err.message)); };
   $("s-draft").onclick = (e) => { e.preventDefault(); studioDraft(e.target).catch((err) => toast(err.message)); };
   $("s-make").onclick = (e) => { e.preventDefault(); studioMake(e.target).catch((err) => toast(err.message)); };
 }

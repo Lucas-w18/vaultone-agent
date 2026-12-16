@@ -170,6 +170,7 @@ CUTOUT = ("Edit picture 1: show only the {who}, their whole body, on a plain whi
           "Keep the face, hair, build, clothes, colours and markings exactly. Remove everything else.")
 PRESENTER_ON_FAIL = True                     # ...unless there is a presenter: they say its line on camera
 STILL_ON_FAIL = True                         # a clip that fails every take becomes a push in on its still
+DROP_FAILED_CUTAWAYS = False                 # pending a full no-presenter comparison
 SETTLE_LAST = True                           # ...unless its last take asked only for small movements (it ships)
 # A/B 2026-12-13 (gloves, raincoat; 3 rounds): with the presenter saying most lines on camera and cutaways cut to
 # 1.4-1.8 s the ads moved; tonight's 4-5 s cutaways were living photos. Takes for just the words seen synced first
@@ -187,6 +188,7 @@ EMPTY_EDIT = ("Edit picture 1: the same person in the same place, same face, hai
 # Talking shots are made off their still with the hands emptied: a held product in a talking take morphs and no
 # check sees it (J2; A/B 9's flat mitt became a five-fingered glove as she raised it). The product shows in cutaways
 EMPTY_TALK = True
+CLOSE_PRESENTER = True
 QUIET_ON_FAIL = True                         # a talking shot no take syncs becomes a closed-mouth voice-over
 ALWAYS_TALK = True                           # a real-world ad with a person always lip-syncs one shot
 ISOLATE_PRODUCT = True                       # off in tests that count graphs
@@ -314,6 +316,10 @@ def frame(photo: bytes) -> bytes:
     return out.getvalue()
 
 
+# Ideogram 4's licence (Ideogram Non-Commercial Model Agreement) forbids output "to advertise or promote
+# revenue-generating products", so ads never use it unless the owner says this is non-commercial work.
+def ideogram_ok() -> bool:
+    return os.environ.get("VAULTONE_IDEOGRAM", "").lower() == "noncommercial"
 CUT_SHARE = 0.75  # of the reference's side the product fills: Ideogram copies its size (R's frame-filling
 #                   cut-out came back head-sized beside her face and pasted whole over a car)
 
@@ -558,6 +564,48 @@ def aroll(clips: list[str], arolls: list[str], lengths: list[float],
     return out, lens, tk
 
 
+def _video_duration(ffmpeg: str, work: str, clip: str) -> float:
+    """Only the video stream counts. A longer audio track cannot cover a cut."""
+    probe = os.path.join(os.path.dirname(ffmpeg), "ffprobe" + os.path.splitext(ffmpeg)[1])
+    try:
+        seconds = float(subprocess.check_output(
+            [probe, "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=duration",
+             "-of", "csv=p=0", clip], cwd=work, timeout=10, stderr=subprocess.DEVNULL))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0.0
+    return seconds if math.isfinite(seconds) else 0.0
+
+
+def drop_failed(lengths: list[list[float]], durations: dict[int, float], failed: list[int]
+                ) -> tuple[set[int], list[list[float]]]:
+    """Share each drop across passing cutaways only if every hook can cover it."""
+    edited = [row.copy() for row in lengths]
+    dropped = set()
+    if not durations:
+        return dropped, edited
+    for shot in failed:
+        nearest = sorted(durations, key=lambda i: abs(i - shot))
+        left = next((i for i in nearest if i < shot), None)
+        right = next((i for i in nearest if i > shot), None)
+        neighbours = [i for i in (left, right) if i is not None]
+        trial = [row.copy() for row in edited]
+        for row in trial:
+            remaining = row[shot]
+            # Split evenly first, then spend any spare footage in distance order.
+            for group, share in ((neighbours, remaining / len(neighbours)), (nearest, remaining)):
+                for i in group:
+                    if row[i] < durations[i]:
+                        before = row[i]
+                        row[i] = min(durations[i], before + min(share, remaining))
+                        remaining = max(0.0, remaining - (row[i] - before))
+            if remaining > 1e-9:
+                break
+        else:
+            dropped.add(shot)
+            edited = trial
+    return dropped, edited
+
+
 def assemble(ffmpeg: str, work: str, clip_files: list[str], lengths: list[float], out: str,
              voice: str = "voice.wav", subs: str = "captions.ass", music: str | None = None,
              mic: str = "", talks: list[bool] | None = None, grade: str = "noise=alls=4:allf=t") -> float:
@@ -761,10 +809,11 @@ def make_ad(cfg: dict, tools: dict, workspace: str, photo: bytes, lines: list[st
     clips, bed, talked, cleaned = [[""] * n for _ in variants], None, False, False   # clips[variant][shot]
     arolls = [[""] * n for _ in variants]            # the presenter saying a cutaway's line (AROLL)
     gone: set[int] = set()                            # cutaways no take could make: the presenter says their line
+    dropped: set[int] = set()                         # failed cutaways removed when there is no presenter
     unresolved: list[dict] = []                   # flaws no take could fix, reported with the ad
     synced = False
     lips = [[] for _ in variants]                    # the kept take's sync score, per hook and talking shot
-    ideo = real and not workflows.missing(have, workflows.IDEOGRAM)    # the most lifelike people and animals
+    ideo = real and ideogram_ok() and not workflows.missing(have, workflows.IDEOGRAM)    # most lifelike; see ideogram_ok
     refine = style["real"] and not ideo and not workflows.missing(have, workflows.Z_IMAGE)  # Qwen-Edit stills need the texture pass
     can_edit = not workflows.missing(have, workflows.QWEN_EDIT)    # the repair pass
     checks = []                                      # what the QA model said about each take
@@ -1093,6 +1142,14 @@ def make_ad(cfg: dict, tools: dict, workspace: str, photo: bytes, lines: list[st
                 checks += [{"shot": i + 1, "of": "clip", "ok": True, "presenter_instead": True,
                             "problem": "every take failed: " + verdicts[i]["problem"]} for i in todo]
                 todo = []
+            if not arolled and DROP_FAILED_CUTAWAYS and style["real"] and todo:
+                # Cutaways are shared across hooks. Keep talking takes on their original words.
+                durations = {i: _video_duration(tools["ffmpeg"], work, clip)
+                             for i, clip in enumerate(clips[0]) if not talks[i] and i not in todo}
+                dropped, edited = drop_failed(lengths, durations, todo)
+                checks += [{"shot": i + 1, "of": "clip", "ok": True, "dropped": True,
+                            "problem": "every take failed: " + verdicts[i]["problem"]} for i in sorted(dropped)]
+                todo = [i for i in todo if i not in dropped]
             if STILL_ON_FAIL and style["real"]:
                 stills = []                           # not `held`: that is the product sentence talking shots add
                 # a take of small movements ships even when the check flags it: on the bench all 8 read as phone
@@ -1118,7 +1175,21 @@ def make_ad(cfg: dict, tools: dict, workspace: str, photo: bytes, lines: list[st
             for j in sorted({j for _, j, into in jobs if into is arolls or EMPTY_TALK and style["real"]}):
                 stage(work, f"Emptying the presenter's hands in shot {j + 1}")
                 out = c.run(workflows.scene(cfg, pics[j], EMPTY_EDIT))
-                calm[j] = c.upload(c.fetch(out[0]), f"{name}-calm{j + 1}.png") if out else pics[j]
+                if not out:
+                    calm[j] = pics[j]
+                    unresolved.append({"shot": j + 1, "of": "presenter", "problem": "Empty-hand edit returned no image."})
+                    continue
+                png = c.fetch(out[0])
+                if CLOSE_PRESENTER and synced and has_ltx and look_name == "ugc":
+                    png, box = lipsync.portrait(cfg, png)
+                    checks.append({"shot": j + 1, "of": "presenter framing", "crop": box,
+                                   "ok": box is not None})
+                    if box is None:
+                        unresolved.append({"shot": j + 1, "of": "presenter",
+                                           "problem": "Original framing retained. Check the face, arms and hands."})
+                with open(os.path.join(work, f"presenter{j + 1}.png"), "wb") as f:
+                    f.write(png)
+                calm[j] = c.upload(png, f"{name}-calm{j + 1}.png")
             for i, j, into in jobs:
                 talked = True
                 stage(work, f"Lip-syncing the presenter in shot {i + 1}")
@@ -1204,6 +1275,11 @@ def make_ad(cfg: dict, tools: dict, workspace: str, photo: bytes, lines: list[st
         shots_k, lens_k, talks_k = aroll([arolls[k][i] if i in gone and arolls[k][i] else c_ for i, c_ in enumerate(clips[k])],
                                          [a_ if i not in gone else "" for i, a_ in enumerate(arolls[k])], L,
                                          [t or i in gone for i, t in enumerate(talks)])
+        if dropped:
+            kept = [i for i in range(n) if i not in dropped]
+            shots_k = [shots_k[i] for i in kept]
+            lens_k = [edited[k][i] for i in kept]
+            talks_k = [talks_k[i] for i in kept]
         assemble(tools["ffmpeg"], work, shots_k, lens_k, out_abs, f"voice{k + 1}.wav", subs, bed, style["mic"],
                  talks_k, prompting.grade(look))
         poster_rel = f"media/{name}-ad{tag}.jpg"

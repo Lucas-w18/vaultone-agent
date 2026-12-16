@@ -36,6 +36,18 @@ def _audio(ffmpeg, src):
     return np.frombuffer(raw, np.int16)
 
 
+def portrait_faces(src):
+    """Read one PNG on stdin using the same detector as the sync check."""
+    sys.path.insert(0, src)
+    os.chdir(src)
+    import cv2
+    from detectors import S3FD
+    frame = cv2.imdecode(np.frombuffer(sys.stdin.buffer.read(), np.uint8), cv2.IMREAD_COLOR)
+    boxes = S3FD(device="cpu").detect_faces(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB),
+                                           conf_th=0.9, scales=[0.5])
+    return {"faces": [list(map(int, b[:4])) for b in boxes]}
+
+
 def score(src, video, wav=None, ffmpeg="ffmpeg"):
     video, wav = os.path.abspath(video), wav and os.path.abspath(wav)
     sys.path.insert(0, src)
@@ -97,4 +109,6 @@ def score(src, video, wav=None, ffmpeg="ffmpeg"):
 
 if __name__ == "__main__":
     a = sys.argv[1:]
-    print(json.dumps(score(a[0], a[1], a[2] if len(a) > 2 else None, os.environ.get("FFMPEG", "ffmpeg"))))
+    result = portrait_faces(a[0]) if a[1] == "--portrait" else score(
+        a[0], a[1], a[2] if len(a) > 2 else None, os.environ.get("FFMPEG", "ffmpeg"))
+    print(json.dumps(result))

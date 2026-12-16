@@ -625,6 +625,21 @@ class Gateway:
     def studio_make(self, form: dict) -> dict:
         return self._studio(self.studio.submit, {**form, "to": self._studio_target(form.get("to"))})
 
+    def studio_make3d(self, form: dict) -> dict:
+        return self._studio(self.studio.submit_3d, {**form, "to": self._studio_target(form.get("to"))})
+
+    def studio_train(self, form: dict) -> dict:
+        return self._studio(self.studio.submit_train, {**form, "to": self._studio_target(form.get("to"))})
+
+    def studio_quick(self, form: dict) -> dict:
+        return self._studio(self.studio.submit_quick, {**form, "to": self._studio_target(form.get("to"))})
+
+    def game_file(self, job: str, rel: str) -> tuple[str, str]:
+        try:
+            return self.studio.game_file(job, rel)
+        except studio.StudioError as e:
+            raise GatewayError(str(e), 404) from None
+
     def studio_posted(self, form: dict) -> dict:
         return self._studio(self.studio.posted, str(form.get("job") or ""), str(form.get("file") or ""),
                             str(form.get("platform") or ""), str(form.get("url") or ""))

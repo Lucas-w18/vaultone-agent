@@ -5,6 +5,34 @@ Generations vary a lot from run to run. One good or bad ad proves nothing, so ju
 
 ## What reads as real
 
+- Keep a product close continuous when two wide shots would reset the camera. In the rose bear
+  quiz, splitting the final 130 frames into two 65-frame moves made the lamp jump and the
+  bear shrink at frame 295. The mean absolute pixel difference in the upper 65 rows at
+  270 pixels wide was 51.87 across that cut and 2.12 over the same frames in one arc.
+  Subject motion stayed visible at 2.04 pixels in the continuous close. Check the earlier
+  transition too. This comparison measures one cut, not the realism of the whole ad.
+
+- For a feature countdown, time the cut to the line that names the feature. With the same five
+  rose bear takes, music, narration and captions, equal cuts placed ears 9 frames early, bow 6
+  late and the whole bear 33 late. Line cues matched all three rounded speech starts at 24 fps.
+  This measures alignment to the script. It says nothing about conversion. Check the closing
+  silhouette too. A final ear detail hid the bear through the CTA, so the next cut ended wide.
+- An image-to-3D orbit can reveal defects that are invisible from the front. One bear grew a
+  dark loop on its back and lost the red petal color. Verify against photos before using unseen
+  views as references for more shots.
+
+- **Inspect the first displayed frame (2026-12-15).** The standard trim opened mid-blink on
+  both the rose bear and paw balm presenters. Restoring four original frames at 24 fps with
+  matching voice and caption delay gave two open-eyed starts. Both still blinked when the
+  hook appeared. Final intro SyncNet confidence went from 9.993 to 8.683 and 9.957 to 10.105.
+  Check the first half-second frame by frame before choosing a trim.
+
+- **Review the whole product through the move.** The seated couple in the rose bear ending looked
+  staged to the owner. A single tabletop take kept the bear grounded. From the same still and seed,
+  the stronger push clipped the bear in 69 of 121 frames versus zero for the wider arc. A third
+  take kept the silhouette in frame but invented hands. Inspect the edges and contact shadow as well
+  as the motion score. Use the opt-in recut tool for a voiceover when the people distract.
+
 - **The talking-to-camera shots are the most convincing part.** A handheld selfie of one person, in one
   place, saying the line in sync (LTX-2.5 speaking the voice track, SyncNet confidence 7-10) is the closest
   ads got to real. The two the owner called "really close" were exactly that.
@@ -26,6 +54,12 @@ Generations vary a lot from run to run. One good or bad ad proves nothing, so ju
 - **Text, prices and signs in a scene:** they come out garbled.
 
 ## Continuity mistakes a viewer catches at once
+
+In a rose bear still comparison, replacing one cast photo with front and three-quarter
+portraits on one sheet gave no clear face improvement. Both kept the grey hoodie and a
+single frame in all four matched scenes. The bedside lamp stayed on the requested side
+in four singles and three pairs. In several frames the brighter cheek was opposite the
+lamp. Check the light on the subject separately from the position of the fixture.
 
 - The "before" shot already shows the product (the wet dog already wearing the coat).
 - The line says "Done" while the picture still shows ice.
@@ -79,3 +113,21 @@ Generations vary a lot from run to run. One good or bad ad proves nothing, so ju
   (one the bare stick on white), and the ad read as a montage.
 - Since then, a cutaway that fails every take is said by the presenter on camera (PRESENTER_ON_FAIL).
 - The shop agent had been making ads with code two days old; make_ad now reloads the video code.
+
+## Rose bear, 2026-12-15
+
+In a matched tabletop test the push lost the ribbon and the wider arc toppled the bear.
+The grinder stayed in frame on the wider arc but its metal head changed. Watch where the
+shadow joins the object and whether small features stay attached, even if the frame edges
+are clear. For a short reveal, cut from the whole object to details of the same reference.
+
+After the empty-hand edit, the selfie arm remained and two hands appeared in the lap. Asking for
+a tighter portrait in that edit left a floating bear. Cropping the edited still around the detected
+face before animation removed the extra arm in both matched seeds. Neither attempt prevented a hand
+entering late. Check the whole clip and the actual first frame after trimming, which can land on a blink.
+
+The presenter had two hands in his lap plus a selfie arm. SyncNet passed the faulty take at 8.20.
+Review the actual final talking frame for anatomy. A close head-and-shoulders edit of a different hook
+hid the duplicate hands in all four opening samples at 2.5 fps. Cutting to the bears on a table at
+1.5 seconds removed the hovering bear. The same hook measured 9.46 wide and 9.31 recut, both at zero offset.
+The source shots still change the scale of the bears and the presenter's clothes. Check those across cuts.

@@ -70,45 +70,61 @@
   </header>
   <div class="page">
     <details id="studio" class="card studio">
-      <summary><b>✨ Make an ad</b><small>Your product photo → real-looking scenes, camera moves, voice and music</small></summary>
-      <div class="field"><span>Product photos <small class="muted">(the first is the main one; up to 3)</small></span>
+      <summary><b>✨ Create</b><small>Ads, images, 3D models, music and games, made on this PC</small></summary>
+      <div id="s-kinds" class="chips kinds"></div>
+      <p id="s-kind-note" class="muted small"></p>
+      <label class="field" data-for="image music game"><span id="s-prompt-label">Describe it</span>
+        <textarea id="s-prompt" rows="3"></textarea></label>
+      <label class="field" data-for="image"><span>Your product <small class="muted">(taught with 🎓 Teach; optional)</small></span>
+        <select id="s-product"><option value="">none</option></select></label>
+      <label class="field" data-for="image"><span>Shape</span><select id="s-shape">
+        <option value="tall">Tall (phone, 9:16)</option><option value="square" selected>Square</option><option value="wide">Wide (16:9)</option></select></label>
+      <label class="field" data-for="music"><span>Lyrics <small class="muted">(optional; [verse] / [chorus] lines. Empty = instrumental)</small></span>
+        <textarea id="s-lyrics" rows="4" placeholder="[verse]&#10;Wake up early, sun is gold&#10;[chorus]&#10;..."></textarea></label>
+      <label class="field" data-for="music"><span>Length</span><select id="s-seconds">
+        <option value="15">15 s</option><option value="30" selected>30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="180">3 min</option></select></label>
+      <div class="field" data-for="ad 3d train"><span>Product photos <small class="muted">(the first is the main one; ads use 3, training up to 30)</small></span>
         <div id="s-photos" class="photos"></div>
         <label class="button wide center">📷 Add photos<input type="file" id="s-pick" accept="image/*" multiple hidden></label>
-        <textarea id="s-urls" rows="2" placeholder="…or paste image links (AliExpress, Amazon), one per line"></textarea>
+        <textarea id="s-urls" rows="2" placeholder="…or paste a product page link (Alibaba, AliExpress, Amazon, Shopify) or image links, one per line"></textarea>
       </div>
-      <label class="field"><span>Product</span><input id="s-title" placeholder="Reflective dog raincoat"></label>
-      <label class="field"><span>Price</span><input id="s-price" placeholder="$19.99" inputmode="decimal"></label>
-      <label class="field"><span>What is it, who is it for?</span>
+      <label class="field" data-for="ad train"><span>Product</span><input id="s-title" placeholder="Reflective dog raincoat"></label>
+      <label class="field" data-for="ad"><span>Price</span><input id="s-price" placeholder="$19.99" inputmode="decimal"></label>
+      <label class="field" data-for="ad train"><span>What is it, who is it for?</span>
         <textarea id="s-about" rows="2" placeholder="Waterproof coat for dog owners who walk in the rain; reflective trim for dark evenings"></textarea></label>
-      <label class="field"><span>Your idea <small class="muted">(optional, a sentence is enough)</small></span>
+      <label class="field" data-for="ad"><span>Your idea <small class="muted">(optional, a sentence is enough)</small></span>
         <textarea id="s-idea" rows="2" placeholder="a guy scraping his windshield at 6am, freezing, then this does it in seconds"></textarea></label>
-      <label class="field"><span>Video type</span><select id="s-style">
+      <label class="field" data-for="ad"><span>Video type</span><select id="s-style">
         <option value="auto">Let it pick</option><option value="talking">Person talking to camera (UGC)</option>
         <option value="problem">Problem → solution</option><option value="pov">POV</option>
         <option value="story">Little story / skit</option><option value="before_after">Before / after</option>
         <option value="demo">Satisfying close-up demo</option><option value="reasons">3 reasons</option>
         <option value="unboxing">Unboxing + first try</option><option value="object">The product talks</option><option value="asmr">Satisfying ASMR demo</option></select></label>
-      <label class="field"><span>Look</span><select id="s-look">
+      <label class="field" data-for="ad"><span>Look</span><select id="s-look">
         <option value="ugc">Phone video, like a real customer</option><option value="documentary">Documentary</option>
         <option value="cinematic">Cinematic film</option><option value="studio">Studio product commercial</option>
         <option value="film">Nostalgic 16mm film</option><option value="animated">3D animated</option><option value="claymation">Claymation</option><option value="anime">Anime</option><option value="toy">Vinyl toy world</option><option value="knitted">Knitted wool</option><option value="papercraft">Papercraft</option><option value="painted">Painted (gouache)</option><option value="editorial">Editorial product shoot</option><option value="infographic">Infographic animation</option></select></label>
-      <button id="s-draft" class="wide">✨ Write it for me</button>
-      <label class="field"><span>Spoken lines <small class="muted">(one per line; the first is the hook)</small></span>
+      <button id="s-draft" class="wide" data-for="ad">✨ Write it for me</button>
+      <label class="field" data-for="ad"><span>Spoken lines <small class="muted">(one per line; the first is the hook)</small></span>
         <textarea id="s-lines" rows="4"></textarea></label>
-      <label class="field"><span>Other hooks to test <small class="muted">(each makes its own version)</small></span>
+      <label class="field" data-for="ad"><span>Other hooks to test <small class="muted">(each makes its own version)</small></span>
         <textarea id="s-hooks" rows="3"></textarea></label>
-      <div class="field"><span>Scenes <small class="muted">(one shot per line, in story order: camera: first frame | moves: the action, beat by beat | show: what must be seen)</small></span>
+      <div class="field" data-for="ad"><span>Scenes <small class="muted">(one shot per line, in story order: camera: first frame | moves: the action, beat by beat | show: what must be seen)</small></span>
         <div id="s-cams" class="chips"></div>
         <textarea id="s-scenes" rows="5" placeholder="handheld: a golden retriever in this raincoat on a wet sidewalk | moves: trots toward the camera, paws splashing, then stops and looks up | show: rain beading on the coat"></textarea></div>
-      <label class="field"><span>Voice</span><input id="s-voice" placeholder="A friendly woman in her late twenties, warm and casual"></label>
-      <label class="field"><span>Music</span><input id="s-music" placeholder="warm upbeat acoustic pop, no vocals (or: none)"></label>
-      <label class="field"><span>Caption for the post</span><textarea id="s-caption" rows="2"></textarea></label>
-      <label class="field"><span>Hashtags</span><input id="s-tags" placeholder="#dogsoftiktok #dograincoat"></label>
+      <label class="field" data-for="ad"><span>Voice</span><input id="s-voice" placeholder="A friendly woman in her late twenties, warm and casual"></label>
+      <label class="field" data-for="ad"><span>Music</span><input id="s-music" placeholder="warm upbeat acoustic pop, no vocals (or: none)"></label>
+      <label class="field" data-for="ad"><span>Caption for the post</span><textarea id="s-caption" rows="2"></textarea></label>
+      <label class="field" data-for="ad"><span>Hashtags</span><input id="s-tags" placeholder="#dogsoftiktok #dograincoat"></label>
       <label class="field"><span>Save to</span><select id="s-to"></select></label>
-      <button id="s-make" class="wide primary">🎬 Make video</button>
-      <p class="muted small">About 15-30 minutes on this PC, one ad at a time. You can close the app; it keeps going.</p>
+      <button id="s-make" class="wide primary" data-for="ad">🎬 Make video</button>
+      <button id="s-3d" class="wide primary" data-for="3d">🧊 Make 3D model</button>
+      <button id="s-train" class="wide primary" data-for="train">🎓 Teach it this product</button>
+      <button id="s-go" class="wide primary" data-for="image music game">Make it</button>
+      <p class="muted small">Everything waits its turn for the graphics card. You can close the app; it keeps going.</p>
     </details>
     <div id="studio-jobs"></div>
+    <h2>Gallery</h2>
     <div id="media-filter" class="chips"></div>
     <div id="media-grid" class="grid"></div>
   </div>

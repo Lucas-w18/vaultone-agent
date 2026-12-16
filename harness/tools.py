@@ -135,12 +135,35 @@ from .prompting import LOOKS  # noqa: E402  (plain data, no heavy imports)
 LOOK_PARAM = {"type": "string", "enum": list(LOOKS), "description": "the production style (default ugc, a customer's "
               "phone video): " + "; ".join(f"{k}: {v['about']}" for k, v in LOOKS.items())}
 MEDIA_SPECS = [
+    {"name": "generate_3d", "description": "Turn a photo of one object into a textured 3D model (.glb) on this PC "
+                                           "with TRELLIS.2 (about 3-6 min). Use a clear photo of a single object; "
+                                           "the background is removed. The .glb opens in Blender, game engines, "
+                                           "3D viewers and marketplaces. Saved under media/.",
+     "parameters": _o({"image": {"type": "string", "description": "path in the workspace or an http(s) URL"},
+                       "seed": {"type": "integer"}}, ["image"])},
     {"name": "generate_image", "description": "Make an image on this PC (local diffusion model, nothing leaves the "
                                               "machine). Describe the picture in detail: subject, setting, style, "
                                               "lighting, camera. style 'fast' = Z-Image Turbo (photoreal, seconds); "
-                                              "'uncensored' = Chroma (no content filter, slower). Saved under media/.",
+                                              "'uncensored' = Chroma (no content filter, slower). product = the name "
+                                              "of a product trained with train_product: the picture shows that exact "
+                                              "product (write its name in the prompt too). Saved under media/.",
      "parameters": _o({"prompt": {"type": "string"}, "style": {"type": "string", "enum": ["fast", "uncensored"]},
-                       "width": {"type": "integer"}, "height": {"type": "integer"}}, ["prompt"])},
+                       "width": {"type": "integer"}, "height": {"type": "integer"},
+                       "product": {"type": "string"}}, ["prompt"])},
+    {"name": "generate_music", "description": "Make music on this PC with ACE-Step 1.5 (MIT): an instrumental, or a "
+                                              "sung song when lyrics are given. tags = genre, mood, instruments, "
+                                              "vocal type, e.g. 'upbeat pop, female vocal, synth, 120 bpm'. Lyrics "
+                                              "use [verse]/[chorus] lines. 5-240 s. Saved under media/.",
+     "parameters": _o({"tags": {"type": "string"}, "seconds": {"type": "number"}, "lyrics": {"type": "string"},
+                       "bpm": {"type": "integer"}}, ["tags"])},
+    {"name": "train_product", "description": "Teach the image model one product, person or place from 8-30 photos "
+                                             "(file paths, image links, or one store/supplier page link), so "
+                                             "generate_image(product=name) shows exactly it. About 30-60 minutes on "
+                                             "this PC; the GPU is busy meanwhile.",
+     "parameters": _o({"name": {"type": "string", "description": "short name, also the prompt's trigger word"},
+                       "photos": {"type": "array", "items": {"type": "string"}},
+                       "subject": {"type": "string", "description": "what it is, e.g. 'red rose teddy bear'"},
+                       "steps": {"type": "integer"}}, ["name", "photos", "subject"])},
     {"name": "generate_video", "description": "Make a short video clip (about 5 s, 720p, no sound) on this PC with "
                                               "Wan 2.2. Write it the way the model reads it: one present-tense "
                                               "paragraph, the action first with how it ends, a specific subject "
@@ -273,6 +296,8 @@ class Dispatcher:
                 "todo_write": True, "repo_map": True, "delegate": self.delegate_fn is not None,
                 "skill_write": bool(self.skill_home), "browse": self.browser, "browser_act": self.browser,
                 "generate_image": self.media is not None, "generate_video": self.media is not None,
+                "generate_3d": self.media is not None, "train_product": self.media is not None,
+                "generate_music": self.media is not None,
                 "make_ad": self.ads is not None}
         out = [s for s in SPECS
                if (self.memory_dir or not s["name"].startswith("memory_"))
@@ -517,11 +542,45 @@ class Dispatcher:
     def _t_browser_act(self, action, ref=None, text=None, key=None, submit=False):
         return self._browser().act(action, ref, text, key, submit)
 
-    def _t_generate_image(self, prompt, style="fast", width=1024, height=1024):
-        from . import media, workflows
-        g = workflows.image(self.media, prompt, style, width, height)
-        meta = {"tool": "generate_image", "style": style}
+    def _t_generate_image(self, prompt, style="fast", width=1024, height=1024, product=None):
+        from . import media, train, workflows
+        lora = ""
+        if product:
+            if train.name_of(product) not in train.trained(self.media["comfy_dir"]):
+                return f"no trained product '{product}'; trained: {', '.join(train.trained(self.media['comfy_dir'])) or 'none'}"
+            lora, prompt = train.lora_file(product), train.name_of(product) + ", " + prompt
+        g = workflows.image(self.media, prompt, style, width, height, lora=lora)
+        meta = {"tool": "generate_image", "style": style, **({"product": product} if product else {})}
         return "saved " + ", ".join(media.generate(self.media, self.workspace, g, prompt, meta=meta)) + VIEW_HINT
+
+    def _t_generate_music(self, tags, seconds=30, lyrics="", bpm=110):
+        from . import media, workflows
+        g = workflows.music(self.media, tags, seconds, bpm=int(bpm or 110), lyrics=lyrics or "")
+        meta = {"tool": "generate_music", "tags": tags, **({"lyrics": lyrics} if lyrics else {})}
+        return "saved " + ", ".join(media.generate(self.media, self.workspace, g, tags, meta=meta))
+
+    def _t_train_product(self, name, photos, subject, steps=800):
+        from . import media, productpage, train
+        data = []
+        for p in photos[:30]:
+            try:
+                data.append(self._photo(p))
+            except Exception:  # noqa: BLE001 - a store page instead of an image: take its gallery
+                if str(p).startswith("http"):
+                    data += productpage.fetch(p, max_photos=20)["photos"]
+        work = os.path.join(self.workspace, "training", train.name_of(name))
+        media.unload_llms()                  # the agent's turn already holds the GPU queue, like the other media tools
+        lora = train.train(self.media["comfy_dir"], work, data, name, subject, steps=int(steps or 800))
+        return (f"trained '{train.name_of(name)}' on {len(data)} photos ({lora}); use generate_image(product="
+                f"'{train.name_of(name)}', prompt=...) and say what it is in the prompt")
+
+    def _t_generate_3d(self, image, seed=None):
+        from . import media, studio3d
+        png = media.as_png(self._photo(image))
+        g = lambda c: studio3d.graph(c, c.upload(png, "object.png"), seed)  # noqa: E731
+        saved = media.generate(self.media, self.workspace, g, f"3d model from {image}",
+                               meta={"tool": "generate_3d", "image": image})
+        return "saved " + ", ".join(saved) + " (the largest .glb is the textured model)"
 
     def _t_generate_video(self, prompt, seconds=5, image=None, look=None, vertical=False):
         from . import media, prompting, workflows

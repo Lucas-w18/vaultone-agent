@@ -146,3 +146,84 @@ def test_every_drafted_shot_is_told_the_one_setting():
     assert d["scenes"][0].count("gravel") == 1
     assert d["scenes"][1] == ("macro: the scraper on the glass, in a dark gravel driveway at dawn, flat blue light"
                               " | moves: it slides | show: clear glass")
+
+
+def test_a_3d_job_goes_to_the_3d_maker_and_its_model_shows_in_the_grid(tmp_path, monkeypatch):
+    import base64 as b64
+
+    from harness.gateway import dashboard
+    png = b64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")
+    made = []
+    s = studio.Studio(str(tmp_path), lambda to: str(tmp_path), make=lambda job: made.append("ad") or [])
+    monkeypatch.setattr(s, "_make_3d", lambda job: made.append("3d") or [{"file": "m.glb", "poster": "m.jpg"}])
+    job = s.submit_3d({"images": [b64.b64encode(png).decode()], "title": "Rose bear"})
+    for _ in range(100):
+        if s._job(job["id"])["status"] == "done":
+            break
+        time.sleep(0.05)
+    assert made == ["3d"] and s._job(job["id"])["videos"][0]["file"] == "m.glb"
+    (tmp_path / "media").mkdir()
+    (tmp_path / "media" / "m.glb").write_bytes(b"glTF")
+    (tmp_path / "media" / "m.jpg").write_bytes(png)
+    items = dashboard.media_items(str(tmp_path))
+    assert [(i["kind"], i.get("poster")) for i in items] == [("model", "m.jpg")]
+
+
+def test_training_takes_a_supplier_gallery_and_refuses_too_few_photos(tmp_path, monkeypatch):
+    import base64 as b64
+
+    import pytest
+
+    from harness import productpage
+    s = studio.Studio(str(tmp_path), lambda to: str(tmp_path), make=lambda job: [])
+    monkeypatch.setattr(s, "_make_train", lambda job: [])
+    monkeypatch.setattr(studio, "_fetch", lambda u: (_ for _ in ()).throw(studio.StudioError("not an image")))
+    monkeypatch.setattr(productpage, "fetch", lambda u, max_photos=3: {"title": "Rose Bear Gift Box", "price": "",
+                        "description": "", "photos": [b"p"] * min(max_photos, 12)})
+    job = s.submit_train({"image_urls": "https://www.alibaba.com/x/abc"})
+    assert job["kind"] == "train" and len(job["photos"]) == 12 and job["name"] == "rosebeargift"
+    with pytest.raises(studio.StudioError, match="at least 4"):
+        s.submit_train({"images": [b64.b64encode(b"x").decode()]})
+
+
+def test_quick_jobs_route_by_kind_and_need_a_description(tmp_path, monkeypatch):
+    import pytest
+    s = studio.Studio(str(tmp_path), lambda to: str(tmp_path), make=lambda job: [])
+    made = []
+    monkeypatch.setattr(s, "_make_quick", lambda job: made.append(job["kind"]) or [{"file": "x.png"}])
+    with pytest.raises(studio.StudioError, match="describe the music"):
+        s.submit_quick({"kind": "music", "prompt": " "})
+    with pytest.raises(studio.StudioError, match="unknown kind"):
+        s.submit_quick({"kind": "poem", "prompt": "x"})
+    job = s.submit_quick({"kind": "music", "prompt": "lofi", "seconds": 999})
+    assert job["opts"]["seconds"] == 240
+    for _ in range(100):
+        if s._job(job["id"])["status"] == "done":
+            break
+        time.sleep(0.05)
+    assert made == ["music"]
+
+
+def test_a_game_serves_only_its_own_build(tmp_path):
+    import pytest
+    s = studio.Studio(str(tmp_path), lambda to: str(tmp_path), make=lambda job: [])
+    s.jobs.append({"id": "g1", "kind": "game", "status": "done", "to": "", "videos": []})
+    b = tmp_path / "games" / "g1" / "game" / "build"
+    b.mkdir(parents=True)
+    (b / "index.wasm").write_bytes(b"\0asm")
+    (tmp_path / "secret.txt").write_text("x")
+    assert s.game_file("g1", "index.wasm")[1] == "application/wasm"
+    for bad in ("../../../../secret.txt", "nope.js"):
+        with pytest.raises(studio.StudioError):
+            s.game_file("g1", bad)
+
+
+def test_a_game_without_a_project_is_an_error_and_a_preset_is_written(tmp_path):
+    assert "project.godot" in studio.godot_build(str(tmp_path))
+    (tmp_path / "project.godot").write_text("config_version=5\n")
+
+    class R:
+        stdout, stderr = "SCRIPT ERROR: Parse Error: x\nERROR: include_filter noise\n", ""
+    errs = studio.godot_build(str(tmp_path), run=lambda *a, **k: R())
+    assert "Parse Error: x" in errs and "include_filter" not in errs and "no build/index.html" in errs
+    assert 'platform="Web"' in (tmp_path / "export_presets.cfg").read_text()

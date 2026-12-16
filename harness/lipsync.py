@@ -7,6 +7,7 @@ are made once and not scored, as before. Setup: docs/SETUP-MEDIA.md.
 """
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -28,6 +29,48 @@ def _paths(cfg: dict) -> tuple[str, str] | None:
 
 def available(cfg: dict) -> bool:
     return _paths(cfg) is not None
+
+
+def portrait_box(size, faces):
+    """Keep some headroom and both shoulders. Never pick a speaker from a group."""
+    if len(faces) != 1:
+        return None
+    w, h = size
+    l, t, r, b = faces[0]
+    if not (0 <= l < r <= w and 0 <= t < b <= h):
+        return None
+    height = int(max((b - t) * 2.4, (r - l) * 3.1, h * 0.55))
+    width = round(height * 9 / 16)
+    if height > h * 0.90 or width > w or b - t < h * 0.16:
+        return None
+    x = min(max(0, (l + r - width) // 2), w - width)
+    y = min(max(0, round((t + b) / 2 - height * 0.44)), h - height)
+    if min(l - x, x + width - r) < width * 0.1 or t - y < height * 0.1 or y + height - b < height * 0.2:
+        return None
+    return x, y, x + width, y + height
+
+
+def portrait(cfg: dict, png: bytes):
+    """Return a close talking reference and the crop used, or leave it alone."""
+    from PIL import Image
+    paths = _paths(cfg)
+    if not paths or not png.startswith(b"\x89PNG"):
+        return png, None
+    py, src = paths
+    try:
+        proc = subprocess.run([py, "-I", os.path.join(os.path.dirname(__file__), "syncscore.py"), src, "--portrait"],
+                              input=png, capture_output=True, check=True, timeout=60,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        faces = json.loads(proc.stdout.splitlines()[-1])["faces"]
+        with Image.open(io.BytesIO(png)) as im:
+            box = portrait_box(im.size, faces)
+            if box:
+                buf = io.BytesIO()
+                im.crop(box).save(buf, format="PNG")
+                return buf.getvalue(), box
+    except (OSError, subprocess.SubprocessError, IndexError, KeyError, ValueError, TypeError):
+        pass
+    return png, None
 
 
 def score(cfg: dict, ffmpeg: str, video: str, wav: str) -> dict:

@@ -49,6 +49,7 @@ speed bump, not a sandbox.
 - browser_act: *
 - generate_image: *
 - generate_video: *
+- generate_3d: *
 - make_ad: *
 - delegate: *
 - state_update: *

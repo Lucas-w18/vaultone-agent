@@ -48,6 +48,19 @@ floating limbs, objects that could not be there, a product that changed
 shape, waxy skin) and has bad takes redone before you see them. Set it up
 with `docs/SETUP-MEDIA.md`; how it works and why is in `docs/MEDIA.md`; how to write a video (shots, looks) is in `docs/VIDEO-PROMPTS.md`.
 
+**More than video, from the same phone screen.** The app's Create card has a
+section for each kind of output, and every job waits its turn for the GPU:
+- **Images:** Z-Image Turbo, a few seconds each.
+- **Music:** ACE-Step 1.5, instrumental or sung from your lyrics.
+- **3D models:** TRELLIS.2 turns a photo into a textured .glb that you can spin in the app.
+- **Product training:** a LoRA trainer (Musubi Tuner) learns one product from 8-30 photos, so images show
+  that exact product.
+- **Small games:** the coding agent writes a Godot 4 project with the bundled `godot-games` skill. The
+  harness then checks it, has a bot play it, and exports a web build you can play in the app.
+
+You can also paste a store or supplier page link instead of photos: the app takes the product's gallery,
+name and description from the page.
+
 ## How it compares
 
 Checked in December 2026 against the projects' own descriptions.
@@ -69,8 +82,9 @@ or on GPUs other than one 16 GB card.
 The code is MIT. The models are not part of this repo and keep their own
 licenses: download them from their official pages and read the terms. In
 particular, LTX-2.5 is free for commercial use only under $10M a year revenue,
-and Ideogram 4.6 Dev (optional, used to clean supplier photos) only under $1M
-a year. The rest of the default stack is open: Qwen, Wan 2.2, Z-Image and
+and Ideogram 4 is non-commercial only (its licence forbids output that advertises
+products you sell), so ads skip it unless you set `VAULTONE_IDEOGRAM=noncommercial`
+for non-commercial work. The rest of the default stack is open: Qwen, Wan 2.2, Z-Image and
 Qwen3-TTS are Apache-2.0, ACE-Step is MIT. `docs/MEDIA.md` lists every file.
 
 ## Use it honestly

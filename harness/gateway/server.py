@@ -53,11 +53,16 @@ SEND_BODY = 12 * 1024 * 1024      # a message with up to MAX_IMAGES photos
 MAX_IMAGES = 4
 B64_RE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
 SSE_KEEPALIVE = 15.0
-CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; manifest-src 'self'; "
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' blob:; img-src 'self' data: blob:; media-src 'self'; manifest-src 'self'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+# a game the agent exported (Godot web build): its own scripts and WebAssembly, nothing from other sites
+GAME_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self' blob:; "
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
 STATIC = {"/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/app.css": ("app.css", "text/css; charset=utf-8"),
           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+          "/model-viewer.js": ("model-viewer.js", "text/javascript; charset=utf-8"),   # Apache-2.0, Google
           "/icon-180.png": ("icon-180.png", "image/png"),
           "/icon-512.png": ("icon-512.png", "image/png")}
 
@@ -76,7 +81,7 @@ def make_handler(gw: Gateway, auth: Auth, stopping: threading.Event):
             pass
 
         # ── responses ────────────────────────────────────────────────────────
-        def _headers(self, status: int, ctype: str, length: int | None, extra: dict | None = None):
+        def _headers(self, status: int, ctype: str, length: int | None, extra: dict | None = None, csp: str = CSP):
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             if length is not None:
@@ -85,7 +90,7 @@ def make_handler(gw: Gateway, auth: Auth, stopping: threading.Event):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "same-origin")
-            self.send_header("Content-Security-Policy", CSP)
+            self.send_header("Content-Security-Policy", csp)
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
             self.end_headers()
@@ -163,6 +168,8 @@ def make_handler(gw: Gateway, auth: Auth, stopping: threading.Event):
                 if path == "/api/studio":
                     return self._json(200, gw.studio_jobs())
                 parts = [urllib.parse.unquote(p) for p in path.strip("/").split("/")]
+                if len(parts) >= 3 and parts[0] == "play":
+                    return self._file(*gw.game_file(parts[1], "/".join(parts[2:])), csp=GAME_CSP)
                 if len(parts) == 3 and parts[:2] == ["api", "agents"]:
                     return self._json(200, gw.agent_detail(parts[2]))
                 if len(parts) == 4 and parts[:2] == ["api", "agents"] and parts[3] == "live":
@@ -182,7 +189,7 @@ def make_handler(gw: Gateway, auth: Auth, stopping: threading.Event):
             except GatewayError as e:
                 return self._err(e.status, str(e))
 
-        def _file(self, path: str, ctype: str):
+        def _file(self, path: str, ctype: str, csp: str = CSP):
             """A generated image or video. Byte ranges, because iPhone video needs them."""
             size = os.path.getsize(path)
             start, end, status = 0, size - 1, 200
@@ -198,7 +205,7 @@ def make_handler(gw: Gateway, auth: Auth, stopping: threading.Event):
             extra = {"Accept-Ranges": "bytes"}
             if status == 206:
                 extra["Content-Range"] = f"bytes {start}-{end}/{size}"
-            self._headers(status, ctype, end - start + 1, extra)
+            self._headers(status, ctype, end - start + 1, extra, csp)
             if self.command == "HEAD":
                 return
             with open(path, "rb") as f:
@@ -240,7 +247,8 @@ def make_handler(gw: Gateway, auth: Auth, stopping: threading.Event):
             # unread data makes Windows send RST, and the client never sees the 403.
             try:
                 big = self.path.endswith(("/send", "/file")) or self.path.startswith("/api/studio/")
-                raw = self._body(SEND_BODY if big else MAX_BODY)
+                raw = self._body(4 * SEND_BODY if self.path == "/api/studio/train"    # up to 30 training photos
+                                 else SEND_BODY if big else MAX_BODY)
             except (GatewayError, ValueError):
                 self.close_connection = True
                 return self._err(413, "request body too large")
@@ -287,12 +295,12 @@ def make_handler(gw: Gateway, auth: Auth, stopping: threading.Event):
                 return self._json(200, gw.describe(live))
             if parts == ["api", "agents"]:
                 return self._json(200, gw.save_agent(data))
-            if len(parts) == 3 and parts[:2] == ["api", "studio"] and parts[2] in ("draft", "make", "posted"):
+            if len(parts) == 3 and parts[:2] == ["api", "studio"] and parts[2] in ("draft", "make", "make3d", "train", "quick", "posted"):
                 imgs = data.get("images") or []
                 if not isinstance(imgs, list) or len(imgs) > 3 or not all(
                         isinstance(i, str) and B64_RE.fullmatch(i) for i in imgs):
                     return self._err(400, "images: up to 3 base64 JPEG/PNG strings")
-                return self._json(200, {"draft": gw.studio_draft, "make": gw.studio_make,
+                return self._json(200, {"draft": gw.studio_draft, "make": gw.studio_make, "make3d": gw.studio_make3d, "train": gw.studio_train, "quick": gw.studio_quick,
                                         "posted": gw.studio_posted}[parts[2]](data))
             if parts == ["api", "agents", "draft"]:
                 return self._json(200, gw.draft_agent(str(data.get("text") or "")))

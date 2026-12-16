@@ -53,10 +53,10 @@ into finished, postable vertical ads. Everything runs on your PC
 
 ```
 supplier photo (+ up to 2 more angles)
-  -> Ideogram 4.6 Dev cleans each photo: text, badges, arrows and insets removed,
+  -> (non-commercial runs only, VAULTONE_IDEOGRAM=noncommercial) Ideogram 4.6 Dev cleans each photo: text, badges, arrows and insets removed,
      every other pixel kept (Snapback); the clean photo is saved in ad-work/
-  -> each scene: Ideogram 4.6 (magic prompt on) re-shoots the product as a real photo
-     of that moment. Without Ideogram: Qwen-Image-Edit 2511, then a Z-Image Turbo
+  -> each scene: Qwen-Image-Edit 2511 (Apache-2.0) re-shoots the product as a real photo
+     of that moment (non-commercial runs: Ideogram 4.6 with magic prompt instead), then a Z-Image Turbo
      pass at 0.25 strength for real fur, skin and fabric texture
   -> QA: ComfyUI frees the GPU and a local vision model (Qwen4-35B; set
      VAULTONE_QA_MODEL) inspects every still: limbs counted and traced to the body,
@@ -91,6 +91,83 @@ The creative side, covering hooks, formats, voice-of-customer mirroring and
 honesty rules, lives with the agent that uses it:
 `playbook/ads.md` in that agent's workspace.
 
+### Editing a 15-second spot
+
+Run `python scripts/spot.py plan.json NEW_DIR` with FFmpeg and ffprobe installed together.
+The editor accepts inspected 24 fps takes and an existing narration. Copy the spoken lines
+and their time spans in seconds from the local speech pass. Keep the plan next to the media.
+
+To save a finished draft in the phone gallery, append `--gallery WORKSPACE --label "Rose bear / Quiz"`.
+Use the main workspace directory, one level above `media`. Only the MP4, poster and a small
+title and disclosure record go there. Plans, voice samples, file paths and review intermediates
+stay in the render folder. Freeze warnings block this copy. Identical video bytes keep the
+original entry. The destination needs hard link support within its media directory.
+
+Open Media and select All or main. Two recent Studio previews appear above Gallery. Show more
+opens the Studio posting controls. The grid checks for new exports every 30 seconds while
+Media is open. A gallery draft still needs a visual review and platform AI disclosure.
+
+```json
+{
+  "title": "Rose bear",
+  "voice": "voice.wav",
+  "music": "music.flac",
+  "delay": 4,
+  "lines": ["Flowers or a teddy bear?", "Look at those little ears.", "See the black bow?", "Leave a note next to it.", "Save this idea for your anniversary."],
+  "spans": [[0, 1.5], [2, 4], [4.7, 6.2], [7, 9], [10, 13]],
+  "shots": [
+    {"file": "presenter.mp4", "frames": 44, "y": 1340},
+    {"file": "ears.mp4", "limit": 76},
+    {"file": "bow.mp4", "start": 6, "limit": 62, "on_line": 3},
+    {"file": "table.mp4"},
+    {"file": "side.mp4"},
+    {"file": "wide.mp4"}
+  ]
+}
+```
+
+Set `delay` to the number of silent opening frames kept before speech. It moves the narration
+and captions together. Each shot's `start` is zero-based. Use `frames` to lock a cut and
+`limit` to exclude a bad tail. The editor shares remaining time among unlocked shots up to
+their limits. Set `y` to the caption centre in a 1920-pixel frame. Clip audio is discarded.
+Omit `music` for voice only.
+The optional top-level `style` selects captions. Use `classic` (default), `minimal`
+(small white type), `editorial` (warm serif), `note` (italic), or `bold` (yellow
+capitals with two-word groups after the hook). Check the rendered opening for
+line wraps and font substitutions on the target machine.
+
+Use `on_line` to match a product detail to the start of a spoken line. Count lines from one.
+In this example the bow appears with line three at frame 117, including the four-frame delay.
+The presenter keeps 44 frames and the ears get 73. Cues must follow each other in order.
+If a section runs out of footage, the editor reports which shots need more frames. Choose a
+longer take or move the cue. Plans without cues still distribute time across the full edit.
+
+Spot and recut exports keep the AI disclosure in MP4 metadata without burning a watermark
+into the picture. Enable the platform AI-generated label before publishing. The spot editor
+checks metadata and audio and video duration on export.
+
+Check `review.mp4`, `sheet.jpg` and `review.json`. The editor decodes all 360 output frames
+and reports possible freezes of 0.75 seconds or longer in each cut and in the mix. Watch for
+changing details, impossible movement and audio drift before using a cut. The contact sheet
+samples three frames per second and can miss a blink or a bad transition.
+
+### Product turntables
+
+Use a trusted, self-contained textured GLB from `generate_3d` (usually the
+largest output). In a separate environment with trimesh, pyrender, NumPy,
+Pillow, an OpenGL context and FFmpeg, run the following from the repo root.
+
+```sh
+python scripts/turntable.py product.glb NEW_DIR --ffmpeg ffmpeg
+```
+
+This takes the shared GPU lock. It writes four square PNGs at 90-degree
+intervals, 120 numbered JPEGs for a draggable preview, and a five-second
+silent loop in `orbit.mp4`. Zero degrees is the model's positive Z view.
+Inspect both sides, the back and any lettering against real product photos.
+Single-view reconstruction invents hidden surfaces. Keep unverified renders
+as concept previews and label AI-generated material when sharing it.
+
 ### How this compares with Higgsfield
 
 Higgsfield is a harness, not a model. It routes to closed models (Kling,
@@ -122,7 +199,7 @@ of the pipeline stays the same.
 | RIFE v4.26 | `frame_interpolation/rife_v4.26.safetensors` | MIT |
 | InfiniteTalk (Wan 2.1 I2V 14B 480p fp8) | `diffusion_models/Wan2_1-I2V-14B-480p_fp8_e4m3fn_scaled_KJ.safetensors`, `model_patches/wan2.1_infiniteTalk_multi_fp16.safetensors`, `audio_encoders/wav2vec2-chinese-base_fp16.safetensors`, `loras/lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors` | Apache-2.0 |
 | ACE-Step 1.5 turbo | `checkpoints/ace_step_1.5_turbo_aio.safetensors` | MIT |
-| Ideogram 4.6 Dev int8 (+ its Qwen3-VL 8B encoder and magic-prompt LoRA) | `diffusion_models/ideogram_4.6_int8_convrot.safetensors`, `text_encoders/qwen3vl_8b_int8_convrot.safetensors`, `vae/flux2-vae.safetensors`, `loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors` | **Ideogram 4.6 Non-Commercial**: free commercial use only below $1M annual revenue. Get the weights from Ideogram's official repo (accept its license there). Needs ComfyUI >= 0.48 |
+| Ideogram 4.6 Dev int8 (+ its Qwen3-VL 8B encoder and magic-prompt LoRA) | `diffusion_models/ideogram_4.6_int8_convrot.safetensors`, `text_encoders/qwen3vl_8b_int8_convrot.safetensors`, `vae/flux2-vae.safetensors`, `loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors` | **Ideogram Non-Commercial Model Agreement**: no commercial use, including output that advertises products you sell; ads use it only with `VAULTONE_IDEOGRAM=noncommercial`. Get the weights from Ideogram's official repo (accept its license there). Needs ComfyUI >= 0.48 |
 | Qwen3-TTS 1.7B VoiceDesign | `C:/ai/qwen-tts/models/` (own venv: `C:/ai/qwen-tts/venv`, Python 3.11) | Apache-2.0 |
 | Ming-3.0-tts 0.5B (optional voice) | `C:/models/owned/hf/inclusionAI__Ming-3.0-tts-0.5B`, code `C:/ai/ming-tts` (own `.venv`, Python 3.11, torch 2.7.1 cu128) | MIT |
 | Whisper small.en (faster-whisper, line timing for Ming) | `C:/models/owned/hf/whisper` | MIT |
