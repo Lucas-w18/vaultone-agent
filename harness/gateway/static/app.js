@@ -366,6 +366,42 @@ function metaBlock(parent, meta) {
   }
   parent.appendChild(box);
 }
+// Download without leaving the app: on a phone, the share sheet (Save Video / Save to Files); elsewhere a
+// blob download. A plain <a download> opens the file inside the home-screen app, with no way back.
+async function shareFile(file) {           // true when shared or cancelled; false when the tap had expired
+  try { await navigator.share({ files: [file] }); } catch (e) {
+    if (e.name === "NotAllowedError") return false;
+    if (e.name !== "AbortError") throw e;
+  }
+  return true;
+}
+async function saveFile(url, name, button) {
+  if (button && button._file) {
+    const f = button._file;
+    button._file = null; button.textContent = "Download";
+    return shareFile(f);
+  }
+  toast("Preparing " + name + "…");
+  const r = await fetch(url, { credentials: "same-origin" });
+  if (!r.ok) throw new Error("download failed (" + r.status + ")");
+  const blob = await r.blob();
+  const file = new File([blob], name, { type: blob.type || "application/octet-stream" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    if (!(await shareFile(file)) && button) {   // the phone wants a fresh tap for the share sheet
+      button._file = file; button.textContent = "Tap to save"; toast("Ready: tap “Tap to save”");
+    }
+    return;
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+function downloadButton(url, name) {
+  const b = el("button", "button", "Download");
+  b.dataset.url = url; b.dataset.name = name;
+  b.onclick = (e) => { e.preventDefault(); saveFile(b.dataset.url, b.dataset.name, b).catch((err) => toast(err.message)); };
+  return b;
+}
 function openMedia(agent, m) {
   openViewer(m.meta && m.meta.title || m.file, (body) => {
     const src = mediaUrl(agent, m.file);
@@ -400,7 +436,7 @@ function openMedia(agent, m) {
         c.onclick = () => {
           const v = body.querySelector("video");
           v.src = mediaUrl(agent, x.file); if (x.poster) v.poster = mediaUrl(agent, x.poster);
-          dl.href = v.src; dl.download = x.file; hook.textContent = x.hook || ""; lips.textContent = lipText(x.lipsync);
+          dl.dataset.url = v.src; dl.dataset.name = x.file; dl._file = null; dl.textContent = "Download"; hook.textContent = x.hook || ""; lips.textContent = lipText(x.lipsync);
           vers.querySelectorAll(".chip").forEach((b, j) => b.classList.toggle("on", j === k));
         };
         vers.appendChild(c);
@@ -411,8 +447,19 @@ function openMedia(agent, m) {
     if (m.versions) body.appendChild(hook);
     if (lips.textContent) body.appendChild(lips);
     const row = el("div", "btns");
-    const dl = el("a", "button", "Download"); dl.href = src; dl.download = m.file;
+    const dl = downloadButton(src, m.file);
     row.appendChild(dl);
+    if (m.kind === "image") row.appendChild(btn("Animate", "primary", async () => {
+      const response = await fetch(src, {credentials: "same-origin"});
+      if (!response.ok) throw new Error("Could not open this photo");
+      await studioReference(await response.blob());
+      closeViewer();
+      if (currentTab !== "media") showTab("media");
+      setKind("clip");
+      $("studio").open = true;
+      $("studio").scrollIntoView();
+      $("s-prompt").focus();
+    }));
     body.appendChild(row);
     body.appendChild(el("p", "muted small", `${agent === "_" ? "main workspace" : "@" + agent} · ${when(m.ts)} · ${kb(m.size)} · ${m.file}`));
     metaBlock(body, m.meta);
@@ -728,6 +775,15 @@ async function studioDraft(b) {
 }
 const KINDS = {
   ad: ["🎬 Ad", "Your product photo or store link → a finished short ad: scenes, camera moves, voice, music. 15-30 min."],
+  photo: ["Product photo", "Choose one photo. Qwen puts the product in a new vertical scene. Check the details before using it.",
+          "Describe the new setting", "On a cafe table by a rainy window, cool morning light", "Make product photo",
+          "Queued a new setting."],
+  clip: ["Clip", "Animate one vertical photo with local LTX. Five seconds of motion, ready to edit.",
+         "Describe the movement", "Slow sideways camera slide. Keep the whole bear in view.", "Make clip",
+         "Queued a five-second clip."],
+  voice: ["Voiceover", "Create a WAV with a local voice. Put each phrase on a new line for timing.",
+          "Narration (800 characters max)", "Save the seat by the window.", "Make voiceover",
+          "Queued a voiceover."],
   image: ["🖼️ Image", "A photo-real picture from a description, a few seconds each. Pick a taught product to show it exactly.",
           "Describe the picture", "a red rose bear on a café table, morning light, phone photo", "🖼️ Make image",
           "Queued. Images take under a minute."],
@@ -740,9 +796,23 @@ const KINDS = {
          "Describe the game", "tap to jump between lanes and dodge falling rose petals; score goes up each second", "🎮 Make game",
          "Queued. The coding agent is on it; it shows below when it's playable."],
 };
+let studioRef = "";
+async function studioReference(file) {
+  studioRef = await shrink(file, 2048);
+  const image = el("img");
+  image.alt = "Selected reference";
+  image.src = "data:image/jpeg;base64," + studioRef;
+  const clear = btn("", "thumb", () => { studioRef = ""; $("s-ref").replaceChildren(); });
+  clear.setAttribute("aria-label", "Remove reference");
+  clear.append(image, el("span", "cap", "Remove"));
+  $("s-ref").replaceChildren(clear);
+}
 let studioKind = "ad";
+const studioPrompts = new Map();
 function setKind(k) {
+  studioPrompts.set(studioKind, $("s-prompt").value);
   studioKind = k;
+  $("s-prompt").value = studioPrompts.get(k) || "";
   document.querySelectorAll("#studio [data-for]").forEach((e) => { e.hidden = !e.dataset.for.split(" ").includes(k); });
   document.querySelectorAll("#s-kinds .chip").forEach((c) => c.classList.toggle("on", c.dataset.k === k));
   const d = KINDS[k];
@@ -752,10 +822,18 @@ function setKind(k) {
 async function studioQuick(b) {
   b.disabled = true;
   try {
-    await api("POST", "/api/studio/quick", { kind: studioKind, prompt: $("s-prompt").value.trim(), product: $("s-product").value,
-      shape: $("s-shape").value, lyrics: $("s-lyrics").value, seconds: +$("s-seconds").value, to: $("s-to").value });
+    const kind = studioKind;
+    const payload = { kind, prompt: $("s-prompt").value.trim(), to: $("s-to").value };
+    if (kind === "image") Object.assign(payload, { product: $("s-product").value, shape: $("s-shape").value });
+    if (kind === "music") Object.assign(payload, { lyrics: $("s-lyrics").value, seconds: +$("s-seconds").value });
+    if (kind === "voice") payload.speaker = $("s-speaker").value;
+    if (kind === "photo" || kind === "clip") {
+      if (!studioRef) throw new Error("Choose one photo.");
+      payload.images = [studioRef];
+    }
+    await api("POST", "/api/studio/quick", payload);
     $("studio").open = false;
-    toast(KINDS[studioKind][5]);
+    toast(KINDS[kind][5]);
     await loadStudio();
   } finally { b.disabled = false; }
 }
@@ -812,7 +890,7 @@ function videoKit(job, v, text) {
     try { await navigator.share({ files: [file], text }); } catch (e) { if (e.name !== "AbortError") toast(e.message); }
   });
   if (!v.review?.length) row.appendChild(share);
-  const dl = el("a", "button", "Download"); dl.href = src; dl.download = v.file; row.appendChild(dl);
+  const dl = downloadButton(src, v.file); row.appendChild(dl);
   side.appendChild(row);
   for (const p of v.posts || []) { const a = el("a", "src small", `✓ ${p.platform}: ${p.url}`); a.href = p.url; a.target = "_blank"; a.rel = "noopener noreferrer"; side.appendChild(a); }
   const posted = el("div", "posted");
@@ -828,6 +906,9 @@ function videoKit(job, v, text) {
   return box;
 }
 let studioExpanded = false;
+function studioMediaKind(kind) {
+  return ({ "3d": "model", train: "image", image: "image", photo: "image", music: "audio", voice: "audio" })[kind] || "video";
+}
 function studioHistory(list, jobs) {
   const preview = el("div", "grid");
   const history = el("div");
@@ -847,7 +928,7 @@ function studioHistory(list, jobs) {
     if (job.status !== "done" || job.kind === "game") continue;
     for (const v of job.videos || []) {
       if (preview.childElementCount === 2) break;
-      const kind = ({ "3d": "model", train: "image", image: "image", music: "audio" })[job.kind] || "video";
+      const kind = studioMediaKind(job.kind);
       preview.appendChild(thumb(job.to, { file: v.file, poster: v.poster, kind, ts: job.finished,
         size: 0, meta: { title: v.review?.length ? "Hold for review" : v.hook || job.title, lines: job.lines } }));
     }
@@ -906,9 +987,9 @@ async function loadStudio() {
           () => openMedia(j.to, { file: v.file, poster: v.poster, kind: "model", meta: { title: j.title }, size: 0, ts: j.finished })));
         c.appendChild(r);
         c.appendChild(el("p", "muted small", "A .glb file: open it in Blender, a game engine, or Shopify's 3D product view."));
-      } else if (j.kind === "image" || j.kind === "music") {
+      } else if (["image", "music", "clip", "photo", "voice"].includes(j.kind)) {
         const r = el("div", "grid");
-        for (const v of j.videos) r.appendChild(thumb(j.to, { file: v.file, kind: j.kind === "music" ? "audio" : "image",
+        for (const v of j.videos) r.appendChild(thumb(j.to, { file: v.file, kind: studioMediaKind(j.kind),
           meta: { title: j.title }, size: 0, ts: j.finished }));
         c.appendChild(r);
       } else if (j.kind === "game") {
@@ -924,7 +1005,7 @@ async function loadStudio() {
         for (const v of j.videos) r.appendChild(thumb(j.to, { file: v.file, kind: "image", meta: { title: v.hook }, size: 0, ts: j.finished }));
         c.appendChild(r);
       } else for (const v of j.videos) c.appendChild(videoKit(j, v, text));
-      c.appendChild(el("p", "muted small", studioWhere));
+      if (!j.kind || j.kind === "ad") c.appendChild(el("p", "muted small", studioWhere));
     }
     (done.includes(j) ? history : active).appendChild(c);
   }
@@ -958,6 +1039,12 @@ function initStudio() {
     catch (e) { toast("could not read that photo: " + e.message); }
     ev.target.value = ""; showStudioPhotos();
   });
+  $("s-ref-pick").onchange = async (event) => {
+    const input = event.target;
+    try { if (input.files[0]) await studioReference(input.files[0]); }
+    catch { toast("Could not open this photo"); }
+    finally { input.value = ""; }
+  };
   for (const k of Object.keys(KINDS)) {
     const c = el("button", "chip", KINDS[k][0]); c.type = "button"; c.dataset.k = k;
     c.onclick = () => setKind(k); $("s-kinds").appendChild(c);

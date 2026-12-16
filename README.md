@@ -1,9 +1,53 @@
-# VaultOne harness
+# VaultOne
 
-A local-first AI agent harness that runs on your own PC: persistent agents you
-reach from your phone, every tool call checked by a deterministic permission
-gate, and a fully local pipeline that turns a product photo into a finished
-vertical video ad. No cloud account, no API key and no per-video fee needed.
+**A local-first agent harness: persistent agents on your own PC, a permission gate that is code rather than a
+prompt, and a phone app to approve, chat and create from anywhere.**
+
+![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue) ![License: MIT](https://img.shields.io/badge/license-MIT-green)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-lightgrey) ![Tests](https://img.shields.io/badge/tests-500%2B%20passing-brightgreen)
+
+![The phone app: agents, the Create card, the gallery, a game job](docs/images/phone-app.png)
+
+- **Deterministic permissions.** Every tool call is checked against `DELEGATION.md` (`Do` / `Ask` / `Never`, the
+  strictest match wins). No model takes part in the decision, so a jailbroken model can't argue its way past it.
+- **Persistent agents.** One markdown file per agent: model, tools, schedule, task. Memory and handoffs carry
+  over between runs.
+- **Any model.** Ollama, llama.cpp, any OpenAI-compatible endpoint, or Anthropic. Nothing depends on one vendor.
+- **Your phone, no cloud.** A PWA over Tailscale: approve Asks with one tap, chat with agents, see what they made.
+- **Local creation.** Video ads, images, music, 3D models, product LoRAs and small Godot games, made on your GPU.
+- **Scriptable.** `vaultone run --json "task"` runs one headless turn for CI and other tools.
+
+## Try it in one minute (no model needed)
+
+Python 3.12+, in a fresh virtual environment, from a checkout:
+
+```sh
+python -m pip install .
+vaultone --home demo-home init          # a separate home: rules, templates, settings
+vaultone --home demo-home permissions   # the rules the gate enforces
+vaultone --home demo-home permissions set bash "rm *" never   # change one; the gate enforces it immediately
+```
+
+Then connect a model with `vaultone setup` ([Quick start](#quick-start)), open the phone app with
+`vaultone serve` ([docs/GATEWAY.md](docs/GATEWAY.md)), or set up local media generation
+([docs/SETUP-MEDIA.md](docs/SETUP-MEDIA.md)). `vaultone` and `harness` are the same command.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+  you([You: terminal or phone]) --> gw[Gateway PWA<br/>harness serve]
+  you --> cli[CLI<br/>vaultone]
+  gw --> loop[Agent loop]
+  cli --> loop
+  sched[Scheduler<br/>every: 6h] --> loop
+  loop -->|tool call| gate{{Delegation gate<br/>DELEGATION.md}}
+  gate -->|Do| tools[Tools: files, shell, web,<br/>browser, MCP, skills]
+  gate -->|Ask| gw
+  gate -->|Never| deny[Refused]
+  loop <--> models[(Ollama / llama.cpp /<br/>OpenAI-compatible / Anthropic)]
+  tools --> media[Media: ComfyUI image, video,<br/>3D, music; Godot games]
+```
 
 Python 3.12+. The agent harness runs on Windows and Linux; the video pipeline
 has been run on Windows 11 with one 16 GB NVIDIA GPU (RTX 5070 Ti) and 64 GB RAM.
@@ -13,11 +57,10 @@ has been run on Windows 11 with one 16 GB NVIDIA GPU (RTX 5070 Ti) and 64 GB RAM
 **A permission gate you can read.** `delegation/` checks every tool call
 against `DELEGATION.md`, a plain list of `Do`, `Ask` and `Never` rules
 (`tool: glob`). The strictest match wins, anything unmatched is Ask, any error
-is Never. No language model takes part in the decision, so a jailbroken or
-uncensored model cannot talk its way past it. **The rules are yours:** loosen or tighten
-them at any time, by hand or with `harness permissions` (presets `cautious`,
-`balanced`, `autonomous`, or one rule at a time). Agents can never edit them. It was red-teamed against an
-abliterated model: see `docs/security/`.
+is Never. The model proposes a tool call and ordinary code decides whether to
+allow it. Use `harness permissions` to inspect or change rules. A permitted
+shell command still runs with the privileges of the configured account.
+See [the policy specification](DELEGATION_SPEC.md) and [security tests](docs/security/).
 
 **Persistent agents.** An agent is one markdown file: model, tools,
 workspace, permissions, and optionally a schedule (`every: 1d`) and a task.
@@ -61,31 +104,36 @@ section for each kind of output, and every job waits its turn for the GPU:
 You can also paste a store or supplier page link instead of photos: the app takes the product's gallery,
 name and description from the page.
 
-## How it compares
+## Using VaultOne with other tools
 
-Checked in December 2026 against the projects' own descriptions.
+After model setup, a caller can run one task and capture a single JSON result.
 
-| | VaultOne | OpenClaw / Hermes Agent | Open-AI-UGC | UGC Creator |
-|---|---|---|---|---|
-| Runs fully local | yes | yes (with a local model) | no: hosted video models | partly: needs OpenAI and ElevenLabs keys |
-| Tool permissions | deterministic Do/Ask/Never gate, tested against an uncensored model | OpenClaw: full host access unless you turn on its sandbox | n/a | n/a |
-| Phone access | own PWA, approve/deny buttons | chat apps (WhatsApp, Telegram, Slack...) | web app | web app |
-| Photo to finished ad with voice, music, lip-sync | yes, local | no | yes, cloud | video via ComfyUI, voice via ElevenLabs |
-| Automatic AI-tell QA with retakes | yes | no | no | no |
+```sh
+harness run --json "Summarize the README in three sentences."
+```
 
-What it does not have yet: chat-app channels (WhatsApp, Telegram), a
-Docker image, and testing of the video pipeline on Linux
-or on GPUs other than one 16 GB card.
+The result includes `text`, `stop_reason`, `reason`, `model` and `workspace`.
+Inspect the stop reason before accepting the result. Headless requests that
+require approval are declined by default. The phone gateway offers interactive
+approval. A command-line interface alone does not imply an integration with
+a third-party client.
+
+To verify the installed CLI without a model, run `python scripts/smoke_install.py`
+from the source directory with the virtual environment active. It runs the
+installed command in a temporary directory, feeds a task through stdin and
+checks its JSON result against a loopback server. This tests integration only.
+
+The coding and media workflows have different hardware needs. The video
+pipeline has been exercised on one Windows GPU configuration. A comparable
+coding benchmark across harnesses is still open work.
 
 ## Models and licenses
 
-The code is MIT. The models are not part of this repo and keep their own
-licenses: download them from their official pages and read the terms. In
-particular, LTX-2.5 is free for commercial use only under $10M a year revenue,
-and Ideogram 4 is non-commercial only (its licence forbids output that advertises
-products you sell), so ads skip it unless you set `VAULTONE_IDEOGRAM=noncommercial`
-for non-commercial work. The rest of the default stack is open: Qwen, Wan 2.2, Z-Image and
-Qwen3-TTS are Apache-2.0, ACE-Step is MIT. `docs/MEDIA.md` lists every file.
+The harness is [MIT licensed](LICENSE). Model weights have separate terms.
+Check the exact weights and output rights for your use, especially for ads.
+Ideogram is off by default. Check the [Ideogram 4.6 Dev terms](https://ideogram.ai/models/4.6-dev)
+before enabling it with `"ideogram": true` in `<home>/media.json` or
+`VAULTONE_IDEOGRAM=on`. See [the media inventory](docs/MEDIA.md) for model files.
 
 ## Use it honestly
 
@@ -115,11 +163,9 @@ files from a repository.
 
 You need [Python 3.12+](https://www.python.org/downloads/) and git (or use **Code -> Download ZIP** above),
 plus either [Ollama](https://ollama.com/download) for a local model or an API key (OpenAI, Anthropic,
-OpenRouter, or any OpenAI-compatible server such as LM Studio, vLLM or llama.cpp).
+OpenRouter, or any OpenAI-compatible server such as LM Studio, vLLM or llama.cpp). Open the repository directory first.
 
 ```
-git clone <this repo's URL, from the green Code button>
-cd vaultone-agent
 install.cmd                    # Windows   (Linux/macOS: ./install.sh; Ubuntu/Debian: apt install python3-venv first)
 run.cmd                        # start chatting   (Linux/macOS: ./run.sh)
 ```

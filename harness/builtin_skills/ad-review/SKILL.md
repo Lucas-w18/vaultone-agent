@@ -50,6 +50,9 @@ People and animals:
 - **Lips off the words:** the mouth moves out of time, or keeps moving when nobody speaks.
 
 Story and continuity:
+- For a feeding demo, compare the last and first frames across each cut. Check the muzzle
+  against the same bowl rim and the food level in each compartment. Follow the camera
+  to the end of the move and count the ridges against the reference.
 - **The before already shows the after:** the problem shot already shows the product, or the line claims
   a result ("Done") that the picture doesn't show.
 - **Continuity break:** the place, light, weather or clothes jump between shots without a reason.

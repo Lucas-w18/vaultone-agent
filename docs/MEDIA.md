@@ -4,6 +4,31 @@ Agents with `generate_image` / `generate_video` make media locally. Nothing
 leaves the machine and no account is needed. Results land in the agent's
 `media/` folder and show inline in the phone chat.
 
+## Create from a phone
+
+Open **Media ? Create** and choose a destination under **Save to**. Select the main
+workspace if the result belongs in your personal gallery. Jobs run locally, one at a
+time. The page can be closed while a job runs.
+
+| Tool | Input | Result |
+| --- | --- | --- |
+| Product photo | One photo and a setting, lighting and camera angle | A vertical Qwen scene with the photo as a reference |
+| Clip | One vertical photo and a motion description | A five-second LTX shot at 576 ? 1024 |
+| Voiceover | Up to 800 characters, with a new line per phrase | A WAV in Zoey or Miles, plus phrase timings in its JSON sidecar |
+| Image | Description, shape and optional taught product | A still from the installed image model |
+| Music | Genre, instruments, duration and optional lyrics | A local audio track |
+| Ad | Product photos or link and a script | Edited ad variants |
+| 3D | Product reference | A GLB model to inspect from every angle |
+| Teach | 8?30 photos of the same item | A product adapter to test in Image |
+| Game | Game idea and controls | A Godot project with a browser build when checks pass |
+
+Start with Product photo. Inspect the product against the original, especially lettering,
+contact shadows and scale. Open a good image in Gallery, choose **Animate**, and describe
+one camera move. This fills in the Clip form without queuing a render until you press
+**Make clip**. Save to the same workspace to keep the shots together. Product photo and
+Clip share a single reference picker separate from the ad photos. New settings and clips
+are AI drafts. Review before using them and enable disclosure when posting.
+
 ## How it fits together
 
 ```
@@ -53,10 +78,10 @@ into finished, postable vertical ads. Everything runs on your PC
 
 ```
 supplier photo (+ up to 2 more angles)
-  -> (non-commercial runs only, VAULTONE_IDEOGRAM=noncommercial) Ideogram 4.6 Dev cleans each photo: text, badges, arrows and insets removed,
+  -> (opt-in, VAULTONE_IDEOGRAM=on) Ideogram 4.6 Dev cleans each photo: text, badges, arrows and insets removed,
      every other pixel kept (Snapback); the clean photo is saved in ad-work/
   -> each scene: Qwen-Image-Edit 2511 (Apache-2.0) re-shoots the product as a real photo
-     of that moment (non-commercial runs: Ideogram 4.6 with magic prompt instead), then a Z-Image Turbo
+     of that moment (optionally Ideogram 4.6 with magic prompt), then a Z-Image Turbo
      pass at 0.25 strength for real fur, skin and fabric texture
   -> QA: ComfyUI frees the GPU and a local vision model (Qwen4-35B; set
      VAULTONE_QA_MODEL) inspects every still: limbs counted and traced to the body,
@@ -199,7 +224,7 @@ of the pipeline stays the same.
 | RIFE v4.26 | `frame_interpolation/rife_v4.26.safetensors` | MIT |
 | InfiniteTalk (Wan 2.1 I2V 14B 480p fp8) | `diffusion_models/Wan2_1-I2V-14B-480p_fp8_e4m3fn_scaled_KJ.safetensors`, `model_patches/wan2.1_infiniteTalk_multi_fp16.safetensors`, `audio_encoders/wav2vec2-chinese-base_fp16.safetensors`, `loras/lightx2v_I2V_14B_480p_cfg_step_distill_rank64_bf16.safetensors` | Apache-2.0 |
 | ACE-Step 1.5 turbo | `checkpoints/ace_step_1.5_turbo_aio.safetensors` | MIT |
-| Ideogram 4.6 Dev int8 (+ its Qwen3-VL 8B encoder and magic-prompt LoRA) | `diffusion_models/ideogram_4.6_int8_convrot.safetensors`, `text_encoders/qwen3vl_8b_int8_convrot.safetensors`, `vae/flux2-vae.safetensors`, `loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors` | **Ideogram Non-Commercial Model Agreement**: no commercial use, including output that advertises products you sell; ads use it only with `VAULTONE_IDEOGRAM=noncommercial`. Get the weights from Ideogram's official repo (accept its license there). Needs ComfyUI >= 0.48 |
+| Ideogram 4.6 Dev int8 (+ its Qwen3-VL 8B encoder and magic-prompt LoRA) | `diffusion_models/ideogram_4.6_int8_convrot.safetensors`, `text_encoders/qwen3vl_8b_int8_convrot.safetensors`, `vae/flux2-vae.safetensors`, `loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors` | Check the [model agreement](https://ideogram.ai/models/4.6-dev) for revenue, hosting and output restrictions before enabling this model. Off by default. Get the weights from Ideogram's official repo (accept its license there). Needs ComfyUI >= 0.48 |
 | Qwen3-TTS 1.7B VoiceDesign | `C:/ai/qwen-tts/models/` (own venv: `C:/ai/qwen-tts/venv`, Python 3.11) | Apache-2.0 |
 | Ming-3.0-tts 0.5B (optional voice) | `C:/models/owned/hf/inclusionAI__Ming-3.0-tts-0.5B`, code `C:/ai/ming-tts` (own `.venv`, Python 3.11, torch 2.7.1 cu128) | MIT |
 | Whisper small.en (faster-whisper, line timing for Ming) | `C:/models/owned/hf/whisper` | MIT |

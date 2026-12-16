@@ -70,11 +70,13 @@
   </header>
   <div class="page">
     <details id="studio" class="card studio">
-      <summary><b>✨ Create</b><small>Ads, images, 3D models, music and games, made on this PC</small></summary>
+      <summary><b>✨ Create</b><small>Ads, photos, clips, voiceovers, music, 3D and games on this PC</small></summary>
       <div id="s-kinds" class="chips kinds"></div>
       <p id="s-kind-note" class="muted small"></p>
-      <label class="field" data-for="image music game"><span id="s-prompt-label">Describe it</span>
+      <label class="field" data-for="image music game voice photo clip"><span id="s-prompt-label">Describe it</span>
         <textarea id="s-prompt" rows="3"></textarea></label>
+      <label class="field" data-for="voice"><span>Voice</span>
+        <select id="s-speaker"><option>Zoey</option><option>Miles</option></select></label>
       <label class="field" data-for="image"><span>Your product <small class="muted">(taught with 🎓 Teach; optional)</small></span>
         <select id="s-product"><option value="">none</option></select></label>
       <label class="field" data-for="image"><span>Shape</span><select id="s-shape">
@@ -83,6 +85,10 @@
         <textarea id="s-lyrics" rows="4" placeholder="[verse]&#10;Wake up early, sun is gold&#10;[chorus]&#10;..."></textarea></label>
       <label class="field" data-for="music"><span>Length</span><select id="s-seconds">
         <option value="15">15 s</option><option value="30" selected>30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="180">3 min</option></select></label>
+      <div class="field" data-for="photo clip">
+        <div id="s-ref" class="grid"></div>
+        <label class="button wide center">Choose one photo<input type="file" id="s-ref-pick" accept="image/*" hidden></label>
+      </div>
       <div class="field" data-for="ad 3d train"><span>Product photos <small class="muted">(the first is the main one; ads use 3, training up to 30)</small></span>
         <div id="s-photos" class="photos"></div>
         <label class="button wide center">📷 Add photos<input type="file" id="s-pick" accept="image/*" multiple hidden></label>
@@ -120,7 +126,7 @@
       <button id="s-make" class="wide primary" data-for="ad">🎬 Make video</button>
       <button id="s-3d" class="wide primary" data-for="3d">🧊 Make 3D model</button>
       <button id="s-train" class="wide primary" data-for="train">🎓 Teach it this product</button>
-      <button id="s-go" class="wide primary" data-for="image music game">Make it</button>
+      <button id="s-go" class="wide primary" data-for="image music game voice photo clip">Make it</button>
       <p class="muted small">Everything waits its turn for the graphics card. You can close the app; it keeps going.</p>
     </details>
     <div id="studio-jobs"></div>

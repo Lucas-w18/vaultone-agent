@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from delegation import DEFAULT_READONLY, Gate
 
-from . import HARNESS_DIR, REPO_DIR
+from . import DEFAULTS_DIR, HARNESS_DIR
 from .agents import load_agents, role_block
 from .instructions import Loaded, find_repo_root, load_identity, load_instructions, vaultone_home
 from .models import ModelClient, Registry
@@ -87,7 +87,7 @@ class Project:
         os.makedirs(ws, exist_ok=True)
         if not models_path:
             personal = os.path.join(home, "models.yaml")
-            models_path = personal if os.path.isfile(personal) else os.path.join(REPO_DIR, "models.yaml")
+            models_path = personal if os.path.isfile(personal) else os.path.join(DEFAULTS_DIR, "models.yaml")
         return cls(home, ws, os.path.realpath(models_path))
 
     @property

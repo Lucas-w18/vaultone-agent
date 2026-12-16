@@ -1,0 +1,19 @@
+name: Bug report
+description: Something doesn't work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: {label: What happened, description: "The command you ran and what you saw (paste the error)."}
+    validations: {required: true}
+  - type: textarea
+    id: expected
+    attributes: {label: What you expected}
+    validations: {required: true}
+  - type: input
+    id: env
+    attributes: {label: Environment, placeholder: "Windows 11 / Ubuntu 24.04, Python 3.12, Ollama 0.x, model name"}
+    validations: {required: true}
+  - type: textarea
+    id: rules
+    attributes: {label: Relevant rules, description: "The DELEGATION.md lines involved, if it's about permissions. Remove anything private."}

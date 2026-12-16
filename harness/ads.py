@@ -316,10 +316,12 @@ def frame(photo: bytes) -> bytes:
     return out.getvalue()
 
 
-# Ideogram 4's licence (Ideogram Non-Commercial Model Agreement) forbids output "to advertise or promote
-# revenue-generating products", so ads never use it unless the owner says this is non-commercial work.
-def ideogram_ok() -> bool:
-    return os.environ.get("VAULTONE_IDEOGRAM", "").lower() == "noncommercial"
+# Ideogram 4's current licence is non-commercial; versions differ, so it is the owner's switch (off by default).
+def ideogram_ok(cfg: dict | None = None) -> bool:
+    """On when the owner says their Ideogram licence covers it: VAULTONE_IDEOGRAM=on|noncommercial, or
+    "ideogram": true in <home>/media.json."""
+    return (os.environ.get("VAULTONE_IDEOGRAM", "").lower() in ("on", "noncommercial", "1", "true")
+            or bool((cfg or {}).get("ideogram")))
 CUT_SHARE = 0.75  # of the reference's side the product fills: Ideogram copies its size (R's frame-filling
 #                   cut-out came back head-sized beside her face and pasted whole over a car)
 
@@ -813,7 +815,7 @@ def make_ad(cfg: dict, tools: dict, workspace: str, photo: bytes, lines: list[st
     unresolved: list[dict] = []                   # flaws no take could fix, reported with the ad
     synced = False
     lips = [[] for _ in variants]                    # the kept take's sync score, per hook and talking shot
-    ideo = real and ideogram_ok() and not workflows.missing(have, workflows.IDEOGRAM)    # most lifelike; see ideogram_ok
+    ideo = real and ideogram_ok(cfg) and not workflows.missing(have, workflows.IDEOGRAM)    # most lifelike; see ideogram_ok
     refine = style["real"] and not ideo and not workflows.missing(have, workflows.Z_IMAGE)  # Qwen-Edit stills need the texture pass
     can_edit = not workflows.missing(have, workflows.QWEN_EDIT)    # the repair pass
     checks = []                                      # what the QA model said about each take

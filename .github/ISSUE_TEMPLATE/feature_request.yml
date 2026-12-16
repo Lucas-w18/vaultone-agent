@@ -1,0 +1,11 @@
+name: Feature request
+description: Suggest a change
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes: {label: The problem, description: "What are you trying to do that VaultOne makes hard?"}
+    validations: {required: true}
+  - type: textarea
+    id: idea
+    attributes: {label: Your idea}

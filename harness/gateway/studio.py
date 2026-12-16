@@ -11,6 +11,7 @@ import csv
 import json
 import io
 import os
+import tempfile
 import threading
 import time
 import uuid
@@ -123,6 +124,11 @@ def review_notes(result: dict, variant: int) -> list[str]:
     return notes
 
 
+QUICK_PROMPTS = {"image": "describe the picture", "music": "describe the music (genre, mood, instruments)",
+                 "photo": "describe the new setting", "clip": "describe the camera move",
+                 "voice": "enter the narration", "game": "describe the game"}
+
+
 class StudioError(Exception):
     pass
 
@@ -164,17 +170,42 @@ class Studio:
     def submit_quick(self, form: dict) -> dict:
         kind = form.get("kind")
         text = str(form.get("prompt") or "").strip()
-        if kind not in ("image", "music", "game"):
+        if not isinstance(kind, str) or kind not in QUICK_PROMPTS:
             raise StudioError("unknown kind")
         if not text:
-            raise StudioError({"image": "describe the picture", "music": "describe the music (genre, mood, "
-                               "instruments)", "game": "describe the game"}[kind])
+            raise StudioError(QUICK_PROMPTS[kind])
+        if kind == "voice" and len(text) > 800:
+            raise StudioError("use at most 800 characters per voiceover")
         to = form.get("to") or ""
         self.workspace_of(to)
         jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
-        opts = {"product": str(form.get("product") or "")[:40], "shape": form.get("shape") or "square",
-                "lyrics": str(form.get("lyrics") or "")[:3000], "seconds": max(5, min(int(form.get("seconds") or 30), 240))}
-        job = {"id": jid, "kind": kind, "status": "queued", "created": time.time(), "to": to, "photos": [],
+        opts, photos = {}, []
+        if kind == "music":
+            try:
+                seconds = int(form.get("seconds") or 30)
+            except (TypeError, ValueError, OverflowError):
+                raise StudioError("invalid music duration") from None
+            opts.update(lyrics=str(form.get("lyrics") or "")[:3000], seconds=max(5, min(seconds, 240)))
+        elif kind == "image":
+            opts.update(product=str(form.get("product") or "")[:40], shape=form.get("shape") or "square")
+        elif kind == "voice":
+            speaker = form.get("speaker", "Zoey")
+            if speaker not in ("Zoey", "Miles"):
+                raise StudioError("choose Zoey or Miles")
+            opts["speaker"] = speaker
+        elif kind in ("photo", "clip"):
+            # Accept a single local upload. Never fetch an arbitrary URL for this path.
+            images = form.get("images")
+            if not isinstance(images, list) or len(images) != 1 or not isinstance(images[0], str):
+                raise StudioError("choose one reference photo")
+            data = _photos({"images": images})[0]
+            if not data:
+                raise StudioError("empty reference photo")
+            os.makedirs(os.path.join(self.home, "studio"), exist_ok=True)
+            photos.append(os.path.join(self.home, "studio", jid + "-1.img"))
+            with open(photos[0], "xb") as f:
+                f.write(data)
+        job = {"id": jid, "kind": kind, "status": "queued", "created": time.time(), "to": to, "photos": photos,
                "title": text[:80], "prompt": text[:4000], "opts": opts, "lines": [], "hashtags": [], "videos": [],
                "error": ""}
         with self._lock:
@@ -195,7 +226,22 @@ class Studio:
         if cfg is None:
             raise StudioError("ComfyUI is not installed")
         ws, o, prompt = self.workspace_of(job["to"]), job["opts"], job["prompt"]
-        if job["kind"] == "image":
+        if job["kind"] == "voice":
+            return self._voiceover(job, cfg, ws)
+        if job["kind"] in ("photo", "clip"):
+            with open(job["photos"][0], "rb") as src:
+                reference = media.as_png(src.read())
+            clip = job["kind"] == "clip"
+
+            def graph(client):
+                name = client.upload(reference, uuid.uuid4().hex + ".png")
+                if clip:
+                    return workflows.ltx(cfg, name, prompt, 5, 576, 1024)
+                return workflows.scene(cfg, name, prompt, width=720, height=1280)
+
+            meta = {"tool": "generate_video" if clip else "generate_image", "title": job["title"],
+                    "ai_generated": True, "draft": True}
+        elif job["kind"] == "image":
             w, h = {"square": (1024, 1024), "tall": (768, 1344), "wide": (1344, 768)}.get(o["shape"], (1024, 1024))
             lora = ""
             if o["product"]:
@@ -208,6 +254,31 @@ class Studio:
         with model_turn(self.home, timeout=2 * 3600):
             saved = media.generate(cfg, ws, graph, prompt, meta=meta)
         return [{"file": os.path.basename(r), "poster": "", "hook": "", "seconds": 0, "review": ""} for r in saved]
+
+    def _voiceover(self, job: dict, cfg: dict, ws: str) -> list[dict]:
+        from .. import ads, media
+        from ..gpu import model_turn
+        from ..hardlines import check
+        check(job["prompt"])
+        tools = ads.setup(cfg)
+        if not tools or not tools.get("ming_tts"):
+            raise StudioError("local Phonon voices are unavailable")
+        speaker = job["opts"]["speaker"]
+        lines = [line.strip() for line in job["prompt"].splitlines() if line.strip()]
+        rel = os.path.join("media", job["id"] + "-voice.wav")
+        with model_turn(self.home, timeout=2 * 3600), tempfile.TemporaryDirectory() as tmp:
+            wav = os.path.join(tmp, "voice.wav")
+            spans = ads.speak(dict(tools, voice_engine="phonon", voice_ref=None), lines, wav, speaker)
+            with open(wav, "rb") as src:
+                data = src.read()
+            if not data.startswith(b"RIFF") or not spans:
+                raise StudioError("voiceover did not produce audio")
+            os.makedirs(os.path.join(ws, "media"), exist_ok=True)
+            with open(os.path.join(ws, rel), "xb") as dest:
+                dest.write(data)
+            media.write_meta(ws, rel, {"tool": "voiceover", "title": job["title"], "speaker": speaker,
+                                       "ai_generated": True, "draft": True, "lines": lines, "spans": spans})
+        return [{"file": os.path.basename(rel), "poster": "", "hook": speaker, "seconds": spans[-1][1]}]
 
     def _make_game(self, job: dict) -> list[dict]:
         """The coding model writes it with the godot-games skill (headless, in <workspace>/games/<job id>/game);
@@ -329,7 +400,7 @@ class Studio:
                     job.update(status="running", started=time.time())
                     self._save()
                 try:
-                    if job.get("kind") in ("image", "music", "game"):
+                    if job.get("kind") in QUICK_PROMPTS:
                         videos = self._make_quick(job)
                     elif job.get("kind") in ("3d", "train"):
                         videos = (self._make_3d if job["kind"] == "3d" else self._make_train)(job)

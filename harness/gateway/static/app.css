@@ -226,4 +226,5 @@ a.button { display: inline-flex; align-items: center; justify-content: center; b
 
 model-viewer.model { width: 100%; height: 60vh; background: #111; border-radius: 12px; }
 #studio [hidden] { display: none !important; }
-.chips.kinds { margin: 8px 0 4px; }
+.chips.kinds { margin: 8px 0 4px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.kinds .chip { padding: 6px 3px; min-height: 42px; white-space: normal; border-radius: 12px; }

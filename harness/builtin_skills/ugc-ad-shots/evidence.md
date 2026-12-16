@@ -5,6 +5,15 @@ Generations vary a lot from run to run. One good or bad ad proves nothing, so ju
 
 ## What reads as real
 
+- **Feeder continuity (2026-12-15).** Cutting from the dog at the ridges back to the
+  bowl repeated the action. A wide bowl shot followed by a close view at the same rim
+  kept the nose moving toward the trail. The bowl still lost food as the dog entered.
+  In a separate comparison, continuing the same take for all 157 frames instead of
+  cutting back to the bowl after 78 reduced mean absolute grayscale difference across
+  frames 280 and 281 from 61.77 to 10.66 (270 by 480, rows 165 through 429).
+  Subject motion averaged 6.41 pixels, yet the pan revealed extra ridges and the
+  mat grew longer. Check its far edge even when the cut looks smooth.
+
 - Keep a product close continuous when two wide shots would reset the camera. In the rose bear
   quiz, splitting the final 130 frames into two 65-frame moves made the lamp jump and the
   bear shrink at frame 295. The mean absolute pixel difference in the upper 65 rows at

@@ -227,3 +227,48 @@ def test_a_game_without_a_project_is_an_error_and_a_preset_is_written(tmp_path):
     errs = studio.godot_build(str(tmp_path), run=lambda *a, **k: R())
     assert "Parse Error: x" in errs and "include_filter" not in errs and "no build/index.html" in errs
     assert 'platform="Web"' in (tmp_path / "export_presets.cfg").read_text()
+
+
+def test_studio_reference_and_voice_inputs(tmp_path, monkeypatch):
+    import base64
+    import pytest
+    monkeypatch.setattr(studio.Studio, "_worker", lambda self: None)
+    s = studio.Studio(str(tmp_path), lambda to: str(tmp_path))
+    ref = base64.b64encode(b"photo").decode()
+    for kind in ("clip", "photo"):
+        for images in ([], [ref, ref], ["%"], [""]):
+            with pytest.raises(studio.StudioError):
+                s.submit_quick(dict(kind=kind, prompt="move", images=images))
+        job = s.submit_quick(dict(kind=kind, prompt="move", images=[ref], lyrics="private"))
+        assert open(job["photos"][0], "rb").read() == b"photo"
+        assert "private" not in str(job)
+    with pytest.raises(studio.StudioError):
+        s.submit_quick(dict(kind="voice", speaker="unlisted", prompt="hi"))
+    with pytest.raises(studio.StudioError):
+        s.submit_quick(dict(kind="voice", prompt="x" * 801))
+    job = s.submit_quick(dict(kind="voice", speaker="Miles", prompt="Hi", images=[ref]))
+    assert job["opts"] == {"speaker": "Miles"} and not job["photos"]
+
+
+def test_voiceover_keeps_timing_but_no_private_job_files(tmp_path, monkeypatch):
+    from pathlib import Path
+    from harness import ads
+    from harness.gateway import dashboard
+
+    def speak(tools, lines, path, speaker):
+        assert tools["voice_ref"] is None and speaker == "Zoey"
+        assert lines == ["Hello", "World"]
+        Path(path).write_bytes(b"RIFF1234WAVE")
+        Path(path + ".job.json").write_text("private")
+        return [(0, 0.8), (1, 2)]
+
+    monkeypatch.setattr(ads, "setup", lambda cfg: dict(ming_tts=True, voice_ref="reference"))
+    monkeypatch.setattr(ads, "speak", speak)
+    monkeypatch.setattr(studio.Studio, "_worker", lambda self: None)
+    s = studio.Studio(str(tmp_path), lambda to: str(tmp_path))
+    job = s.submit_quick(dict(kind="voice", prompt="Hello\nWorld"))
+    out, = s._voiceover(job, {}, str(tmp_path))
+    item, = dashboard.media_items(str(tmp_path))
+    assert item["kind"] == "audio" and item["file"] == out["file"]
+    assert item["meta"]["spans"] == [[0, 0.8], [1, 2]]
+    assert not list(tmp_path.rglob("*.job.json"))

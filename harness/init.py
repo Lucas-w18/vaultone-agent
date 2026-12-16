@@ -9,17 +9,17 @@ from __future__ import annotations
 import os
 import shutil
 
-from . import REPO_DIR
+from . import DEFAULTS_DIR
 from .instructions import vaultone_home
 
-TEMPLATES_DIR = os.path.join(REPO_DIR, "templates")
+TEMPLATES_DIR = os.path.join(DEFAULTS_DIR, "templates")
 HOME_DIRS = ("skills", "sessions", "workspace", "vision")
 
 
 def init_home(home: str | None = None, templates: str = TEMPLATES_DIR) -> list[tuple[str, str]]:
     """Returns [(relative path, "created" | "kept")]."""
     if not os.path.isdir(templates):
-        raise SystemExit(f"no templates at {templates}: run it from a clone of the repo, installed with `pip install -e .` (the engine's templates and models.yaml live in the clone)")
+        raise SystemExit(f"no templates at {templates}. Reinstall from the repository using `pip install .` or `pip install -e .`")
     home = os.path.realpath(os.path.expanduser(home or vaultone_home()))
     for d in HOME_DIRS:
         os.makedirs(os.path.join(home, d), exist_ok=True)

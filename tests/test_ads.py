@@ -1445,3 +1445,5 @@ def test_ideogram_is_off_for_ads_unless_the_owner_says_noncommercial(monkeypatch
     assert a.ideogram_ok() is False
     monkeypatch.setenv("VAULTONE_IDEOGRAM", "NonCommercial")
     assert a.ideogram_ok() is True
+    monkeypatch.delenv("VAULTONE_IDEOGRAM")
+    assert a.ideogram_ok({"ideogram": True}) is True and a.ideogram_ok({}) is False

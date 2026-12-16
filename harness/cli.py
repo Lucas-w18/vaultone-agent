@@ -8,7 +8,7 @@ import sys
 from rich.console import Console
 from rich.table import Table
 
-from . import REPO_DIR
+from . import DEFAULTS_DIR
 
 
 def models_path(arg: str | None = None, home: str | None = None) -> str:
@@ -16,10 +16,10 @@ def models_path(arg: str | None = None, home: str | None = None) -> str:
     from .instructions import vaultone_home
     home = os.path.realpath(os.path.expanduser(home or vaultone_home()))
     for p in (arg, os.environ.get("VAULTONE_MODELS"), os.path.join(home, "models.yaml"),
-              os.path.join(os.getcwd(), "models.yaml"), os.path.join(REPO_DIR, "models.yaml")):
+              os.path.join(os.getcwd(), "models.yaml"), os.path.join(DEFAULTS_DIR, "models.yaml")):
         if p and os.path.isfile(p):
             return p
-    raise SystemExit("models.yaml not found: use --models or VAULTONE_MODELS, or run it from a clone of the repo, installed with `pip install -e .` (the engine's templates and models.yaml live in the clone)")
+    raise SystemExit("models.yaml not found: use --models or VAULTONE_MODELS, or reinstall vaultone-harness")
 
 
 def cmd_models(args) -> int:

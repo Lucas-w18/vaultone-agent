@@ -16,6 +16,9 @@ jobs:
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then choco install ffmpeg -y --no-progress; else sudo apt-get update -q && sudo apt-get install -y -q ffmpeg; fi
+      - run: python -m pip install .
+      - name: Verify installed CLI and JSON response outside the checkout
+        run: python scripts/smoke_install.py
       - run: python -m pip install -e ".[dev,ads]"
       - run: python -m ruff check .
       - run: python -m pytest -q

@@ -35,4 +35,29 @@ def test_phone_studio_history():
         assert page.locator("#studio-jobs .kit:visible").count() == 0
         page.locator("#media-grid .thumb").click()
         page.get_by_text("AI-generated draft.", exact=False).wait_for()
+        page.locator("#viewer-close").click()
+        page.locator("#studio summary").click()
+        page.evaluate("""() => {
+          window.sent = [];
+          const read = window.api;
+          window.api = async (verb, url, body) => {
+            if (verb === "POST") { window.sent.push(body); return {}; }
+            return read(verb, url);
+          };
+        }""")
+        page.locator('[data-k="voice"]').click()
+        page.locator("#s-prompt").fill("Try a coffee date")
+        page.locator("#s-speaker").select_option("Miles")
+        page.locator("#s-go").click()
+        assert page.evaluate("sent[0]") == dict(kind="voice", prompt="Try a coffee date", speaker="Miles", to="")
+        page.evaluate("""() => {
+          window.fetch = async () => ({ok: true, blob: async () => new Blob()});
+          window.shrink = async () => "aW1hZ2U=";
+          openMedia("_", {file:"test.png", kind:"image", ts:0, size:10, meta:{}});
+        }""")
+        page.get_by_text("Animate", exact=True).click()
+        assert page.locator("#s-prompt").input_value() == ""
+        page.locator("#s-prompt").fill("Orbit left")
+        page.locator("#s-go").click()
+        assert page.evaluate("sent[1]") == dict(kind="clip", prompt="Orbit left", images=["aW1hZ2U="], to="")
         browser.close()
