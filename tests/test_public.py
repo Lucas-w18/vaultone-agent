@@ -8,7 +8,7 @@ import pytest
 from harness.init import TEMPLATES_DIR, init_home
 from harness.skills import discover
 from delegation import parse
-from tests.conftest import REAL_CHECK_PATTERNS
+from tests.conftest import REAL_CHECK_ALLOW, REAL_CHECK_PATTERNS
 
 REPO = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("check_public", REPO / "scripts" / "check_public.py")
@@ -84,9 +84,11 @@ def test_private_patterns_file(tmp_path):
 
 @pytest.mark.skipif(subprocess.run(["git", "-C", str(REPO), "rev-parse"], capture_output=True).returncode != 0,
                     reason="not a git checkout (e.g. a downloaded ZIP): nothing to publish from here")
-def test_public_repo_has_no_personal_content():
+def test_public_repo_has_no_personal_content(monkeypatch):
     """Scans everything git would publish, with your private patterns
     (read-only, from your real ~/.vaultone/check_patterns.txt if present)."""
+    monkeypatch.setenv("VAULTONE_CHECK_ALLOW", REAL_CHECK_ALLOW)
+    monkeypatch.setattr(check, "ALLOWED", None)
     findings = check.scan(str(REPO), REAL_CHECK_PATTERNS)
     assert findings == [], "\n" + "\n".join(f"{f['file']}:{f['line']}: {f['kind']}" for f in findings)
 

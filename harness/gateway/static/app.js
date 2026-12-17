@@ -1005,7 +1005,7 @@ async function loadStudio() {
       } else if (j.kind === "game") {
         if (j.videos[0] && j.videos[0].hook) c.appendChild(el("p", "pre small", j.videos[0].hook));
         const r = el("div", "btns");
-        const play = el("a", "button primary", "🎮 Play"); play.href = `/play/${j.id}/index.html`; play.target = "_blank";
+        const play = el("a", "button primary", "🎮 Play"); play.href = j.play; play.target = "_blank"; play.rel = "noopener noreferrer";
         r.appendChild(play); c.appendChild(r);
         c.appendChild(el("p", "muted small", "The web build (index.html + .wasm + .pck) is in the workspace under games/" + j.id + "/game/build: upload that folder to itch.io or any web host."));
       } else if (j.kind === "train") {

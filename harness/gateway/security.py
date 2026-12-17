@@ -117,6 +117,7 @@ class Auth:
         self.set_hosts(hosts)
         self.cookie_value = self._derive(b"session-cookie-v1")
         self.csrf_token = self._derive(b"csrf-v1")
+        self._play = self._derive(b"play-v1").encode()
         self._fails: dict[str, list[float]] = {}
         self._lock = threading.Lock()
 
@@ -142,6 +143,14 @@ class Auth:
             if k == COOKIE and hmac.compare_digest(v.encode(), self.cookie_value.encode()):
                 return True
         return False
+
+    def play_key(self, job: str) -> str:
+        """A per-game capability for /play/<job>/<key>/: the game runs in a sandbox (opaque origin, no cookie), so
+        the URL itself is the permission to fetch its files, and nothing else."""
+        return hmac.new(self._play, job.encode(), "sha256").hexdigest()[:32]
+
+    def play_ok(self, job: str, key: str) -> bool:
+        return hmac.compare_digest(key.encode(), self.play_key(job).encode())
 
     def csrf_ok(self, header: str | None) -> bool:
         return bool(header) and hmac.compare_digest(header.encode(), self.csrf_token.encode())

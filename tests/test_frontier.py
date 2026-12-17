@@ -379,6 +379,9 @@ def test_sandbox_runs_over_ssh_and_fails_closed(tmp_path, monkeypatch):
     assert seen["input"].startswith("cd '") and "\\" not in seen["input"].splitlines()[0]
     monkeypatch.setattr(sandbox.subprocess, "run", lambda *a, **k: P(255, err="Connection refused"))
     assert d.execute(ToolCall("bash", {"command": "rm -rf x"})).content.startswith("[sandbox unreachable: nothing ran]")
+    # PowerShell reports the failed cd as exit 1; the marker still says why
+    monkeypatch.setattr(sandbox.subprocess, "run", lambda *a, **k: P(1, sandbox.NO_WS + "\n", "cd: Permission denied"))
+    assert d.execute(ToolCall("bash", {"command": "ls"})).content.startswith("[sandbox cannot open the workspace")
 
 
 # ── browser ─────────────────────────────────────────────────────────────────

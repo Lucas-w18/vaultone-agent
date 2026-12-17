@@ -55,10 +55,13 @@ B64_RE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
 SSE_KEEPALIVE = 15.0
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' blob:; img-src 'self' data: blob:; media-src 'self'; manifest-src 'self'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
-# a game the agent exported (Godot web build): its own scripts and WebAssembly, nothing from other sites
-GAME_CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
+# A game the agent wrote (Godot web build) is untrusted code. `sandbox allow-scripts` gives it an opaque origin:
+# it can't read the app, its cookie or its CSRF token, so it can't approve its own Asks. Its files are fetched
+# through a per-game capability URL (Auth.play_key) instead of the login cookie.
+GAME_CSP = ("sandbox allow-scripts allow-pointer-lock; default-src 'self'; "
+            "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self' blob:; "
-            "base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 STATIC = {"/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/app.css": ("app.css", "text/css; charset=utf-8"),
           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
@@ -151,6 +154,12 @@ def make_handler(gw: Gateway, auth: Auth, stopping: threading.Event):
                             .replace(b"{{VERSION}}", APP_VERSION.encode()))
                     # sliding expiry: every app load renews the cookie for another COOKIE_MAX_AGE
                     return self._send(200, page, "text/html; charset=utf-8", {"Set-Cookie": auth.set_cookie()})
+                if path.startswith("/play/"):              # before the login check: see GAME_CSP
+                    parts = [urllib.parse.unquote(p) for p in path.strip("/").split("/")]
+                    if len(parts) < 4 or not auth.play_ok(parts[1], parts[2]):
+                        return self._err(404, "not found")
+                    return self._file(*gw.game_file(parts[1], "/".join(parts[3:])), csp=GAME_CSP,
+                                      extra={"Access-Control-Allow-Origin": "*"})
                 if not self._authed():
                     return self._err(401, "not logged in")
                 if path == "/api/state":
@@ -166,10 +175,11 @@ def make_handler(gw: Gateway, auth: Auth, stopping: threading.Event):
                 if path == "/api/media":
                     return self._json(200, gw.all_media())
                 if path == "/api/studio":
-                    return self._json(200, gw.studio_jobs())
+                    st = gw.studio_jobs()
+                    st["jobs"] = [{**j, "play": f"/play/{j['id']}/{auth.play_key(j['id'])}/index.html"}
+                                  if j.get("kind") == "game" else j for j in st["jobs"]]   # copies: keys stay off disk
+                    return self._json(200, st)
                 parts = [urllib.parse.unquote(p) for p in path.strip("/").split("/")]
-                if len(parts) >= 3 and parts[0] == "play":
-                    return self._file(*gw.game_file(parts[1], "/".join(parts[2:])), csp=GAME_CSP)
                 if len(parts) == 3 and parts[:2] == ["api", "agents"]:
                     return self._json(200, gw.agent_detail(parts[2]))
                 if len(parts) == 4 and parts[:2] == ["api", "agents"] and parts[3] == "live":
@@ -189,7 +199,7 @@ def make_handler(gw: Gateway, auth: Auth, stopping: threading.Event):
             except GatewayError as e:
                 return self._err(e.status, str(e))
 
-        def _file(self, path: str, ctype: str, csp: str = CSP):
+        def _file(self, path: str, ctype: str, csp: str = CSP, extra: dict | None = None):
             """A generated image or video. Byte ranges, because iPhone video needs them."""
             size = os.path.getsize(path)
             start, end, status = 0, size - 1, 200
@@ -202,7 +212,7 @@ def make_handler(gw: Gateway, auth: Auth, stopping: threading.Event):
                 status = 206
             if start > end:
                 return self._headers(416, "text/plain", 0, {"Content-Range": f"bytes */{size}"})
-            extra = {"Accept-Ranges": "bytes"}
+            extra = {"Accept-Ranges": "bytes", **(extra or {})}
             if status == 206:
                 extra["Content-Range"] = f"bytes {start}-{end}/{size}"
             self._headers(status, ctype, end - start + 1, extra, csp)

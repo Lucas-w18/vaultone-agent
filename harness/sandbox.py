@@ -40,10 +40,13 @@ def _ssh(cfg: dict) -> list[str]:
             "-o", "LogLevel=ERROR", f"{cfg['user']}@127.0.0.1"]
 
 
+NO_WS = "__vaultone_no_workspace__"
+
+
 def run(cfg: dict, workspace: str, command: str, timeout: int) -> str:
     """Run one command as the sandbox account. The script goes on stdin, so no
     quoting survives two shells badly."""
-    script = f"cd '{workspace.replace(chr(92), '/')}' || exit 97\n{command}\n"
+    script = f"cd '{workspace.replace(chr(92), '/')}' || {{ echo {NO_WS}; exit 97; }}\n{command}\n"
     remote = f"& '{cfg['bash']}' -s"                 # the account's login shell is PowerShell
     try:
         p = subprocess.run(_ssh(cfg) + [remote], input=script, capture_output=True, text=True,
@@ -52,7 +55,7 @@ def run(cfg: dict, workspace: str, command: str, timeout: int) -> str:
         return f"[timed out after {timeout}s]\n{(e.stdout or '')}{(e.stderr or '')}"
     if p.returncode == 255:
         return f"[sandbox unreachable: nothing ran]\n{(p.stderr or '').strip()[:500]}"
-    if p.returncode == 97:
+    if p.returncode == 97 or NO_WS in (p.stdout or ""):  # PowerShell turns 97 into 1
         return f"[sandbox cannot open the workspace {workspace}: run scripts/sandbox-setup.ps1 again]"
     out = (p.stdout or "") + (("\n[stderr]\n" + p.stderr) if p.stderr else "")
     return f"[exit {p.returncode}]\n{out}".rstrip()

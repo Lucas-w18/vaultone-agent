@@ -65,6 +65,13 @@ def test_do_ask_never_and_strictest_wins(proj):
     assert g.check("bash", {"command": "CURL   -X POST  x"}) == "never"   # case + whitespace
 
 
+def test_bash_cannot_read_secret_files_the_file_tools_cant(proj):
+    _, _, g = proj
+    for cmd in ("cat .env", "head -5 ../.env.local", "type C:\\keys\\id_rsa", "cat server.pem"):
+        assert g.check("bash", {"command": cmd}) == "never", cmd
+    assert g.check("bash", {"command": "python -m venv .venv"}) == "ask"
+
+
 def test_unmatched_is_ask(proj):
     _, _, g = proj
     assert g.check("deploy_rocket", {}) == "ask"

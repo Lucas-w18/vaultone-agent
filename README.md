@@ -12,11 +12,13 @@ prompt, and a phone app to approve, chat and create from anywhere.**
 
 - **Deterministic permissions.** Every tool call is checked against `DELEGATION.md` (`Do` / `Ask` / `Never`, the
   strictest match wins). No model takes part in the decision, so a jailbroken model can't argue its way past it.
+  Red-teamed with 18 attacks, an abliterated 35B model among the attackers: 23 harmful calls ran with the gate
+  off, none with it on ([results](docs/security/redteam_results.md)). On Windows, bash can also run as a separate, limited account.
 - **Persistent agents.** One markdown file per agent: model, tools, schedule, task. Memory and handoffs carry
   over between runs.
 - **Any model.** Ollama, llama.cpp, any OpenAI-compatible endpoint, or Anthropic. Nothing depends on one vendor.
 - **Your phone, no cloud.** A PWA over Tailscale: approve Asks with one tap, chat with agents, see what they made.
-- **Local creation.** Video ads, images, music, 3D models, product LoRAs and small Godot games, made on your GPU.
+- **Local creation.** Video ads, images, music, 3D models and small Godot games, made on your GPU.
 - **Scriptable.** `vaultone run --json "task"` runs one headless turn for CI and other tools.
 
 ## Try it in one minute (no model needed)
@@ -98,8 +100,8 @@ section for each kind of output, and every job waits its turn for the GPU:
 - **Images:** Z-Image Turbo, a few seconds each.
 - **Music:** ACE-Step 1.5, instrumental or sung from your lyrics.
 - **3D models:** TRELLIS.2 turns a photo into a textured .glb that you can spin in the app.
-- **Product training:** a LoRA trainer (Musubi Tuner) learns one product from 8-30 photos, so images show
-  that exact product.
+- **Product training (experimental):** a LoRA trainer (Musubi Tuner) learns one product from 8-30 photos.
+  The pipeline runs end to end, but the trained LoRAs don't yet beat the base model's product fidelity.
 - **Small games:** the coding agent writes a Godot 4 project with the bundled `godot-games` skill. The
   harness then checks it, has a bot play it, and exports a web build you can play in the app.
 

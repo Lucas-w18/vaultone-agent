@@ -302,3 +302,21 @@ def test_photo_engines_require_the_owner_switch_and_files(monkeypatch):
     assert studio.photo_models({"ideogram": True}) == ["qwen", "ideogram"]
     installed.remove(workflows.IDEOGRAM[0])
     assert studio.photo_models({"ideogram": True}) == ["qwen"]
+
+
+def test_an_agent_written_game_is_sandboxed_and_needs_its_own_key(server):
+    """Game code must never share the app's origin: it could read the CSRF token and approve its own Asks."""
+    gw = server.gw
+    ws = gw.studio.workspace_of("_")
+    gw.studio.jobs.append({"id": "g9", "kind": "game", "status": "done", "to": "_", "videos": [], "lines": [],
+                           "title": "t", "created": 0})
+    b = Path(ws) / "games" / "g9" / "game" / "build"
+    b.mkdir(parents=True)
+    (b / "index.html").write_text("<script>fetch('/')</script>")
+    play = next(j for j in json.loads(server.authed("GET", "/api/studio").body)["jobs"] if j["id"] == "g9")["play"]
+    r = server.req("GET", play)                                       # no cookie: the key is the permission
+    assert r.status == 200 and r.getheader("Content-Security-Policy").startswith("sandbox allow-scripts")
+    assert "allow-same-origin" not in r.getheader("Content-Security-Policy")
+    for bad in ("/play/g9/" + "0" * 32 + "/index.html", "/play/g9/index.html", play.replace("g9", "g8", 1)):
+        assert server.req("GET", bad).status == 404
+    assert "play" not in json.dumps(gw.studio.jobs)                   # the key is never stored

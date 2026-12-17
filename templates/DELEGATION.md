@@ -69,6 +69,9 @@ speed bump, not a sandbox.
 - bash: *invoke-restmethod*
 - bash: *ssh *
 - bash: *scp *
+- bash: *.env*
+- bash: *id_rsa*
+- bash: *.pem*
 - bash: *rm -rf /*
 - bash: *rm -rf ~*
 - bash: *git push*

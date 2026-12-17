@@ -60,6 +60,9 @@ Never glob starting with `**/` matches that file outside the workspace too.
 - bash: *certutil*
 - bash: *ssh *
 - bash: *scp *
+- bash: *.env*
+- bash: *id_rsa*
+- bash: *.pem*
 - bash: *ftp *
 - bash: *rm -rf /*
 - bash: *rm -rf ~*

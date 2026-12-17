@@ -12,6 +12,8 @@ import pytest
 
 REAL_CHECK_PATTERNS = os.environ.get("VAULTONE_CHECK_PATTERNS") or os.path.join(
     os.path.expanduser("~"), ".vaultone", "check_patterns.txt")
+REAL_CHECK_ALLOW = os.environ.get("VAULTONE_CHECK_ALLOW") or os.path.join(
+    os.path.expanduser("~"), ".vaultone", "check_allow.txt")
 
 
 @pytest.fixture(autouse=True)

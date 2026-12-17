@@ -14,7 +14,21 @@ Use the `_console` build: it prints errors to the shell.
 Pick one mechanic that is fun inside 10 seconds, for example dodge, stack, match, aim and release, or survive waves.
 Don't plan levels you can't test. One polished screen beats five broken ones.
 Keep the art simple: shapes, `generate_image` sprites with transparent backgrounds, or `generate_3d` .glb models.
-Sound effects can come from `make_music`/`ACE-Step` or plain synthesised tones.
+
+For full tracks use `generate_music` (ACE-Step). For a short, repeatable game cue, the optional
+`scripts/cues.py` beside this skill writes a mono 44.1 kHz PCM WAV. Run it with the harness Python
+and Node 24 on PATH. Choose `pickup`, `miss`, `clear` or `loop` (four seconds at 120 BPM).
+Enable looping in Godot's WAV import settings for the last one. Use a fresh filename each time.
+
+```
+python scripts/cues.py --zzfx pickup game/assets/pickup.wav
+```
+
+Install once in a new `zzfx` folder under `VAULTONE_AI_DIR` (default `C:/ai` on Windows, `~/ai`
+elsewhere). Run `npm pack --ignore-scripts zzfx@1.4.0` there, then `tar -xf zzfx-1.4.0.tgz`.
+The script checks the hash of `package/ZzFX.js` before running it offline. [ZzFX](https://github.com/KilledByAPixel/ZzFX)
+is MIT licensed for commercial use. Keep the copyright and license notice if shipping its code.
+The WAVs use original note sequences and no external samples.
 
 ## 2. Project layout
 
@@ -37,6 +51,11 @@ GDScript traps that break the build:
   an untyped function need `var d: float = x` (or `Vector2`, `int` ...).
 - An autoload script must `extends Node`.
 - `get_tree().quit()` when the bot is done or the player dies, or the run never ends.
+
+Traps that build fine but look broken:
+- Child nodes draw on top of their parent. A node's own `_draw()` ends up behind a background `ColorRect`
+  you added as its child. Draw the player in its own child node added after the background, or give the
+  background `show_behind_parent = true`.
 
 ## 3. Check it without a screen
 

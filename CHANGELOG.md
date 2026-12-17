@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.1
+
+- Security: games written by agents were served from the gateway's own origin, so their scripts could
+  read the app's CSRF token and approve their own Asks. They now load from a per-game capability URL under
+  a sandbox CSP (opaque origin, no cookies).
+- Default `DELEGATION.md` refuses `bash` commands that touch `.env`, `id_rsa` or `.pem` files, matching the
+  file tools' Never rules.
+- The OS sandbox says plainly when it can't open a workspace instead of passing on a bare "Permission denied".
+- `godot-games` skill: child nodes draw over their parent's `_draw()`.
+- Product training is marked experimental.
+
 ## 0.2.0
 
 - `vaultone` command (same as `harness`); package metadata.
