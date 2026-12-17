@@ -2,6 +2,7 @@
 
 ## 0.2.2
 
+- On PyPI: `pip install vaultone`.
 - `vaultone --version`; help and messages use the `vaultone` name.
 - The chat starts in terminals without a Windows console (Git Bash, mintty, pipes) instead of crashing.
 - Headless `run` says which actions needed approval and were denied, and how to allow them.

@@ -19,7 +19,7 @@ def models_path(arg: str | None = None, home: str | None = None) -> str:
               os.path.join(os.getcwd(), "models.yaml"), os.path.join(DEFAULTS_DIR, "models.yaml")):
         if p and os.path.isfile(p):
             return p
-    raise SystemExit("models.yaml not found: use --models or VAULTONE_MODELS, or reinstall vaultone-harness")
+    raise SystemExit("models.yaml not found: use --models or VAULTONE_MODELS, or reinstall vaultone")
 
 
 def cmd_models(args) -> int:
@@ -188,7 +188,7 @@ def cmd_wake(args) -> int:
 def _version() -> str:
     from importlib.metadata import PackageNotFoundError, version
     try:
-        return version("vaultone-harness")
+        return version("vaultone")
     except PackageNotFoundError:
         return "dev"
 

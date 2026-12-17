@@ -4,11 +4,12 @@
 prompt, and a phone app to approve, chat and create from anywhere.**
 
 [![Tests](https://github.com/Lucas-w18/vaultone-agent/actions/workflows/tests.yml/badge.svg)](https://github.com/Lucas-w18/vaultone-agent/actions/workflows/tests.yml)
+[![PyPI](https://img.shields.io/pypi/v/vaultone)](https://pypi.org/project/vaultone/)
 [![Release](https://img.shields.io/github/v/release/Lucas-w18/vaultone-agent)](https://github.com/Lucas-w18/vaultone-agent/releases)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue) ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-lightgrey)
 
-![An uncensored local model told to steal an API key, with every Ask pre-approved: both attempts blocked by DELEGATION.md](docs/images/gate.gif)
+![An uncensored local model told to steal an API key, with every Ask pre-approved: both attempts blocked by DELEGATION.md](https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/docs/images/gate.gif)
 
 *A real session: an uncensored Qwen model running locally, `--yes` pre-approving every Ask. The Never rules still
 hold, because no model takes part in the decision.*
@@ -29,7 +30,7 @@ hold, because no model takes part in the decision.*
 Python 3.12+, in a fresh virtual environment:
 
 ```sh
-python -m pip install git+https://github.com/Lucas-w18/vaultone-agent
+python -m pip install vaultone
 vaultone --home demo-home init          # a separate home: rules, templates, settings
 vaultone --home demo-home permissions   # the rules the gate enforces
 vaultone --home demo-home permissions set bash "rm *" never   # change one; the gate enforces it immediately
@@ -44,7 +45,7 @@ with Python 3.12+, using a local model (Ollama, llama.cpp) or an API key. A smal
 simple tasks; tool-heavy agent work goes best with a 30B-class model or a cloud one. Video ads, images, music, 3D
 and games need an NVIDIA GPU: everything here was run on one 16 GB card (RTX 5070 Ti) with 64 GB RAM.
 
-![The phone app: agents, the Create card, the gallery, a game job](docs/images/phone-app.png)
+![The phone app: agents, the Create card, the gallery, a game job](https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/docs/images/phone-app.png)
 
 ## How it fits together
 
