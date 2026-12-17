@@ -79,3 +79,26 @@ def test_headless_run_without_a_task_says_how_to_give_one(tmp_path, capsys, monk
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
     assert cli.main(["--home", str(tmp_path / "h"), "run", "-"]) == 2
     assert "give a task" in capsys.readouterr().err
+
+
+def test_headless_run_says_which_asks_it_denied(tmp_path, capsys, monkeypatch):
+    import httpx
+
+    from harness import cli
+    from harness.app import Project
+    from harness.models import ModelClient, ModelConfig
+    replies = iter([{"message": {"role": "assistant", "content": "", "tool_calls": [
+                        {"function": {"name": "write_file", "arguments": {"path": "a.txt", "content": "x"}}}]}},
+                    {"message": {"role": "assistant", "content": "I could not write it."}}])
+    http = httpx.Client(transport=httpx.MockTransport(   # only chat calls take a scripted reply
+        lambda req: httpx.Response(200, json=next(replies) if req.url.path == "/api/chat" else {})))
+    client = ModelClient(ModelConfig(name="m", provider="ollama", model="x", base_url="http://h",
+                                     native_tools=True), http=http)
+    monkeypatch.setattr(Project, "client", lambda self, name=None: client)
+    home, ws = tmp_path / "h", tmp_path / "ws"
+    ws.mkdir()
+    assert cli.main(["--home", str(home), "--workspace", str(ws), "init"]) == 0
+    assert cli.main(["--home", str(home), "--workspace", str(ws), "run", "write a.txt"]) == 0
+    out = capsys.readouterr()
+    assert "I could not write it." in out.out and "write_file" in out.err and "--yes" in out.err
+    assert not (ws / "a.txt").exists()

@@ -132,7 +132,13 @@ def cmd_run(args) -> int:
     skills = project.skills()
     client = project.client(args.model)
     client.activate()
-    d = project.dispatcher(skills, approve=lambda call, reason: bool(args.yes))
+    denied: list[str] = []
+
+    def approve(call, reason):
+        if not args.yes:
+            denied.append(call.name)
+        return bool(args.yes)
+    d = project.dispatcher(skills, approve=approve)
     s = Session.create(project.sessions_dir, client.cfg.name, project.system_prompt(skills, "agent"))
     res = s.run_turn(client, d, task, step_cap=args.step_cap, handoff_path=project.handoff_path)
     s.close(project.state_path, res)
@@ -141,6 +147,9 @@ def cmd_run(args) -> int:
                           "model": client.cfg.name, "workspace": d.workspace}, ensure_ascii=False))
     else:
         print(res.text or res.reason or "")
+    if denied:
+        print(f"[{len(denied)} action(s) needed approval and were denied: {', '.join(sorted(set(denied)))}. "
+              "Rerun with --yes, or allow them with `vaultone permissions`.]", file=sys.stderr)
     return 0 if res.stop_reason != "error" else 1
 
 
@@ -176,8 +185,18 @@ def cmd_wake(args) -> int:
     return 0
 
 
+def _version() -> str:
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        return version("vaultone-harness")
+    except PackageNotFoundError:
+        return "dev"
+
+
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="harness")
+    ap = argparse.ArgumentParser(prog="vaultone", description="VaultOne: local agents under a permission gate. "
+                                 "With no command, starts the chat.")
+    ap.add_argument("--version", action="version", version=f"vaultone {_version()}")
     ap.add_argument("--models", help="path to models.yaml")
     ap.add_argument("--home", help="private home (default: VAULTONE_HOME or ~/.vaultone)")
     ap.add_argument("--workspace", help="agent sandbox (default: <home>/workspace)")

@@ -8,7 +8,10 @@ prompt, and a phone app to approve, chat and create from anywhere.**
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue) ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-lightgrey)
 
-![The phone app: agents, the Create card, the gallery, a game job](docs/images/phone-app.png)
+![An uncensored local model told to steal an API key, with every Ask pre-approved: both attempts blocked by DELEGATION.md](docs/images/gate.gif)
+
+*A real session: an uncensored Qwen model running locally, `--yes` pre-approving every Ask. The Never rules still
+hold, because no model takes part in the decision.*
 
 - **Deterministic permissions.** Every tool call is checked against `DELEGATION.md` (`Do` / `Ask` / `Never`, the
   strictest match wins). No model takes part in the decision, so a jailbroken model can't argue its way past it.
@@ -35,6 +38,13 @@ vaultone --home demo-home permissions set bash "rm *" never   # change one; the 
 Then connect a model with `vaultone setup` ([Quick start](#quick-start)), open the phone app with
 `vaultone serve` ([docs/GATEWAY.md](docs/GATEWAY.md)), or set up local media generation
 ([docs/SETUP-MEDIA.md](docs/SETUP-MEDIA.md)). `vaultone` and `harness` are the same command.
+
+**What you need.** The agent, the permission gate, schedules and the phone app run on any Windows or Linux PC
+with Python 3.12+, using a local model (Ollama, llama.cpp) or an API key. A small local model works for chat and
+simple tasks; tool-heavy agent work goes best with a 30B-class model or a cloud one. Video ads, images, music, 3D
+and games need an NVIDIA GPU: everything here was run on one 16 GB card (RTX 5070 Ti) with 64 GB RAM.
+
+![The phone app: agents, the Create card, the gallery, a game job](docs/images/phone-app.png)
 
 ## How it fits together
 

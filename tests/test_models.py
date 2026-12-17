@@ -173,6 +173,20 @@ def test_malformed_call_fails_cleanly_after_two_retries():
     assert len(seen) == 3 and r.tool_calls == [] and "after 3 attempts" in r.error
 
 
+def test_ollama_tool_call_parse_error_is_retried():
+    """Ollama returns HTTP 500 when a small model writes broken tool-call JSON: retry it like a bad call."""
+    seen, replies = [], iter([httpx.Response(500, json={"error": "error parsing tool call: raw='{...'"}),
+                              httpx.Response(200, json=ollama_msg(calls=[("add", {"a": 2, "b": 3})]))])
+
+    def handler(req):
+        seen.append(json.loads(req.content))
+        return next(replies)
+    c = ModelClient(cfg(), http=httpx.Client(transport=httpx.MockTransport(handler)))
+    r = c.complete([{"role": "user", "content": "q"}], [ADD])
+    assert r.error is None and r.attempts == 2 and r.tool_calls[0].arguments == {"a": 2, "b": 3}
+    assert "not valid JSON" in seen[1]["messages"][-1]["content"]
+
+
 def test_http_error_is_clean():
     c = ModelClient(cfg(), http=httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500, text="boom"))))
     r = c.complete([{"role": "user", "content": "q"}])

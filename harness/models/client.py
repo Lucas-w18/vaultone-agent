@@ -105,7 +105,13 @@ class ModelClient:
             try:
                 r = self._once(msgs, tools)
             except ModelError as e:
-                return Response(error=str(e), attempts=attempt)
+                # Ollama answers HTTP 500 when the model wrote broken tool-call JSON: retry like a bad call
+                if "error parsing tool call" not in str(e) or attempt > MAX_RETRIES:
+                    return Response(error=str(e), attempts=attempt)
+                last_errs = ["the tool-call arguments were not valid JSON"]
+                msgs = msgs + [{"role": "user", "content": "Your last tool call was not valid JSON "
+                                          "and was NOT executed. Call the tool again with valid JSON arguments."}]
+                continue
             r.attempts = attempt
             r.usage = dict(r.usage or {}, seconds=round(time.monotonic() - t0, 2))
             if r.error or not r.tool_calls:

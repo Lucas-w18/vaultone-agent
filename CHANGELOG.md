@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.2
+
+- `vaultone --version`; help and messages use the `vaultone` name.
+- The chat starts in terminals without a Windows console (Git Bash, mintty, pipes) instead of crashing.
+- Headless `run` says which actions needed approval and were denied, and how to allow them.
+- When Ollama rejects a model's broken tool-call JSON (HTTP 500), the call is retried like any malformed call.
+- README: the gate demo up front and what hardware each part needs.
+
 ## 0.2.1
 
 - Security: games written by agents were served from the gateway's own origin, so their scripts could

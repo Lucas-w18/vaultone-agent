@@ -120,7 +120,7 @@ def render_event(con: Console):
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="harness")
+    ap = argparse.ArgumentParser(prog="vaultone")
     ap.add_argument("--model")
     ap.add_argument("--home", help="private home (default: VAULTONE_HOME or ~/.vaultone)")
     ap.add_argument("--workspace")
@@ -149,11 +149,14 @@ def main(argv=None) -> int:
               f"skills: {len(skills.skills)} loaded, {len(skills.warnings)} skipped · session {session.id} · /help")
     client.activate()
     os.makedirs(vaultone_home(), exist_ok=True)
-    ps = PromptSession(history=FileHistory(os.path.join(vaultone_home(), "repl_history")))
+    try:
+        ask = PromptSession(history=FileHistory(os.path.join(vaultone_home(), "repl_history"))).prompt
+    except Exception:   # no real console (Git Bash/mintty, a pipe): plain input still works
+        ask = input
     last = None
     while True:
         try:
-            line = ps.prompt(f"{st.session.mode}› ").strip()
+            line = ask(f"{st.session.mode}› ").strip()
         except (EOFError, KeyboardInterrupt):
             break
         if not line:

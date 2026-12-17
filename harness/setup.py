@@ -259,5 +259,5 @@ def setup(home: str, opts: dict, ask=input, say=print) -> int:
                        opts.get("folder") or q("Folder it works in (your project); Enter for its own sandbox", ""))
     if done:
         say("Context saved: " + ", ".join(done))
-    say("Done. Start it with run.cmd (Windows) or ./run.sh, or: python -m harness")
+    say("Done. Start chatting with: vaultone   (from a clone: run.cmd on Windows, ./run.sh elsewhere)")
     return 0
