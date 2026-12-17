@@ -12,7 +12,7 @@ time. The page can be closed while a job runs.
 
 | Tool | Input | Result |
 | --- | --- | --- |
-| Product photo | One photo and a setting, lighting and camera angle | A vertical Qwen scene with the photo as a reference |
+| Product photo | One photo and a setting, lighting and camera angle | A vertical scene made with Qwen or Ideogram |
 | Clip | One vertical photo and a motion description | A five-second LTX shot at 576 ? 1024 |
 | Voiceover | Up to 800 characters, with a new line per phrase | A WAV in Zoey or Miles, plus phrase timings in its JSON sidecar |
 | Image | Description, shape and optional taught product | A still from the installed image model |
@@ -22,7 +22,12 @@ time. The page can be closed while a job runs.
 | Teach | 8?30 photos of the same item | A product adapter to test in Image |
 | Game | Game idea and controls | A Godot project with a browser build when checks pass |
 
-Start with Product photo. Inspect the product against the original, especially lettering,
+Start with **Product photo** and a reference showing just one copy of the item.
+**Auto** uses words in your prompt to pick an installed, enabled model. Try “studio
+close-up” for Ideogram or “wide shot” for Qwen. Wide framing takes priority.
+You can select either available model directly. Gallery details show which one ran.
+
+Inspect the product against the original, especially lettering,
 contact shadows and scale. Open a good image in Gallery, choose **Animate**, and describe
 one camera move. This fills in the Clip form without queuing a render until you press
 **Make clip**. Save to the same workspace to keep the shots together. Product photo and
@@ -175,6 +180,25 @@ Check `review.mp4`, `sheet.jpg` and `review.json`. The editor decodes all 360 ou
 and reports possible freezes of 0.75 seconds or longer in each cut and in the mix. Watch for
 changing details, impossible movement and audio drift before using a cut. The contact sheet
 samples three frames per second and can miss a blink or a bad transition.
+
+### Preparing a 12 fps cutaway
+
+For a single uncut, constant-rate 12 fps shot, use a separate Python environment with
+`pip install opencv-python-headless==4.13.0.92 numpy`. OpenCV's dense inverse search
+(DIS) runs on CPU without model weights. OpenCV uses Apache-2.0 and the Python packaging
+uses MIT. Keep the bundled third-party notices and check FFmpeg terms if redistributing.
+
+```sh
+python scripts/interpolate.py shot.mp4 repeat.avi
+python scripts/interpolate.py shot.mp4 smooth.avi --interpolate
+```
+
+Both commands write silent 24 fps FFV1 files. Use a new filename on a drive with
+hard link support and space for lossless video. The control repeats each frame.
+The second command estimates motion in both directions and blends the two warped views.
+Both repeat the last frame once to preserve duration. Inspect moving edges and small
+features before using the chosen AVI as a shot in the spot plan. Use native 24 fps
+footage when available. Never interpolate across cuts or through captions.
 
 ### Product turntables
 

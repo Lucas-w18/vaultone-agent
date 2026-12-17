@@ -85,6 +85,14 @@
         <textarea id="s-lyrics" rows="4" placeholder="[verse]&#10;Wake up early, sun is gold&#10;[chorus]&#10;..."></textarea></label>
       <label class="field" data-for="music"><span>Length</span><select id="s-seconds">
         <option value="15">15 s</option><option value="30" selected>30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="180">3 min</option></select></label>
+      <label class="field" data-for="photo"><span>Image model</span>
+        <select id="s-photo-model">
+          <option value="auto">Auto</option>
+          <option value="ideogram" disabled>Ideogram 4.6 Dev</option>
+          <option value="qwen" disabled>Qwen Image Edit</option>
+        </select>
+        <small class="muted" id="s-model-help"></small>
+      </label>
       <div class="field" data-for="photo clip">
         <div id="s-ref" class="grid"></div>
         <label class="button wide center">Choose one photo<input type="file" id="s-ref-pick" accept="image/*" hidden></label>

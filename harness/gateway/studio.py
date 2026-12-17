@@ -11,6 +11,7 @@ import csv
 import json
 import io
 import os
+import re
 import tempfile
 import threading
 import time
@@ -133,6 +134,36 @@ class StudioError(Exception):
     pass
 
 
+PHOTO_MODELS = {"ideogram": "Ideogram 4.6 Dev", "qwen": "Qwen Image Edit"}
+
+
+def photo_models(cfg):
+    from .. import ads, media, workflows
+    if not cfg:
+        return []
+    have = media.available_models(cfg)
+    available = []
+    if not workflows.missing(have, workflows.QWEN_EDIT):
+        available.append("qwen")
+    if ads.ideogram_ok(cfg) and not workflows.missing(have, workflows.IDEOGRAM):
+        available.append("ideogram")
+    return available
+
+
+def choose_photo_model(requested, prompt, available):
+    """Prefer close product detail only when requested. Wide framing takes precedence."""
+    if requested != "auto":
+        if requested not in available:
+            raise StudioError("Selected model is unavailable. Check the installed weights and local model settings.")
+        return requested
+    if not available:
+        raise StudioError("No product photo model is enabled and installed")
+    wide = re.search(r"\b(wide|establishing|full room|negative space|environmental|distant)\b", prompt, re.I)
+    detail = re.search(r"\b(hero|macro|close[ -]?up|close framing|studio|packshot|beauty shot)\b", prompt, re.I)
+    preferred = "ideogram" if detail and not wide else "qwen"
+    return preferred if preferred in available else available[0]
+
+
 class Studio:
     def __init__(self, home: str, workspace_of, *, make=None, ask=None):
         self.home, self.workspace_of = home, workspace_of
@@ -164,6 +195,7 @@ class Studio:
         cfg = media.config(self.home)
         with self._lock:
             return {"jobs": list(reversed(self.jobs[-30:])), "where": WHERE,
+                    "photo_models": photo_models(cfg),
                     "products": train.trained(cfg["comfy_dir"]) if cfg else []}
 
     # ── quick jobs: an image, a song, a game ─────────────────────────────────
@@ -194,6 +226,11 @@ class Studio:
                 raise StudioError("choose Zoey or Miles")
             opts["speaker"] = speaker
         elif kind in ("photo", "clip"):
+            if kind == "photo":
+                requested = form.get("photo_model", "auto")
+                if requested not in ("auto", "ideogram", "qwen"):
+                    raise StudioError("unknown product photo model")
+                opts["photo_model"] = requested
             # Accept a single local upload. Never fetch an arbitrary URL for this path.
             images = form.get("images")
             if not isinstance(images, list) or len(images) != 1 or not isinstance(images[0], str):
@@ -232,15 +269,19 @@ class Studio:
             with open(job["photos"][0], "rb") as src:
                 reference = media.as_png(src.read())
             clip = job["kind"] == "clip"
+            if not clip:
+                engine = choose_photo_model(o.get("photo_model", "qwen"), prompt, photo_models(cfg))
 
             def graph(client):
                 name = client.upload(reference, uuid.uuid4().hex + ".png")
                 if clip:
                     return workflows.ltx(cfg, name, prompt, 5, 576, 1024)
+                if engine == "ideogram":
+                    return workflows.ideogram_scene(cfg, name, prompt, width=720, height=1280, magic=False)
                 return workflows.scene(cfg, name, prompt, width=720, height=1280)
 
             meta = {"tool": "generate_video" if clip else "generate_image", "title": job["title"],
-                    "ai_generated": True, "draft": True}
+                    "ai_generated": True, "draft": True, "engine": "LTX" if clip else PHOTO_MODELS[engine]}
         elif job["kind"] == "image":
             w, h = {"square": (1024, 1024), "tall": (768, 1344), "wide": (1344, 768)}.get(o["shape"], (1024, 1024))
             lora = ""

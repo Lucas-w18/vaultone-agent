@@ -272,3 +272,33 @@ def test_voiceover_keeps_timing_but_no_private_job_files(tmp_path, monkeypatch):
     assert item["kind"] == "audio" and item["file"] == out["file"]
     assert item["meta"]["spans"] == [[0, 0.8], [1, 2]]
     assert not list(tmp_path.rglob("*.job.json"))
+
+
+def test_photo_routing_respects_framing_and_manual_selection():
+    import pytest
+    both = ["qwen", "ideogram"]
+    choose = studio.choose_photo_model
+    assert choose("auto", "Macro of red petals", both) == "ideogram"
+    assert choose("auto", "Studio packshot", both) == "ideogram"
+    assert choose("auto", "wide studio shot with negative space", both) == "qwen"
+    assert choose("auto", "on a cafe table", both) == "qwen"
+    assert choose("qwen", "hero shot", both) == "qwen"
+    assert choose("ideogram", "wide shot", both) == "ideogram"
+    assert choose("auto", "close-up", ["qwen"]) == "qwen"
+    assert choose("auto", "wide shot", ["ideogram"]) == "ideogram"
+    with pytest.raises(studio.StudioError, match="unavailable"):
+        choose("ideogram", "hero shot", ["qwen"])
+    with pytest.raises(studio.StudioError, match="No product"):
+        choose("auto", "hero shot", [])
+
+
+def test_photo_engines_require_the_owner_switch_and_files(monkeypatch):
+    from harness import media, workflows
+    monkeypatch.delenv("VAULTONE_IDEOGRAM", raising=False)
+    installed = set(workflows.IDEOGRAM) | set(workflows.QWEN_EDIT)
+    monkeypatch.setattr(media, "available_models", lambda cfg: installed)
+    assert studio.photo_models(None) == []
+    assert studio.photo_models({"ideogram": False}) == ["qwen"]
+    assert studio.photo_models({"ideogram": True}) == ["qwen", "ideogram"]
+    installed.remove(workflows.IDEOGRAM[0])
+    assert studio.photo_models({"ideogram": True}) == ["qwen"]

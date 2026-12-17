@@ -11,6 +11,8 @@ Scans every file git would publish (tracked + untracked-not-ignored) for:
     Tailscale IPs, tailnet name and the names/IPs of the other devices on it,
     the computer name, LAN addresses, Wi-Fi name and git email
   - your private strings: one per line in ~/.vaultone/check_patterns.txt
+    (strings you have chosen to publish, such as "owner/repo" for the public repo's own
+    address, go one per line in ~/.vaultone/check_allow.txt and are skipped)
     (or $VAULTONE_CHECK_PATTERNS). That file stays in your private home, so the
     public repo never contains the strings it is looking for.
   - files that should never be public (.env, keys, tokens, databases, sessions)
@@ -154,9 +156,27 @@ def mask(s: str) -> str:
     return s if len(s) <= 6 else s[:4] + "…" + f"[{len(s)} chars]"
 
 
-def scan_text(text: str, patterns) -> list[tuple[int, str, str]]:
+def load_allowed(path: str | None = None) -> list[str]:
+    path = path or os.environ.get("VAULTONE_CHECK_ALLOW") or os.path.join(os.path.expanduser("~"), ".vaultone",
+                                                                          "check_allow.txt")
+    try:
+        return [ln.strip() for ln in open(path, encoding="utf-8") if ln.strip() and not ln.startswith("#")]
+    except OSError:
+        return []
+
+
+ALLOWED: list[str] | None = None
+
+
+def scan_text(text: str, patterns, allowed: list[str] | None = None) -> list[tuple[int, str, str]]:
+    global ALLOWED
+    if allowed is None:
+        ALLOWED = load_allowed() if ALLOWED is None else ALLOWED
+        allowed = ALLOWED
     hits = []
     for n, line in enumerate(text.splitlines(), 1):
+        for a in allowed:                     # published on purpose (e.g. the repo's own owner/name)
+            line = re.sub(re.escape(a), "", line, flags=re.IGNORECASE)
         for kind, rx in patterns:
             for m in rx.finditer(line):
                 if kind == "email address" and EMAIL_OK.search(m.group(0)):

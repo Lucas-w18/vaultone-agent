@@ -3,8 +3,10 @@
 **A local-first agent harness: persistent agents on your own PC, a permission gate that is code rather than a
 prompt, and a phone app to approve, chat and create from anywhere.**
 
+[![Tests](https://github.com/Lucas-w18/vaultone-agent/actions/workflows/tests.yml/badge.svg)](https://github.com/Lucas-w18/vaultone-agent/actions/workflows/tests.yml)
+[![Release](https://img.shields.io/github/v/release/Lucas-w18/vaultone-agent)](https://github.com/Lucas-w18/vaultone-agent/releases)
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue) ![License: MIT](https://img.shields.io/badge/license-MIT-green)
-![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-lightgrey) ![Tests](https://img.shields.io/badge/tests-500%2B%20passing-brightgreen)
+![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux-lightgrey)
 
 ![The phone app: agents, the Create card, the gallery, a game job](docs/images/phone-app.png)
 
@@ -19,10 +21,10 @@ prompt, and a phone app to approve, chat and create from anywhere.**
 
 ## Try it in one minute (no model needed)
 
-Python 3.12+, in a fresh virtual environment, from a checkout:
+Python 3.12+, in a fresh virtual environment:
 
 ```sh
-python -m pip install .
+python -m pip install git+https://github.com/Lucas-w18/vaultone-agent
 vaultone --home demo-home init          # a separate home: rules, templates, settings
 vaultone --home demo-home permissions   # the rules the gate enforces
 vaultone --home demo-home permissions set bash "rm *" never   # change one; the gate enforces it immediately

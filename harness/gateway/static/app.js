@@ -349,6 +349,7 @@ function metaBlock(parent, meta) {
   if (!meta || !Object.keys(meta).length) { parent.appendChild(el("p", "muted", "No prompt saved for this one.")); return; }
   const box = el("div", "meta");
   if (meta.tool) box.appendChild(el("div", "badge", meta.tool));
+  if (meta.engine) box.appendChild(el("div", "badge", meta.engine));
   if (meta.lines) {
     box.appendChild(el("h4", null, "Script"));
     const ol = el("ol");
@@ -775,7 +776,7 @@ async function studioDraft(b) {
 }
 const KINDS = {
   ad: ["🎬 Ad", "Your product photo or store link → a finished short ad: scenes, camera moves, voice, music. 15-30 min."],
-  photo: ["Product photo", "Choose one photo. Qwen puts the product in a new vertical scene. Check the details before using it.",
+  photo: ["Product photo", "Use one product per photo. Describe its new setting and check the result before animating.",
           "Describe the new setting", "On a cafe table by a rainy window, cool morning light", "Make product photo",
           "Queued a new setting."],
   clip: ["Clip", "Animate one vertical photo with local LTX. Five seconds of motion, ready to edit.",
@@ -830,6 +831,7 @@ async function studioQuick(b) {
     if (kind === "photo" || kind === "clip") {
       if (!studioRef) throw new Error("Choose one photo.");
       payload.images = [studioRef];
+      if (kind === "photo") payload.photo_model = $("s-photo-model").value;
     }
     await api("POST", "/api/studio/quick", payload);
     $("studio").open = false;
@@ -946,6 +948,14 @@ function studioHistory(list, jobs) {
 async function loadStudio() {
   const s = await api("GET", "/api/studio");
   studioWhere = s.where;
+  const engines = s.photo_models || [];
+  const picker = $("s-photo-model");
+  for (const option of picker.options)
+    option.disabled = option.value !== "auto" && !engines.includes(option.value);
+  $("s-model-help").textContent = engines.length > 1
+    ? "Auto prefers Ideogram for hero shots and close-ups, Qwen for wider scenes."
+    : engines.length ? "Auto uses " + (engines[0] === "ideogram" ? "Ideogram." : "Qwen.")
+      : "No product photo model available. Check local settings.";
   const to = $("s-to");
   if (!to.options.length) for (const t of s.targets) to.appendChild(new Option(t === "_" ? "main workspace" : "@" + t, t, false, t === s.default));
   const sel = $("s-product"), keep = sel.value;

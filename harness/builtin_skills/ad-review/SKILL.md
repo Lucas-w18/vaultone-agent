@@ -53,6 +53,9 @@ Story and continuity:
 - For a feeding demo, compare the last and first frames across each cut. Check the muzzle
   against the same bowl rim and the food level in each compartment. Follow the camera
   to the end of the move and count the ridges against the reference.
+  If the muzzle hides the back of the bowl, compare the exposed front arc on both
+  sides of the cut. Pick out two pieces of food and check their spacing against the
+  rim. Check the earlier wide view too. Scrub any composite at full size for seams.
 - **The before already shows the after:** the problem shot already shows the product, or the line claims
   a result ("Done") that the picture doesn't show.
 - **Continuity break:** the place, light, weather or clothes jump between shots without a reason.
@@ -68,6 +71,22 @@ Frame:
   Check the MP4 disclosure and enable the platform AI label when posting. Review each caption change and
   re-score the exported talking section with its mixed audio.
 - **Boxed or garbled:** white or black bands, a frame within the frame, or garbled text inside the scene.
+
+### Comparing generated presenters across shots
+
+For synthetic single-presenter stills, use a clear approved frame or cast portrait.
+From the checkout in a separate environment with opencv-python-headless, run
+`python -m harness.builtin_skills.ad-review.scripts.cast_review --models MODELS cast.png take1.png take2.png`.
+Supply local OpenCV Zoo weights in MODELS, [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet)
+(`face_detection_yunet_2023mar.onnx`, MIT) and [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface)
+(`face_recognition_sface_2021dec.onnx`, Apache-2.0). Keep license notices with any copies.
+CPU only. No downloads or saved face features.
+
+Inspect the ranked images and every skip. Multiple detected faces or no face
+prevent comparison. Exit 1 means no usable score or a weak top score (cosine
+below 0.363), exit 2 signals an input or setup error. Even exit 0 requires
+visual review. A different presenter can score well. Check hair, wardrobe,
+light, pose and the product separately. Never approve a take on score alone.
 
 ### Checking a small feature
 

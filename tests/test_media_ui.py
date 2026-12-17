@@ -23,7 +23,7 @@ def test_phone_studio_history():
         page.add_style_tag(path=root / "app.css")
         page.add_script_tag(content=(root / "app.js").read_text(encoding="utf8").split("init().catch(")[0])
         page.evaluate("""([jobs, items]) => {
-          window.api = async (_, url) => url === "/api/studio" ? {jobs, targets: []} : {items};
+          window.api = async (_, url) => url === "/api/studio" ? {jobs, targets: [], photo_models: ["qwen", "ideogram"]} : {items};
           showTab("media");
         }""", [jobs, items])
         page.locator("#media-grid .thumb").wait_for()
@@ -60,4 +60,11 @@ def test_phone_studio_history():
         page.locator("#s-prompt").fill("Orbit left")
         page.locator("#s-go").click()
         assert page.evaluate("sent[1]") == dict(kind="clip", prompt="Orbit left", images=["aW1hZ2U="], to="")
+        page.locator("#studio summary").click()
+        page.locator('[data-k="photo"]').click()
+        assert page.locator("#s-photo-model").input_value() == "auto"
+        page.locator("#s-photo-model").select_option("ideogram")
+        page.locator("#s-prompt").fill("Close-up")
+        page.locator("#s-go").click()
+        assert page.evaluate("sent[2].photo_model") == "ideogram"
         browser.close()

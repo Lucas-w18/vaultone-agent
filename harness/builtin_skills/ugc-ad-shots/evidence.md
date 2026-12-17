@@ -5,6 +5,21 @@ Generations vary a lot from run to run. One good or bad ad proves nothing, so ju
 
 ## What reads as real
 
+- **Low-rate cutaways (2026-12-16).** With every other frame hidden in three
+  24 fps shots, bidirectional DIS interpolation beat simple repeats on all 72
+  missing frames by mean absolute pixel error. The bow stayed attached and
+  the muzzle stayed inside the bowl. The fast feeder close-up softened the
+  small bumps. Check the inserted frames at full size and prefer native takes.
+  The 12 fps motion meter can miss every inserted frame in a 24 fps export.
+
+- **Check the visible part of a container (2026-12-16).** A dog's nose hid the
+  back of a feeder bowl at entry. In the exposed front arc, pixels with red
+  more than 12 levels above blue dropped from 97.7% to 10.1% across the cut.
+  Tracking the partly filled bowl into both preceding views gave 10.2% then
+  10.1%, with the same two pieces near the front. This color check works for
+  brown food on this purple mat. The enlarged detail was soft. Capture a close
+  view of the same portion and check sharpness as well as the amount.
+
 - **Feeder continuity (2026-12-15).** Cutting from the dog at the ridges back to the
   bowl repeated the action. A wide bowl shot followed by a close view at the same rim
   kept the nose moving toward the trail. The bowl still lost food as the dog entered.
@@ -63,6 +78,13 @@ Generations vary a lot from run to run. One good or bad ad proves nothing, so ju
 - **Text, prices and signs in a scene:** they come out garbled.
 
 ## Continuity mistakes a viewer catches at once
+
+In nine generated scraper and glove ads, SFace ranked the original fourth
+scene first for all eight visible presenters against the first scene.
+Whole-frame color matching found six. The ninth fourth scene showed only
+a hand. The best remaining face scored 0.255 and belonged to another ad.
+A genuine pairing in a dim car scored just 0.299. Use a weak score to
+request a closer look and check the skipped frames before recasting.
 
 In a rose bear still comparison, replacing one cast photo with front and three-quarter
 portraits on one sheet gave no clear face improvement. Both kept the grey hoodie and a

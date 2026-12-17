@@ -7,6 +7,26 @@ import pytest
 
 scripts = Path(__file__).resolve().parents[1] / "harness/builtin_skills/ad-review/scripts"
 sync = runpy.run_path(str(scripts / "audit_sync.py"))
+cast = runpy.run_path(str(scripts / "cast_review.py"))
+
+
+def test_cast_review_orders_stills_and_reports_uncertain_candidates():
+    features = {"ref": 1, "dark": .299, "a": .7, "b": .7,
+                "two": "multiple faces", "bad": float("nan")}
+    result = cast["rank"]("ref", ["dark", "two", "bad", "b", "a"],
+                          features.get, lambda a, b: a * b)
+    assert [row["path"] for row in result["ranked"]] == ["b", "a", "dark"]
+    assert [row["weak"] for row in result["ranked"]] == [False, False, True]
+    assert result["skipped"] == [{"path": "two", "reason": "multiple faces"},
+                                 {"path": "bad", "reason": "invalid similarity"}]
+    json.dumps(result, allow_nan=False)
+
+
+def test_cast_review_needs_a_clear_reference_and_can_abstain():
+    feature = {"ref": 1, "none": "no face"}.get
+    with pytest.raises(ValueError, match="Reference none"):
+        cast["rank"]("none", ["ref"], feature, None)
+    assert not cast["rank"]("ref", ["none"], feature, None)["ranked"]
 
 
 def test_missing_presenter_inserts_and_successful_retry():
