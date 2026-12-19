@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import base64
 import csv
-import json
 import io
+import json
 import os
 import re
 import tempfile
@@ -20,6 +20,7 @@ import uuid
 import httpx
 
 from .. import prompting
+from ..paths import AI_DIR
 
 PLAYBOOK = ("playbook/ads.md", "playbook/loop.md")
 RESULTS = "research/results.csv"
@@ -253,6 +254,7 @@ class Studio:
 
     def _make_quick(self, job: dict) -> list[dict]:
         import importlib
+
         from .. import media, train, workflows
         from ..gpu import model_turn
         for m in (media, train, workflows):
@@ -462,6 +464,7 @@ class Studio:
 
     def _make_ad(self, job: dict) -> list[dict]:
         import importlib
+
         from .. import ads, lipsync, media, prompting, qa, workflows
         from ..gpu import model_turn
         # a fix to the video code reaches the next job without a restart (a restart kills the running one)
@@ -543,6 +546,7 @@ class Studio:
 
     def _make_train(self, job: dict) -> list[dict]:
         import importlib
+
         from .. import media, train, workflows
         from ..gpu import model_turn
         for m in (media, train, workflows):
@@ -567,6 +571,7 @@ class Studio:
 
     def _make_3d(self, job: dict) -> list[dict]:
         import importlib
+
         from .. import media, studio3d
         from ..gpu import model_turn
         for m in (media, studio3d):
@@ -668,7 +673,7 @@ def _photos(form: dict) -> list[bytes]:
 
 GAME_MODEL = os.environ.get("VAULTONE_GAME_MODEL", "stack-code")
 GODOT = os.environ.get("VAULTONE_GODOT") or os.path.join(
-    os.environ.get("VAULTONE_AI_DIR") or ("C:/ai" if os.name == "nt" else os.path.expanduser("~/ai")), "godot",
+    AI_DIR, "godot",
     "Godot_v4.8-stable_win64_console.exe" if os.name == "nt" else "godot")
 WEB_PRESET = ('[preset.0]\n\nname="Web"\nplatform="Web"\nrunnable=true\nexport_filter="all_resources"\n'
               'include_filter=""\nexclude_filter=""\nexport_path="build/index.html"\n\n[preset.0.options]\n\n'

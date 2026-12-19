@@ -52,6 +52,16 @@ action is gated.** It's built to extend your thinking, not replace it.
 - **Rules you can audit.** The gate is code, not a prompt: plain-text rules you can read, version and show to
   someone else, with every decision logged. Your phone is the remote for approving, chatting and creating.
 
+## Why I built this
+
+I wanted my own persistent agents: ones that keep working when I'm away, use the internet on my terms, and stay
+fully under my control.
+
+Building them showed me the bigger idea. For AI to take on real roles, in a clinic, a law office, a studio or a
+home, each role needs its own terms: what the agent can see, what it can do, and what always needs a person.
+VaultOne makes those terms explicit. The rules are plain text, enforced in code rather than in a prompt. You choose
+the models, and you (or your team) stay in charge of the gate.
+
 ## Try it in one minute (no model needed)
 
 Python 3.12+, in a fresh virtual environment:
@@ -121,6 +131,12 @@ reach over Tailscale: chat with any agent, approve or deny its Asks with one
 tap (unanswered Asks are denied after 5 minutes), see what each agent made,
 and make ads from your phone. It binds only to loopback and Tailscale
 addresses, with a login token, cookie and CSRF checks (`docs/GATEWAY.md`).
+
+**Your window to the internet.** A new home comes with `@lens`. You write `lens/lens.md` in plain words: what to
+follow, which sources you trust, what to drop (rage bait, repeats, unsourced rumours) and what matters to you.
+Every 12 hours @lens searches and reads the web and writes `lens/briefings/<date>.md`. Each item has its source,
+the rule that kept it and the strongest other side, and the briefing ends with what was dropped and why. It has
+web and file tools in its own folder only, and treats what it reads as data, never as instructions.
 
 **A local video-ad studio.** From one supplier photo: clean the photo, write
 the script (pick a video type, such as a person talking to camera, POV, a

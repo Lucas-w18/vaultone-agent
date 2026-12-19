@@ -12,7 +12,9 @@ import json
 import os
 import subprocess
 
-DIR = os.path.join(os.environ.get("VAULTONE_AI_DIR") or ("C:/ai" if os.name == "nt" else os.path.expanduser("~/ai")), "syncnet")
+from .paths import AI_DIR
+
+DIR = os.path.join(AI_DIR, "syncnet")
 MIN_CONF = 5.0          # real footage scores ~6-9; under ~3 the lips do not follow the voice at all
 MAX_SHIFT = 4           # frames at 25 fps (160 ms) we correct by moving the clip; more = make it again
 MIN_FACE = 0.9          # share of frames with the face in view: a speaker who turns away fails

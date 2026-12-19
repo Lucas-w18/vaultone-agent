@@ -6,7 +6,7 @@
     mode: agent                     # agent (tools, gated) | chat (no tools)
     permissions: auto               # ask: Asks go to you | auto: Asks approved, except files outside its folder | full: all Asks approved; Nevers always hold
     tools: [read_file, write_file, edit_file, list_dir, glob, grep]   # optional: only these tools
-    workspace: ~/agents-work/income                                  # optional: its own sandbox
+    workspace: income-work          # optional: its own sandbox (relative = inside the home)
     every: 1d                       # optional, with task: `harness wake` runs it on a schedule
     task: Rank the new products in research/inbox and write the top 5 to drafts/today.md.
     isolated: true                  # optional: a sealed agent (see below)
@@ -95,7 +95,9 @@ def parse(path: str) -> Agent:
             raise ValueError("memory must be a list of file names in the agent's workspace")
         a.memory = tuple(meta["memory"])
     if meta.get("workspace"):
-        a.workspace = os.path.realpath(os.path.expanduser(str(meta["workspace"])))
+        ws = os.path.expanduser(str(meta["workspace"]))
+        home = os.path.dirname(os.path.dirname(os.path.abspath(path)))
+        a.workspace = os.path.realpath(ws if os.path.isabs(ws) else os.path.join(home, ws))
     if meta.get("isolated") not in (None, False):
         if meta["isolated"] is not True:
             raise ValueError("isolated must be true or false")

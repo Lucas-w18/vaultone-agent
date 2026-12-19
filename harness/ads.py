@@ -36,8 +36,9 @@ import time
 
 import httpx
 
+from .paths import AI_DIR
+
 # Where the media tools and models live. Each path can also be set in <home>/media.json (keys below in setup()).
-AI_DIR = os.environ.get("VAULTONE_AI_DIR") or ("C:/ai" if os.name == "nt" else os.path.expanduser("~/ai"))
 MODELS_DIR = os.environ.get("VAULTONE_MODELS_DIR") or ("C:/models/owned" if os.name == "nt"
                                                        else os.path.join(AI_DIR, "models"))
 FFMPEG_GLOB = f"{AI_DIR}/ffmpeg/*/bin/ffmpeg*"
@@ -195,6 +196,11 @@ ISOLATE_PRODUCT = True                       # off in tests that count graphs
 # The reference for a candid look is that one photo; naming a "sheet" there drew panels.
 SAME_PHOTO = (" The same person or animal as in the reference photo: same face, build, hair, clothes, colours and "
               "markings, in this new moment and pose.")
+# With nobody in the ad, draw its close-ups from the first still too, so they keep the same room (without it, a
+# gym ad got a different floor in every close-up). Off by default until it wins an A/B; callers may turn it on.
+CLOSEUP_ROOM = False
+SAME_PLACE = (" The same product in the same place as in the reference photo, seen from much closer: the same surface, "
+              "the same things behind it, the same light.")
 # Each still is specified like a shot: angle and lens (the light comes from the look).
 CAMERA_SPEC = {"push in": "Medium shot, 35mm lens, the subject centred with room to move in",
                "crash zoom": "Medium-wide shot, 28mm lens, the subject in the centre",
@@ -301,7 +307,7 @@ def setup(cfg: dict | None) -> dict | None:
 def frame(photo: bytes) -> bytes:
     """Fallback still: the photo on a 1080x1920 canvas, fitted over a blurred,
     darkened copy of itself (no stretching, no black bars). PNG bytes."""
-    from PIL import Image, ImageFilter, ImageEnhance
+    from PIL import Image, ImageEnhance, ImageFilter
     im = Image.open(io.BytesIO(photo)).convert("RGB")
     bg = im.copy()
     s = max(W / bg.width, H / bg.height)
@@ -764,7 +770,9 @@ def realistic(cfg: dict) -> bool:
 def make_ad(cfg: dict, tools: dict, workspace: str, photo: bytes, lines: list[str], *, scenes=None, hooks=None,
             more_photos=(), title: str = "", price: str = "", cta: str = "Link in bio", motion: str = "",
             voice: str = "", music: str = "", clips: int | None = None, comfy=None, unload=None,
-            source: str = "", look: str = "ugc") -> dict:
+            source: str = "", look: str = "ugc", clean: bool = True) -> dict:
+    """`clean`: take supplier text and badges off the photos first. Turn it off for a plain photo: cleaning one can
+    remove real parts of the product (a clear lid on an iced latte vanished from every scene)."""
     from . import lipsync, media, prompting, qa, workflows
     from .hardlines import check
     style = prompting.look(look)
@@ -783,8 +791,8 @@ def make_ad(cfg: dict, tools: dict, workspace: str, photo: bytes, lines: list[st
     if os.path.isfile(FONT):
         shutil.copy(FONT, os.path.join(work, "fonts"))
 
-    from .live import stage
     from .claims import check as check_claims
+    from .live import stage
     claims = check_claims([*lines, *(hooks or [])], [title, *scenes])   # in the ad's record, for the reviewer
     stage(work, "Writing the voice-over")
     (unload or media.unload_llms)()                  # the voice model wants the GPU too
@@ -824,7 +832,12 @@ def make_ad(cfg: dict, tools: dict, workspace: str, photo: bytes, lines: list[st
     try:
         photos = [media.as_png(p) for p in [photo] + list(more_photos)[:2]]
         desc = ""
-        if ideo:                                     # strip supplier text first
+        if ideo and not clean:
+            c.stop()
+            desc = qa.describe(photos[0])
+            qa.unload()
+            c.start()
+        elif ideo:                                   # strip supplier text first
             stage(work, "Cleaning text and badges off the product photo")
             raw = list(photos)
             for j, png in enumerate(photos):
@@ -871,12 +884,13 @@ def make_ad(cfg: dict, tools: dict, workspace: str, photo: bytes, lines: list[st
                 shot = " ".join(x for x in (frames_[i], shows[i]) if x)
                 # no sheet: shot 1's first still is the anchor, and a redrawn shot 1 keeps it too
                 # a hands-only close-up or POV never gets the sheet: it pulls the whole person into frame
-                same = SAME if anchor and (sheet or i or avoid) and keys[i] not in ("macro", "pov") else ""
+                close = keys[i] in ("macro", "pov")
+                same = SAME if anchor and (sheet or i or avoid) and (not close or CLOSEUP_ROOM and not who) else ""
                 # FRAMING already says it for the moves that need a particular still
                 cam = FRAMING.get(keys[i]) if not talks[i] and keys[i] in FRAMING else CAMERA_SPEC[keys[i]] + ". "
                 if candid:                            # a caption of a real photo: rules here made stock photos
                     look = (prompting.candid(look_name, keys[i], frames_[i], shows[i], noun, talks[i])
-                            + (SAME_PHOTO if same else "") + avoid)
+                            + ((SAME_PLACE if close else SAME_PHOTO) if same else "") + avoid)
                 else:
                     look = cam + SCENE_RULES + (f"The product is exactly this: {desc} " if desc else "") + shot + (
                         PRESENTER if talks[i] else AWAY if prompting.subject(frames_[i])[0] != "the subject" else ""
@@ -1289,7 +1303,7 @@ def make_ad(cfg: dict, tools: dict, workspace: str, photo: bytes, lines: list[st
         poster_rel = f"media/{name}-ad{tag}.jpg"
         poster(tools["ffmpeg"], work, out_abs, os.path.join(workspace, poster_rel), at=min(0.8, sp[0][1]))
         media.write_meta(workspace, out_rel, {
-            "tool": "make_ad", "lines": v, "scenes": [f"{s}  [{m}]" for s, m in shots], "title": title,
+            "tool": "make_ad", "lines": v, "spans": sp, "scenes": [f"{s}  [{m}]" for s, m in shots], "title": title,
             "price": price, "cta": cta, "voice": voice or (VOICE if tools.get("qwen_tts") else "af_heart"),
             "music": (music or MUSIC) if bed else "none", "source": source, "clips": len(L),
             "seconds": round(end, 1), "pipeline": pipeline, "look": look, "qa": checks, "unresolved": unresolved,
