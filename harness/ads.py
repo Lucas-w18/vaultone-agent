@@ -784,6 +784,8 @@ def make_ad(cfg: dict, tools: dict, workspace: str, photo: bytes, lines: list[st
         shutil.copy(FONT, os.path.join(work, "fonts"))
 
     from .live import stage
+    from .claims import check as check_claims
+    claims = check_claims([*lines, *(hooks or [])], [title, *scenes])   # in the ad's record, for the reviewer
     stage(work, "Writing the voice-over")
     (unload or media.unload_llms)()                  # the voice model wants the GPU too
     spans = [speak(tools, v, os.path.join(work, f"voice{k + 1}.wav"), voice) for k, v in enumerate(variants)]
@@ -1291,9 +1293,9 @@ def make_ad(cfg: dict, tools: dict, workspace: str, photo: bytes, lines: list[st
             "price": price, "cta": cta, "voice": voice or (VOICE if tools.get("qwen_tts") else "af_heart"),
             "music": (music or MUSIC) if bed else "none", "source": source, "clips": len(L),
             "seconds": round(end, 1), "pipeline": pipeline, "look": look, "qa": checks, "unresolved": unresolved,
-            **({"lipsync": lips[k]} if lips[k] else {}), **({"variant_of": f"media/{name}-ad.mp4"} if k else {})})
+            "claims": claims, **({"lipsync": lips[k]} if lips[k] else {}), **({"variant_of": f"media/{name}-ad.mp4"} if k else {})})
         results.append({"video": out_rel, "poster": poster_rel, "seconds": round(end, 1), "hook": v[0],
                         **({"lipsync": lips[k]} if lips[k] else {})})
     stage(work, "Done")
     return {**results[0], "clips": n, "pipeline": pipeline, "variants": results, "qa": checks,
-            "unresolved": unresolved}
+            "unresolved": unresolved, "claims": claims}

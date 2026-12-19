@@ -175,6 +175,7 @@ class Project:
                    memory_dir=self.home, state_path=self.state_path,
                    allowed_tools=agent.tools if agent is not None else None,
                    web=True, sessions_home=self.home, mcp=mcp_hub(self.home), skill_home=self.home,
+                   agent_name=agent.name if agent is not None else "",
                    hooks=load_hooks(self.home), sandbox=load_sandbox(self.home), browser=browser_available(),
                    media=(m := media_config(self.home)), ads=ads_setup(m),
                    delegate_fn=self._delegate(approve) if depth == 0 else None)

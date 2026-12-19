@@ -43,6 +43,22 @@ def _ssh(cfg: dict) -> list[str]:
 NO_WS = "__vaultone_no_workspace__"
 
 
+def closed(cfg: dict, folders: list[str]) -> list[str]:
+    """The folders the sandbox account cannot open (one SSH call). Unreachable sandbox = all of them."""
+    folders = [f for f in dict.fromkeys(folders) if f and os.path.isdir(f)]
+    if not folders:
+        return []
+    script = "".join(f"cd '{f.replace(chr(92), '/')}' 2>/dev/null || echo 'CLOSED {f}'\n" for f in folders)
+    try:
+        p = subprocess.run(_ssh(cfg) + [f"& '{cfg['bash']}' -s"], input=script, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=30)
+    except subprocess.TimeoutExpired:
+        return folders
+    if p.returncode == 255:
+        return folders
+    return [line[7:] for line in (p.stdout or "").splitlines() if line.startswith("CLOSED ")]
+
+
 def run(cfg: dict, workspace: str, command: str, timeout: int) -> str:
     """Run one command as the sandbox account. The script goes on stdin, so no
     quoting survives two shells badly."""

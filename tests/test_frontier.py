@@ -384,6 +384,27 @@ def test_sandbox_runs_over_ssh_and_fails_closed(tmp_path, monkeypatch):
     assert d.execute(ToolCall("bash", {"command": "ls"})).content.startswith("[sandbox cannot open the workspace")
 
 
+
+def test_sandbox_names_the_folders_it_cannot_open(tmp_path, monkeypatch):
+    from harness import sandbox
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir(), b.mkdir()
+    cfg = {"user": "vaultone-agent", "key": "k", "known_hosts": "kh", "bash": "bash"}
+    seen = {}
+
+    class P:
+        def __init__(self, rc, out="", err=""):
+            self.returncode, self.stdout, self.stderr = rc, out, err
+
+    def fake(cmd, input=None, **kw):
+        seen["input"] = input
+        return P(1, f"CLOSED {b}\n")
+    monkeypatch.setattr(sandbox.subprocess, "run", fake)
+    assert sandbox.closed(cfg, [str(a), str(b), str(tmp_path / "missing")]) == [str(b)]
+    assert seen["input"].count("cd '") == 2                       # missing folders are not asked about
+    monkeypatch.setattr(sandbox.subprocess, "run", lambda *x, **k: P(255, err="refused"))
+    assert sandbox.closed(cfg, [str(a)]) == [str(a)]               # unreachable: nothing is open
+
 # ── browser ─────────────────────────────────────────────────────────────────
 def _site(tmp_path):
     import functools, http.server, threading

@@ -140,13 +140,16 @@ MEDIA_SPECS = [
                                            "the background is removed. The .glb opens in Blender, game engines, "
                                            "3D viewers and marketplaces. Saved under media/.",
      "parameters": _o({"image": {"type": "string", "description": "path in the workspace or an http(s) URL"},
-                       "seed": {"type": "integer"}}, ["image"])},
+                       "seed": {"type": "integer"},
+                       "rig": {"type": "string", "enum": ["none", "spine"],
+                               "description": "Optional spine adds a separate bendable GLB for one upright soft prop. "
+                                              "No limb joints. Leave off for rigid products."}}, ["image"])},
     {"name": "generate_image", "description": "Make an image on this PC (local diffusion model, nothing leaves the "
                                               "machine). Describe the picture in detail: subject, setting, style, "
                                               "lighting, camera. style 'fast' = Z-Image Turbo (photoreal, seconds); "
                                               "'uncensored' = Chroma (no content filter, slower). product = the name "
-                                              "of a product trained with train_product: the picture shows that exact "
-                                              "product (write its name in the prompt too). Saved under media/.",
+                                              "of a product trained with train_product. Use fast style and describe "
+                                              "the item. Check details against the source photos. Saved under media/.",
      "parameters": _o({"prompt": {"type": "string"}, "style": {"type": "string", "enum": ["fast", "uncensored"]},
                        "width": {"type": "integer"}, "height": {"type": "integer"},
                        "product": {"type": "string"}}, ["prompt"])},
@@ -157,8 +160,8 @@ MEDIA_SPECS = [
      "parameters": _o({"tags": {"type": "string"}, "seconds": {"type": "number"}, "lyrics": {"type": "string"},
                        "bpm": {"type": "integer"}}, ["tags"])},
     {"name": "train_product", "description": "Teach the image model one product, person or place from 8-30 photos "
-                                             "(file paths, image links, or one store/supplier page link), so "
-                                             "generate_image(product=name) shows exactly it. About 30-60 minutes on "
+                                             "(file paths, image links, or one store/supplier page link). Use one "
+                                             "variant. Test with generate_image(product=name). About 30-60 minutes on "
                                              "this PC; the GPU is busy meanwhile.",
      "parameters": _o({"name": {"type": "string", "description": "short name, also the prompt's trigger word"},
                        "photos": {"type": "array", "items": {"type": "string"}},
@@ -226,7 +229,6 @@ MEDIA_SPECS = [
 ]
 EXTRA_SPECS += BROWSER_SPECS + MEDIA_SPECS
 WEB_TOOLS = ("web_search", "web_fetch")
-BROWSER_TOOLS = ("browse", "browser_act")
 MEMORY_FILES = {"memory": "MEMORY.md", "user": "USER.md"}
 MEMORY_MAX_CHARS = 20_000
 
@@ -277,6 +279,7 @@ class Dispatcher:
     delegate_fn: Callable | None = None                 # offer delegate(agent, task) -> final answer
     mcp: object | None = None                           # harness.mcp.Hub: offer its mcp__* tools
     skill_home: str | None = None                       # offer skill_write into <home>/learned-skills
+    agent_name: str = ""                                # the agent whose tools these are
     hooks: dict = field(default_factory=dict)           # harness.hooks (hooks.json), run after the gate
     sandbox: dict | None = None                         # harness.sandbox: run bash as the agent account
     browser: bool = False                               # offer browse / browser_act (needs playwright)
@@ -294,7 +297,8 @@ class Dispatcher:
     def specs(self) -> list[dict]:
         have = {"web_search": self.web, "web_fetch": self.web, "search_sessions": bool(self.sessions_home),
                 "todo_write": True, "repo_map": True, "delegate": self.delegate_fn is not None,
-                "skill_write": bool(self.skill_home), "browse": self.browser, "browser_act": self.browser,
+                "skill_write": bool(self.skill_home),
+                "browse": self.browser, "browser_act": self.browser,
                 "generate_image": self.media is not None, "generate_video": self.media is not None,
                 "generate_3d": self.media is not None, "train_product": self.media is not None,
                 "generate_music": self.media is not None,
@@ -574,12 +578,31 @@ class Dispatcher:
         return (f"trained '{train.name_of(name)}' on {len(data)} photos ({lora}); use generate_image(product="
                 f"'{train.name_of(name)}', prompt=...) and say what it is in the prompt")
 
-    def _t_generate_3d(self, image, seed=None):
+    def _t_generate_3d(self, image, seed=None, rig="none"):
         from . import media, studio3d
         png = media.as_png(self._photo(image))
         g = lambda c: studio3d.graph(c, c.upload(png, "object.png"), seed)  # noqa: E731
         saved = media.generate(self.media, self.workspace, g, f"3d model from {image}",
                                meta={"tool": "generate_3d", "image": image})
+        if rig == "spine":
+            from pathlib import Path
+
+            from .rig import spine
+            root = Path(self.workspace)
+            models = [rel for rel in saved if rel.lower().endswith(".glb")]
+            if not models:
+                raise RuntimeError("cannot rig without a GLB, saved " + ", ".join(saved))
+            source = max(models, key=lambda rel: (root / rel).stat().st_size)
+            output = source[:-4] + "-spine.glb"
+            try:
+                if (root / output).with_suffix(".json").exists():
+                    raise FileExistsError("rig metadata already exists")
+                spine(root / source, root / output)
+            except Exception as exc:
+                raise RuntimeError(f"saved {source}, spine rig failed: {exc}") from exc
+            media.write_meta(self.workspace, output, {"tool": "generate_3d", "image": image,
+                                                      "source": source, "rig": rig})
+            return f"saved {', '.join(saved)} and {output} (three-joint spine, check deformation before use)"
         return "saved " + ", ".join(saved) + " (the largest .glb is the textured model)"
 
     def _t_generate_video(self, prompt, seconds=5, image=None, look=None, vertical=False):

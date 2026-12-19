@@ -85,10 +85,26 @@ def cmd_serve(args) -> int:
         txt = open(gi, encoding="utf-8").read() if os.path.isfile(gi) else ""
         if "gateway_token" not in txt:
             con.print(f"[yellow]warning: your home is a git repo; add `gateway_token` to {gi}[/]")
+    _check_sandbox(project, con)
     sch = _start_scheduled_agents(project, con)
     from .gateway.server import serve
     return serve(project, args.port, binds, names, out=lambda m: con.print(m, markup=False, highlight=False),
                  scheduler=sch)
+
+
+def _check_sandbox(project, con) -> None:
+    """With the OS sandbox on, name the agents whose folder it can't open: their bash would fail."""
+    from . import sandbox
+    cfg = sandbox.load(project.home)
+    if not cfg:
+        return
+    agents = [a for a in project.agents()[0].values() if a.workspace and not a.isolated and a.mode == "agent"
+              and (a.tools is None or "bash" in a.tools)]
+    shut = set(sandbox.closed(cfg, [project.workspace] + [a.workspace for a in agents]))
+    names = [a.name for a in agents if a.workspace in shut] + (["default"] if project.workspace in shut else [])
+    if names:
+        con.print(f"[yellow]sandbox: {', '.join(names)} can't run commands in their folder yet. Run "
+                  "scripts/sandbox-setup.ps1 again (it grants every agent's folder).[/]")
 
 
 def _start_scheduled_agents(project, con):
@@ -161,6 +177,7 @@ def cmd_wake(args) -> int:
     path = args.schedule or os.path.join(project.home, "schedule.yaml")
     for w in project.agents()[1]:
         con.print(f"[yellow]skipped {w}[/]")
+    _check_sandbox(project, con)
     jobs = load_prompt_jobs(project, path)
     if not jobs:
         con.print(f"[red]nothing to run:[/] no {path} and no agent with every/task in {project.home}/agents")

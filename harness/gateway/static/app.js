@@ -772,6 +772,7 @@ async function studioDraft(b) {
     $("s-scenes").value = d.scenes.join("\n"); $("s-voice").value = d.voice; $("s-music").value = d.music;
     $("s-caption").value = d.caption; $("s-tags").value = d.hashtags.map((t) => t.startsWith("#") ? t : "#" + t).join(" ");
     toast((d.style ? `Drafted as: ${d.style}. ` : "Drafted. ") + "Change anything you like, then Make video.");
+    if (d.claims && d.claims.length) alert("Check before you make it:\n\n" + d.claims.join("\n\n"));
   } finally { b.disabled = false; b.textContent = "✨ Write it for me"; }
 }
 const KINDS = {
