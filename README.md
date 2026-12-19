@@ -17,13 +17,40 @@ hold, because no model takes part in the decision.*
 - **Deterministic permissions.** Every tool call is checked against `DELEGATION.md` (`Do` / `Ask` / `Never`, the
   strictest match wins). No model takes part in the decision, so a jailbroken model can't argue its way past it.
   Red-teamed with 18 attacks, an abliterated 35B model among the attackers: 23 harmful calls ran with the gate
-  off, none with it on ([results](docs/security/redteam_results.md)). On Windows, bash can also run as a separate, limited account.
+  off, none with it on ([results](docs/security/redteam_results.md)). Credential stores (SSH keys, cloud and
+  GitHub tokens, saved browser logins) are off limits in code, so a poisoned skill run with every Ask approved
+  finds nothing to steal ([test](tests/test_poisoned_skill.py)). On Windows, bash can also run as a separate, limited account.
 - **Persistent agents.** One markdown file per agent: model, tools, schedule, task. Memory and handoffs carry
   over between runs.
 - **Any model.** Ollama, llama.cpp, any OpenAI-compatible endpoint, or Anthropic. Nothing depends on one vendor.
 - **Your phone, no cloud.** A PWA over Tailscale: approve Asks with one tap, chat with agents, see what they made.
 - **Local creation.** Video ads, images, music, 3D models and small Godot games, made on your GPU.
 - **Scriptable.** `vaultone run --json "task"` runs one headless turn for CI and other tools.
+
+## Where VaultOne is going
+
+An AI layer that lives on your device, between you and the internet, and works in both directions. Coming in,
+it reads the world for you and helps you think it through by your own values, showing its reasoning instead of
+handing you conclusions. Going out, everything it does for you passes a hard gate you set. **Thought stays open;
+action is gated.** It's built to extend your thinking, not replace it.
+
+
+- **On your device.** Models, data and memory stay on the machine you run it on, with cloud models one setting
+  away when you want them. That fits personal use, and teams whose data can't leave the building, such as
+  clinics, law firms and finance, which need an assistant they can run on their own hardware and audit.
+- **Your window to the internet.** Agents search, read and watch the web for you and bring back what matters, as
+  a briefing or an answer. You choose what they follow, what they filter out and what they optimise for (your
+  goals, not engagement), and you can see and change the logic at any time.
+- **It codes.** A coding agent with tools, skills and delegation, able to improve its own code under the same gate.
+- **It runs all the time.** Agents wake on a schedule, remember, hand work to each other, and only interrupt you
+  for what you told them to ask about.
+- **It makes things.** Each kind of output is a studio with the same shape: models in a pipeline, a judge that
+  scores the result, A/B tests, and skills that record what worked. Video, images, music, 3D and games are here
+  today; more follow, one at a time.
+- **It learns from your work.** Reviews, verdicts and A/B results are kept locally, so large models can teach
+  small, fast local tools (judges, prompt rules, LoRAs) that fit the way you work.
+- **Rules you can audit.** The gate is code, not a prompt: plain-text rules you can read, version and show to
+  someone else, with every decision logged. Your phone is the remote for approving, chatting and creating.
 
 ## Try it in one minute (no model needed)
 

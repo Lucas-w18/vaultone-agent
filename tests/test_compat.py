@@ -140,6 +140,17 @@ def gated(tmp_path):
     return d
 
 
+def test_ad_edit_and_companion_skills_load_without_extra_permissions(gated):
+    gated.skills = discover([(str(REPO / "harness" / "builtin_skills"), True)])
+    for name in ("ad-edit", "ugc-ad-shots", "ad-review"):
+        assert f"- {name}:" in gated.skills.index()
+        result = gated.execute(ToolCall("load_skill", {"name": name}))
+        assert not result.is_error and gated.skills.get(name).body in result.content
+    evidence = gated.execute(ToolCall("load_skill", {"name": "ugc-ad-shots", "file": "evidence.md"}))
+    assert not evidence.is_error and evidence.content.strip()
+    assert not gated.preapproved
+
+
 def test_allowed_tools_preapprove_ask_only_for_trusted(gated):
     d = gated
     assert d.execute(ToolCall("bash", {"command": "git status"})).decision == "ask-denied"

@@ -19,7 +19,7 @@ time. The page can be closed while a job runs.
 | Music | Genre, instruments, duration and optional lyrics | A local audio track |
 | Ad | Product photos or link and a script | Edited ad variants |
 | 3D | Product reference | A GLB model to inspect from every angle |
-| Teach | 8?30 photos of the same item | A product adapter to test in Image |
+| Teach | 8–30 photos of the same item | A product adapter to test in Image |
 | Game | Game idea and controls | A Godot project with a browser build when checks pass |
 
 Start with **Product photo** and a reference showing just one copy of the item.
@@ -27,12 +27,71 @@ Start with **Product photo** and a reference showing just one copy of the item.
 close-up” for Ideogram or “wide shot” for Qwen. Wide framing takes priority.
 You can select either available model directly. Gallery details show which one ran.
 
+Check the exact weights before using images in ads. The original
+[Ideogram 4 agreement](https://huggingface.co/ideogram-ai/ideogram-4-fp8/blob/main/LICENSE.md)
+requires separate commercial permission. The [4.6 Dev agreement, sections 1 and 2](https://ideogram.ai/legal/ideogram-4-6-non-commercial-model-agreement/)
+allows qualifying commercial use below US$1 million in gross revenue including
+affiliates over the last 12 completed calendar months. Keep eligibility records.
+Check employer and client coverage, the exception for delivering finished
+outputs and the separate restrictions on model services before enabling it.
+
 Inspect the product against the original, especially lettering,
 contact shadows and scale. Open a good image in Gallery, choose **Animate**, and describe
 one camera move. This fills in the Clip form without queuing a render until you press
 **Make clip**. Save to the same workspace to keep the shots together. Product photo and
 Clip share a single reference picker separate from the ad photos. New settings and clips
 are AI drafts. Review before using them and enable disclosure when posting.
+
+## Test product training without replacing a taught product
+
+Use photos of a single variant from different angles. Count original views
+separately from crops. Avoid mirroring labels and ribbon lettering. Check for
+other products, boxes and overlaid text before training.
+
+From a checkout with the local Musubi and ComfyUI models installed, compare
+one shared description with reviewed captions on the same photos.
+
+```sh
+python scripts/train_trial.py runs/shared photos teapot --subject "blue ceramic teapot"
+python scripts/train_trial.py runs/reviewed photos teapot --captions captions
+```
+
+Use a fresh output directory for each run. For `photos/front.jpg`, write
+`captions/front.txt` as one UTF-8 line such as `teapot, blue ceramic teapot on
+a wooden table, handle on the left`. Every caption starts with the normalized
+trigger word and a comma. The script checks the inputs before taking a GPU
+turn. It saves `comfy-100.safetensors`, `comfy-200.safetensors` and
+`comfy-300.safetensors` in each run directory. Add `--steps 400` for one more
+checkpoint. The trial leaves the installed adapters alone.
+
+To compare, point a separate ComfyUI test configuration at one run directory
+as a LoRA search path. Use Z-Image Turbo with the same prompt including the
+trigger, seed, dimensions and sampler for each checkpoint and a plain control.
+Compare captions at the same step and strength. Then vary strength alone.
+Check shape, markings, missing or invented features and the requested scene
+against the source photos before using a result in an ad.
+
+### Compare a taught product across ad shots
+
+From a checkout, keep the original ad JSON and its sibling `ad-work` directory
+together. Choose the shot numbers where the product is visible on its own.
+For example, to review the second and fourth shots of a UGC ad, run
+
+```sh
+python scripts/product_stills.py media/demo-ad.json runs/check teapot --shots 2 4 --seed 42
+```
+
+The new directory contains a plan, full-size PNGs and `comparison.png`.
+Each row shows the saved ad still, plain Z-Image and Z-Image with the
+installed product LoRA. Both new images use the same trigger word, shot
+description and seed. The seed advances by original shot number. The two
+new images have no photo or cast reference. Use the original as a visual
+baseline and the plain column to isolate the effect of the LoRA.
+
+Use a candid photo style (UGC, documentary, cinematic or film). Talking shots
+are excluded. Inspect lettering at full size and compare adjacent shots for
+changes in scale, shape and setting. This review leaves the original ad
+and automatic scene generation unchanged.
 
 ## How it fits together
 
@@ -199,6 +258,99 @@ The second command estimates motion in both directions and blends the two warped
 Both repeat the last frame once to preserve duration. Inspect moving edges and small
 features before using the chosen AVI as a shot in the spot plan. Use native 24 fps
 footage when available. Never interpolate across cuts or through captions.
+
+### Bendable props
+
+Ask the agent to call `generate_3d(image="prop.png", rig="spine")` for a single
+upright soft prop. The default `none` keeps the normal static exports. The
+optional CPU step adds a separate `-spine.glb` beside the largest GLB, with
+three joints and blended weights. No extra models or Blender installation.
+
+In Godot or Blender rotate Middle slightly and check the silhouette, texture
+and base contact. The joints run vertically through the bounding box. All
+parts at the same height bend together, including any stray background
+geometry. Use a clean single-object photo. This rig has no limb detection
+or animation clips. Keep rigid products static and move the camera.
+
+### Review limb placement
+
+For a character with a known skeleton, export a trusted, self-contained
+GLB in its upright bind pose. Use Y up and X positive toward the character's
+left. Mark the joints independently in the same world coordinates. With
+NumPy and trimesh installed, run either comparison offline on the CPU.
+
+```sh
+python scripts/limb_review.py body.glb marks.json
+python scripts/limb_review.py body.glb marks.json --candidate joints.json
+```
+
+Both JSON inputs map `arm_L`, `arm_R`, `leg_L` and `leg_R` to three XYZ
+points each. Use shoulder, elbow, wrist for arms and hip, knee, ankle for
+legs. For example, one entry could be
+`"arm_L": [[0.15, 1.4, 0], [0.45, 1.2, 0], [0.7, 1, 0.1]]`.
+Mark all four chains. Omit undetected chains in the candidate file.
+
+The default estimates joints from mesh sections and body proportions.
+Use a single figure in an A or T pose with clear gaps between limbs.
+Bent arms, clothing and props can distort the sections or hide a limb.
+The tool prints predictions and 3D errors as fractions of mesh height.
+Missing chains count as three misses against the 5% review threshold
+and are excluded from the mean. Inspect each side and depth by eye.
+This check leaves the mesh and skin weights untouched.
+
+### Check product colour
+
+Compare a tightly framed RGB photo with the two coloured GLBs from
+`generate_3d`. Skip the coarse shape preview. Use trusted local exports
+and an environment with NumPy, Pillow and trimesh.
+
+```sh
+python scripts/mesh_color.py photo.png painted.glb textured.glb
+```
+
+The tool reverses ComfyUI PaintMesh's linear encoding and reads the
+embedded base colour PNG at mesh vertices before lighting. It reports
+median RGB, median HSV saturation and the fraction of samples whose
+strongest and weakest channels differ by more than 50 on a 0–255 scale.
+Photo counts include background pixels. Mesh counts depend on vertex
+density and UV seams. Compare broad colour changes and inspect the
+actual surfaces by eye.
+
+If both exports look grey, check the masked input in ComfyUI first.
+If that still has strong colour, inspect texture generation before
+adjusting the viewer. If only the textured GLB loses colour, check
+the bake and base colour map. If both exports measure correctly,
+review the material, lighting and viewer settings.
+
+### Review a photo on the visible mesh
+
+Use a front photo and a matching grayscale mask (white product, black
+background). In the turntable environment below, run this from the repo
+root with a trusted, self-contained textured GLB. FFmpeg is optional here.
+
+```sh
+python scripts/project_color.py textured.glb front.png mask.png NEW_DIR --elevation 0
+```
+
+The camera looks from positive Z. Set elevation in degrees above that
+view. The script fits the mask's bounding box to the front silhouette,
+scaling width and height independently. Check the alignment of small
+features in `reference.png` and `base-000.png` before interpreting colour.
+The fit can stretch details if the camera or shape differs from the photo.
+
+The script takes the shared GPU lock and saves six views without scene
+lighting. Compare each `base` PNG with its `projected` counterpart. In
+the coverage maps, white means a photo sample passed the mask and depth
+checks, grey means the original texture remains and black is background.
+The boundary measurement compares mean absolute RGB channel differences
+on the same neighbouring pixel pairs before and after projection (0–255).
+Inspect both sides at 30 and 60 degrees for abrupt changes in colour,
+stretched print and shadows carried over from the photo.
+
+The front view reuses the source pixels. A close match there only checks
+the projection. Thin surfaces and holes can expose the wrong side.
+Treat all unseen surfaces as unverified. This review leaves the GLB and
+generation settings unchanged.
 
 ### Product turntables
 

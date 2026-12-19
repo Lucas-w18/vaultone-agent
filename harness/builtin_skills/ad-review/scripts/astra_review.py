@@ -1,6 +1,6 @@
 """Second opinion on a finished ad from GPT-6.3 Astra through the owner's Codex login (codex exec).
 
-    python astra_review.py VIDEO.mp4 [OUT.md] [--fps 3]
+    python astra_review.py VIDEO.mp4 [OUT.md] [--fps 3] [--no-record]
 
 Sends every frame at --fps (360 px wide, in order) and asks for each AI tell with its frame numbers and a 1-10
 realism score. Calibrated 2026-12-14: the live paw balm ad (a fused paw-hand, a changed dog, 12 of 18 s frozen)
@@ -20,6 +20,18 @@ ASK = ("These are all the frames of a vertical TikTok product ad, {fps} frames p
        "changing, faces changing, places or people changing between shots, and shots that are frozen like a photo "
        "(no movement for a second or more), with the frame numbers. Then say in one line whether a real buyer "
        "would believe this was filmed on a phone, and give a 1-10 realism score.")
+
+
+def _record(video: str, text: str, frames_dir: str, fps: float) -> None:
+    """Keep the review, with the frames its numbers refer to, in the home's reviews/ (the judge's training set)."""
+    try:
+        from harness import reviews
+        from harness.instructions import vaultone_home
+    except ImportError:
+        return
+    row = reviews.record(vaultone_home(), video, "astra", text, frames_dir=frames_dir, fps=fps, source="astra_review.py")
+    print(f"[kept as review data: reviews/{row['ad']}.jsonl, score {row['score']}, {len(row['tells'])} tells]",
+          file=sys.stderr)
 
 
 def main() -> int:
@@ -43,7 +55,9 @@ def main() -> int:
             cmd += ["-i", f]
         p = subprocess.run(cmd + ["--", ASK.format(fps=f"{fps:g}")], capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=900)
-    text = p.stdout.split("\ncodex\n", 1)[-1].split("\ntokens used", 1)[0].strip() or p.stderr[-800:]
+        text = p.stdout.split("\ncodex\n", 1)[-1].split("\ntokens used", 1)[0].strip() or p.stderr[-800:]
+        if p.returncode == 0 and "--no-record" not in sys.argv:
+            _record(video, text, d, fps)
     if out:
         open(out, "w", encoding="utf-8").write(text + "\n")
     print(text)

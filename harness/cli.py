@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import sys
 
@@ -85,10 +86,26 @@ def cmd_serve(args) -> int:
         txt = open(gi, encoding="utf-8").read() if os.path.isfile(gi) else ""
         if "gateway_token" not in txt:
             con.print(f"[yellow]warning: your home is a git repo; add `gateway_token` to {gi}[/]")
+    _check_sandbox(project, con)
     sch = _start_scheduled_agents(project, con)
     from .gateway.server import serve
     return serve(project, args.port, binds, names, out=lambda m: con.print(m, markup=False, highlight=False),
                  scheduler=sch)
+
+
+def _check_sandbox(project, con) -> None:
+    """With the OS sandbox on, name the agents whose folder it can't open: their bash would fail."""
+    from . import sandbox
+    cfg = sandbox.load(project.home)
+    if not cfg:
+        return
+    agents = [a for a in project.agents()[0].values() if a.workspace and not a.isolated and a.mode == "agent"
+              and (a.tools is None or "bash" in a.tools)]
+    shut = set(sandbox.closed(cfg, [project.workspace] + [a.workspace for a in agents]))
+    names = [a.name for a in agents if a.workspace in shut] + (["default"] if project.workspace in shut else [])
+    if names:
+        con.print(f"[yellow]sandbox: {', '.join(names)} can't run commands in their folder yet. Run "
+                  "scripts/sandbox-setup.ps1 again (it grants every agent's folder).[/]")
 
 
 def _start_scheduled_agents(project, con):
@@ -153,6 +170,40 @@ def cmd_run(args) -> int:
     return 0 if res.stop_reason != "error" else 1
 
 
+def cmd_connect(args) -> int:
+    """Facebook: App ID, App Secret and a user token from the Graph API Explorer, typed into hidden
+    prompts; saves a Page token that does not expire to <home>/.env (agents can't read it)."""
+    import getpass
+
+    import httpx
+
+    from . import posting
+    from .instructions import vaultone_home
+    from .setup import save_key
+    home = os.path.realpath(os.path.expanduser(args.home or vaultone_home()))
+    print("From developers.facebook.com: your app's App ID and App Secret (App settings > Basic), and a User\n"
+          "token from the Graph API Explorer with " + ", ".join(posting.PERMISSIONS) + ".\n"
+          "Nothing you paste is shown or logged.")
+    app_id = input("App ID: ").strip()
+    secret, token = getpass.getpass("App Secret: ").strip(), getpass.getpass("User token: ").strip()
+    try:
+        with httpx.Client(timeout=30) as http:
+            pages = posting.connect_facebook(app_id, secret, token, http)
+    except (RuntimeError, httpx.HTTPError) as e:
+        print(f"not connected: {e}", file=sys.stderr)
+        return 1
+    page = pages[0]
+    if len(pages) > 1:
+        for i, p in enumerate(pages, 1):
+            print(f"  {i}. {p['name']}")
+        page = pages[int(input("Which Page? ").strip() or 1) - 1]
+    save_key(home, "FB_PAGE_ID", page["id"])
+    save_key(home, "FB_PAGE_TOKEN", page["token"])
+    print(f"Connected to {page['name']}. Restart the gateway; agents with queue_post can now draft posts\n"
+          "for it, and each one waits in the app until you tap Post.")
+    return 0
+
+
 def cmd_wake(args) -> int:
     from .app import Project
     from .scheduler import Scheduler, SchedulerBusy, load_prompt_jobs
@@ -161,6 +212,7 @@ def cmd_wake(args) -> int:
     path = args.schedule or os.path.join(project.home, "schedule.yaml")
     for w in project.agents()[1]:
         con.print(f"[yellow]skipped {w}[/]")
+    _check_sandbox(project, con)
     jobs = load_prompt_jobs(project, path)
     if not jobs:
         con.print(f"[red]nothing to run:[/] no {path} and no agent with every/task in {project.home}/agents")
@@ -226,6 +278,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--json", action="store_true", help="print {text, stop_reason, reason, model, workspace}")
     r.add_argument("--yes", action="store_true", help="approve every Ask rule (Never still refused)")
     r.add_argument("--step-cap", type=int, default=40)
+    if importlib.util.find_spec("harness.posting"):      # private posting layer, not in the public engine
+        cn = sub.add_parser("connect", help="connect a social account for posts you approve: connect facebook")
+        cn.add_argument("platform", choices=["facebook"])
     w = sub.add_parser("wake", help="persistent agent: run the prompt jobs in <home>/schedule.yaml forever")
     w.add_argument("--schedule", help="schedule file (default: <home>/schedule.yaml)")
     w.add_argument("--once", action="store_true", help="run whatever is due now, then exit")
@@ -252,6 +307,8 @@ def main(argv: list[str] | None = None) -> int:
             return su.permissions(home, args.rest)
         return su.setup(home, {k: getattr(args, k) for k in ("provider", "model", "base_url", "key_env", "api_key",
                                                               "permissions", "about", "style", "folder", "yes")})
+    if args.cmd == "connect":
+        return cmd_connect(args)
     if args.cmd == "models":
         return cmd_models(args)
     if args.cmd == "serve":

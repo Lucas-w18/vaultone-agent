@@ -13,3 +13,4 @@ tests/fixtures/external/
 *.egg-info/
 build/
 redteam_run.log
+/CODEX_REPORT.md

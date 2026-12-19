@@ -206,7 +206,6 @@ LOOKS = {
         "mic": "",
         "real": False},
 }
-LOOK = LOOKS["ugc"]["motion"]
 # effects the video models draw as goo, ooze or magic glow
 EFFECTS = re.compile(r"\b(melt|glow|ooz|drip|bubbl|steam|spark|dissolv|liquef|smok)\w*", re.I)
 REAL_PHYSICS = (" Real physics only: nothing oozes, drips or flows out of the product, nothing glows, and every "

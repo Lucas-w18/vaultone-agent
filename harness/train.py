@@ -1,8 +1,8 @@
 """Teach the image model one product (or person, or place) on this PC: 8-30 photos in, a LoRA out.
 
 Musubi Tuner (kohya-ss, Apache-2.0) trains Z-Image De-Turbo (ostris, Apache-2.0); the converted LoRA goes to
-ComfyUI's loras folder as vaultone-<name>.safetensors, and generate_image(product=<name>) then draws that exact
-product. Prompts name it by its trigger word (<name> as one token), which every caption starts with."""
+ComfyUI's loras folder as vaultone-<name>.safetensors. Check generated details against the original photos.
+Prompts name it by its trigger word (<name> as one token), which every caption starts with."""
 from __future__ import annotations
 
 import io
@@ -73,11 +73,11 @@ def prepare(work: str, photos: list[bytes], name: str, subject: str, size: int =
     return toml
 
 
-def commands(work: str, toml: str, comfy_dir: str, steps: int = 800) -> list[list[str]]:
+def commands(work: str, toml: str, comfy_dir: str, steps: int = 800, *, save_every: int = 0) -> list[list[str]]:
     py, src = _python(), os.path.join(MUSUBI, "src", "musubi_tuner")
     dit, text, vae = os.path.join(MUSUBI, DIT), os.path.join(MUSUBI, TEXT), _vae(comfy_dir)
     out = os.path.join(work, "out")
-    return [
+    cmds = [
         [py, os.path.join(src, "zimage_cache_latents.py"), "--dataset_config", toml, "--vae", vae],
         [py, os.path.join(src, "zimage_cache_text_encoder_outputs.py"), "--dataset_config", toml,
          "--text_encoder", text, "--batch_size", "4", "--fp8_llm"],
@@ -87,9 +87,30 @@ def commands(work: str, toml: str, comfy_dir: str, steps: int = 800) -> list[lis
          "--optimizer_type", "adamw8bit", "--learning_rate", "1e-4", "--gradient_checkpointing",
          "--max_data_loader_n_workers", "2", "--network_module", "networks.lora_zimage", "--network_dim", "16",
          "--max_train_steps", str(steps), "--seed", "42", "--output_dir", out, "--output_name", "lora"],
-        [py, os.path.join(src, "convert_lora.py"), "--input", os.path.join(out, "lora.safetensors"),
-         "--output", os.path.join(work, "comfy.safetensors"), "--target", "other"],
     ]
+    checkpoints = []
+    if save_every:
+        cmds[-1].extend(["--save_every_n_steps", str(save_every)])
+        checkpoints.extend(range(save_every, steps, save_every))
+    for n in [*checkpoints, steps]:
+        source = "lora" if n == steps else f"lora-step{n:08d}"
+        dest = f"comfy-{n}" if save_every else "comfy"
+        cmds.append([py, os.path.join(src, "convert_lora.py"), "--input", os.path.join(out, source + ".safetensors"),
+                     "--output", os.path.join(work, dest + ".safetensors"), "--target", "other"])
+    return cmds
+
+
+def run_commands(work: str, cmds: list[list[str]], run=subprocess.run, log=None) -> None:
+    """Run inside the caller's GPU turn. Conversions stay in work until explicitly installed."""
+    with open(os.path.join(work, "train.log"), "a", encoding="utf-8") as logf:
+        for k, cmd in enumerate(cmds, 1):
+            if log:
+                label = ("caching photos", "caching captions", "training", "converting")[min(k, 4) - 1]
+                log(f"step {k} of {len(cmds)}: {label}")
+            r = run(cmd, cwd=MUSUBI, stdout=logf, stderr=subprocess.STDOUT,
+                    env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"})   # Windows: log is not a console
+            if r.returncode:
+                raise RuntimeError(f"training step {k} failed (exit {r.returncode}); see {logf.name}")
 
 
 def train(comfy_dir: str, work: str, photos: list[bytes], name: str, subject: str, steps: int = 800,
@@ -99,17 +120,7 @@ def train(comfy_dir: str, work: str, photos: list[bytes], name: str, subject: st
     if gone:
         raise RuntimeError("product training " + gone)
     toml = prepare(work, photos, name, subject)
-    logf = open(os.path.join(work, "train.log"), "a", encoding="utf-8")
-    try:
-        for k, cmd in enumerate(commands(work, toml, comfy_dir, steps), 1):
-            if log:
-                log(f"step {k} of 4: " + ("caching photos", "caching captions", "training", "converting")[k - 1])
-            r = run(cmd, cwd=MUSUBI, stdout=logf, stderr=subprocess.STDOUT,
-                    env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"})   # Windows: log is not a console
-            if r.returncode:
-                raise RuntimeError(f"training step {k} failed (exit {r.returncode}); see {logf.name}")
-    finally:
-        logf.close()
+    run_commands(work, commands(work, toml, comfy_dir, steps), run, log)
     dest = os.path.join(comfy_dir, "ComfyUI", "models", "loras", lora_file(name))
     os.replace(os.path.join(work, "comfy.safetensors"), dest)
     with open(dest[:-12] + ".json", "w", encoding="utf-8") as f:

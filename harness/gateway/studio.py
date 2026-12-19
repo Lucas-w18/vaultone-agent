@@ -387,6 +387,10 @@ class Studio:
         out = _parse_draft(text)
         if form.get("_page"):                       # what was read off a pasted product page, for the form
             out = {**out, "title": form["title"], "about": form["about"], "price": form.get("price") or ""}
+        from ..claims import check
+        out["claims"] = check(out["lines"] + out["hooks"] + [out["caption"]],
+                              [str(form.get("title") or out.get("title") or ""), str(form.get("about") or out.get("about") or "")]
+                              + out["scenes"])
         return out
 
     def _ask_model(self, prompt: str, images: list[bytes]) -> str:

@@ -513,10 +513,42 @@ async function loadDashboard() {
   $("agents-title").textContent = "Agents";
   if (!d.agents.length) list.appendChild(el("p", "muted", "No agents yet. Make one: describe it in a few sentences and tap ✨."));
   for (const ag of d.agents) list.appendChild(agentCard(ag, d.scheduler));
+  loadPosts().catch(() => {});
   clearTimeout(dashTimer);
   if (d.agents.some((a) => a.running))
     dashTimer = setTimeout(() => { if (currentTab === "agents" && !openAgent) loadDashboard().catch(() => {}); }, 10000);
   $("agent-warn").textContent = d.warnings.length ? "Skipped: " + d.warnings.join("; ") : "";
+}
+
+// posts an agent drafted: nothing goes out until you tap Post
+async function loadPosts() {
+  const p = await api("GET", "/api/posts"), box = $("dash-posts");
+  box.textContent = "";
+  for (const post of p.pending) {
+    const c = el("div", "card post");
+    c.appendChild(el("div", "muted small", `Post for Facebook · from ${post.agent ? "@" + post.agent : "an agent"} · ${whenIso(post.created)}`));
+    if (post.media) {
+      const url = `/api/posts/${encodeURIComponent(post.id)}/media`;
+      const m = /\.(mp4|mov)$/i.test(post.media) ? el("video") : el("img");
+      m.src = url; m.className = "post-media";
+      if (m.tagName === "VIDEO") { m.controls = true; m.playsInline = true; m.preload = "metadata"; }
+      c.appendChild(m);
+    }
+    c.appendChild(el("p", "post-text", post.text));
+    const row = el("div", "row");
+    const answer = async (b, yes) => {
+      b.disabled = true; b.textContent = yes ? "Posting…" : "Rejecting…";
+      try {
+        await api("POST", `/api/posts/${encodeURIComponent(post.id)}`, { approve: yes });
+        toast(yes ? "Posted to your Page" : "Rejected");
+      } finally { loadPosts().catch(() => {}); }
+    };
+    row.appendChild(btn("Post", "primary", (b) => answer(b, true)));
+    row.appendChild(btn("Reject", "", (b) => answer(b, false)));
+    c.appendChild(row);
+    if (!p.connected) c.appendChild(el("p", "muted small", "Facebook isn't connected yet (FB_PAGE_ID and FB_PAGE_TOKEN in your home's .env)."));
+    box.appendChild(c);
+  }
 }
 
 let dashTimer = null, liveTimer = null;
@@ -772,6 +804,7 @@ async function studioDraft(b) {
     $("s-scenes").value = d.scenes.join("\n"); $("s-voice").value = d.voice; $("s-music").value = d.music;
     $("s-caption").value = d.caption; $("s-tags").value = d.hashtags.map((t) => t.startsWith("#") ? t : "#" + t).join(" ");
     toast((d.style ? `Drafted as: ${d.style}. ` : "Drafted. ") + "Change anything you like, then Make video.");
+    if (d.claims && d.claims.length) alert("Check before you make it:\n\n" + d.claims.join("\n\n"));
   } finally { b.disabled = false; b.textContent = "✨ Write it for me"; }
 }
 const KINDS = {
@@ -1107,6 +1140,31 @@ async function loadSystem() {
     d.appendChild(el("summary", null, `${x.ok ? "✓" : "✗"} ${x.job} · ${whenIso(x.ts)} · ${Math.round(x.seconds)} s`));
     d.appendChild(el("p", "pre", String(x.result || x.error || "").replace(/^done:\s*/, "")));
     r.appendChild(d);
+  }
+
+  const fb = card("Facebook Page");
+  const posts = await api("GET", "/api/posts").catch(() => ({}));
+  if (posts.available === false) fb.remove();          // an engine without the posting layer
+  if (posts.connected) fb.appendChild(el("p", null, "Connected. Agents can post and answer comments."));
+  else {
+    fb.appendChild(el("p", "muted small", "From developers.facebook.com: App ID and App Secret (App settings › Basic), and the token from the Graph API Explorer (Get Page Access Token, tick your Page). Saved on this PC only; agents can't read it."));
+    const field = (label, type) => { const l = el("label", "field"); l.appendChild(el("span", null, label));
+      const i = el("input"); i.type = type; i.autocomplete = "off"; i.spellcheck = false; l.appendChild(i); fb.appendChild(l); return i; };
+    const id = field("App ID", "text"), secret = field("App Secret", "password"), tok = field("Token from the Explorer", "password");
+    id.inputMode = "numeric";
+    const pick = el("select"); pick.hidden = true; fb.appendChild(pick);
+    fb.appendChild(btn("Connect", "primary wide", async (b) => {
+      b.disabled = true;
+      try {
+        const r = await api("POST", "/api/connect/facebook", { app_id: id.value, app_secret: secret.value,
+                                                               user_token: tok.value, page: pick.hidden ? "" : pick.value });
+        if (r.choose) {
+          pick.textContent = "";
+          for (const p of r.choose) { const o = el("option", null, p.name); o.value = p.id; pick.appendChild(o); }
+          pick.hidden = false; toast("Pick the Page, then tap Connect again");
+        } else { toast("Connected to " + r.connected); loadSystem().catch(() => {}); }
+      } finally { b.disabled = false; }
+    }));
   }
 
   const out = btn("Log out of this device", "logout wide", async () => {

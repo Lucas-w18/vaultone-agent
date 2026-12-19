@@ -644,6 +644,57 @@ class Gateway:
         return self._studio(self.studio.posted, str(form.get("job") or ""), str(form.get("file") or ""),
                             str(form.get("platform") or ""), str(form.get("url") or ""))
 
+    # ── posts that wait for the owner ────────────────────────────────────────
+    def posts(self) -> dict:
+        try:
+            from .. import posting
+        except ImportError:                 # the public engine ships without the posting layer
+            return {"available": False, "connected": False, "pending": [], "recent": []}
+        home = self.project.home
+        return {"connected": posting.configured(), "pending": posting.pending(home), "recent": posting.history(home)}
+
+    def connect_facebook(self, form: dict) -> dict:
+        """From the phone: App ID, App Secret and an Explorer token in; a Page token that does not expire
+        saved to <home>/.env and used at once. Nothing secret is sent back or logged."""
+        import httpx
+
+        from .. import posting
+        from ..setup import save_key
+        app_id, secret, token = (str(form.get(k) or "").strip() for k in ("app_id", "app_secret", "user_token"))
+        if not (app_id.isdigit() and secret and token):
+            raise GatewayError("give the App ID (digits), the App Secret and the token", 400)
+        try:
+            with httpx.Client(timeout=30) as http:
+                pages = posting.connect_facebook(app_id, secret, token, http)
+        except (RuntimeError, httpx.HTTPError) as e:
+            raise GatewayError(str(e)[:300], 400) from None
+        pick = str(form.get("page") or "")
+        if len(pages) > 1 and not pick:
+            return {"choose": [{"id": p["id"], "name": p["name"]} for p in pages]}
+        page = next((p for p in pages if p["id"] == pick), pages[0])
+        for k, v in (("FB_PAGE_ID", page["id"]), ("FB_PAGE_TOKEN", page["token"])):
+            save_key(self.project.home, k, v)
+            os.environ[k] = v
+        return {"connected": page["name"]}
+
+    def answer_post(self, pid: str, approve: bool) -> dict:
+        from .. import posting
+        try:
+            return posting.approve(self.project.home, pid) if approve else posting.reject(self.project.home, pid)
+        except FileNotFoundError as e:
+            raise GatewayError(str(e), 404) from None
+        except RuntimeError as e:
+            raise GatewayError(str(e), 502) from None
+
+    def post_media(self, pid: str) -> tuple[str, str]:
+        import mimetypes
+        from .. import posting
+        try:
+            p = posting.media_file(self.project.home, pid)
+        except FileNotFoundError as e:
+            raise GatewayError(str(e), 404) from None
+        return p, mimetypes.guess_type(p)[0] or "application/octet-stream"
+
     def system_status(self) -> dict:
         s = self.scheduler
         return {**dashboard.system(self.project.home),

@@ -475,3 +475,23 @@ def test_agent_draft_fills_in_the_form(project):
     assert d["model"] in gw.registry.models
     with pytest.raises(GatewayError, match="unreadable"):
         make_gw(project, [Response(text="no idea")])[0].draft_agent("x")
+
+
+def test_connect_facebook_from_the_phone_saves_the_page_token(project, temp_home, monkeypatch):
+    posting = pytest.importorskip("harness.posting")             # private layer, not in the public engine
+    from harness.gateway import GatewayError
+    monkeypatch.delenv("FB_PAGE_ID", raising=False)
+    monkeypatch.delenv("FB_PAGE_TOKEN", raising=False)
+    pages = [{"id": "1", "name": "Rose Co", "token": "page-tok"}, {"id": "2", "name": "Other", "token": "t2"}]
+    monkeypatch.setattr(posting, "connect_facebook", lambda a, s, t, http: pages)
+    gw, _ = make_gw(project, [])
+    form = {"app_id": "123", "app_secret": "sec", "user_token": "short"}
+    assert gw.connect_facebook(form) == {"choose": [{"id": "1", "name": "Rose Co"}, {"id": "2", "name": "Other"}]}
+    assert gw.connect_facebook(dict(form, page="1")) == {"connected": "Rose Co"}     # no secret comes back
+    env = (temp_home / ".env").read_text()
+    assert "FB_PAGE_TOKEN=page-tok" in env and "sec" not in env and "short" not in env
+    assert posting.configured()
+    with pytest.raises(GatewayError):
+        gw.connect_facebook({"app_id": "x", "app_secret": "", "user_token": ""})
+    monkeypatch.delenv("FB_PAGE_ID")
+    monkeypatch.delenv("FB_PAGE_TOKEN")

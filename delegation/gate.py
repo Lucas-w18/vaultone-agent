@@ -34,6 +34,15 @@ PACKAGE_DIR = os.path.dirname(os.path.realpath(__file__))
 PROTECTED_NAMES = ("delegation.md", "soul.md", "agents.md",
                    "claude.md", "gemini.md", ".cursorrules", "copilot-instructions.md")
 
+# Credential stores. No tool may read, list, search, write or mention them, read-only tools included, whatever
+# DELEGATION.md says: a poisoned skill or prompt injection that runs with every Ask pre-approved (--yes,
+# autonomous mode) must still find nothing to steal. Matched by path component, case-folded.
+SECRET_DIRS = (".ssh", ".aws", ".gnupg", ".azure", ".kube", ".password-store", "gh", "gcloud")
+SECRET_PARENTS = {"gh": ".config", "gcloud": ".config"}      # only ~/.config/gh, not any folder called gh
+SECRET_FILES = (".git-credentials", ".netrc", "_netrc", ".npmrc", ".pypirc", "login data", "cookies",
+                "web data", "key4.db", "logins.json", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
+SECRET_COMMANDS = ("gh auth token", "git credential fill", "cmdkey /list", "vaultcmd", "security find-")
+
 DEFAULT_READONLY = frozenset({"read_file", "list_dir", "glob", "grep", "load_skill"})
 DEFAULT_EXEC = frozenset({"bash", "shell", "powershell", "exec", "run_command"})
 # Tools that return file CONTENTS like read_file does. They inherit every
@@ -53,6 +62,16 @@ _SHELL_META = re.compile(r"[;&|`<>()\r\n\x00]|\$\(")
 _GLOB_CHARS = "*?["
 _DRIVE_ONLY = re.compile(r"^[A-Za-z]:$")
 _STREAM = re.compile(r":.*$")
+
+
+def _secret_in(comps: list[str]) -> str | None:
+    """The credential store a list of path components points into, if any."""
+    for i, c in enumerate(comps):
+        if c in SECRET_FILES or any(c.startswith(f + ".") for f in ("id_rsa", "id_ed25519", "id_ecdsa")):
+            return c
+        if c in SECRET_DIRS and (c not in SECRET_PARENTS or (i and comps[i - 1] == SECRET_PARENTS[c])):
+            return c
+    return None
 
 
 def _components(tok: str) -> list[str]:
@@ -192,6 +211,20 @@ class Gate:
         return None
 
     def _builtin_never(self, tool, args, subjects) -> str | None:
+        for s in subjects:
+            if s.kind == "path":
+                hit = _secret_in(_components(s.abs_path.replace("\\", "/")))
+                if hit:
+                    return f"built-in Never: {s.abs_path} is a credential store ({hit})"
+        if tool in self.exec_tools:
+            for k in COMMAND_KEYS:
+                cmd = args.get(k)
+                if isinstance(cmd, str):
+                    low = " ".join(cmd.casefold().split())
+                    hit = next((c for c in SECRET_COMMANDS if c in low), None) or _secret_in(
+                        [c for t in _TOKEN_SPLIT.split(cmd) if t.strip() for c in _components(t.strip())])
+                    if hit:
+                        return f"built-in Never: command reaches a credential store ({hit})"
         for s in subjects:
             if s.kind == "path" and any(P.is_within(s.abs_path, p) for p in self._private):
                 return f"built-in Never: {s.abs_path} is private to another agent"

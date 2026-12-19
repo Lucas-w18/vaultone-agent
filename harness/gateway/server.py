@@ -174,12 +174,16 @@ def make_handler(gw: Gateway, auth: Auth, stopping: threading.Event):
                     return self._json(200, gw.system_status())
                 if path == "/api/media":
                     return self._json(200, gw.all_media())
+                if path == "/api/posts":
+                    return self._json(200, gw.posts())
                 if path == "/api/studio":
                     st = gw.studio_jobs()
                     st["jobs"] = [{**j, "play": f"/play/{j['id']}/{auth.play_key(j['id'])}/index.html"}
                                   if j.get("kind") == "game" else j for j in st["jobs"]]   # copies: keys stay off disk
                     return self._json(200, st)
                 parts = [urllib.parse.unquote(p) for p in path.strip("/").split("/")]
+                if len(parts) == 4 and parts[:2] == ["api", "posts"] and parts[3] == "media":
+                    return self._file(*gw.post_media(parts[2]))
                 if len(parts) == 3 and parts[:2] == ["api", "agents"]:
                     return self._json(200, gw.agent_detail(parts[2]))
                 if len(parts) == 4 and parts[:2] == ["api", "agents"] and parts[3] == "live":
@@ -321,6 +325,10 @@ def make_handler(gw: Gateway, auth: Auth, stopping: threading.Event):
             if len(parts) == 4 and parts[:2] == ["api", "agents"] and parts[3] == "file":
                 return self._json(200, gw.save_agent_file(parts[2], str(data.get("path") or ""),
                                                           str(data.get("text") or "")))
+            if parts == ["api", "connect", "facebook"]:
+                return self._json(200, gw.connect_facebook(data))
+            if len(parts) == 3 and parts[:2] == ["api", "posts"]:
+                return self._json(200, gw.answer_post(parts[2], data.get("approve") is True))
             if len(parts) == 3 and parts[:2] == ["api", "approvals"]:
                 return self._json(200, gw.resolve(parts[2], data.get("approve") is True))
             if len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "delete":

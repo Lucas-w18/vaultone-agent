@@ -69,7 +69,7 @@ def image(cfg: dict, prompt: str, style: str = "fast", width=1024, height=1024, 
         }
     else:
         g = _loaders(files, "lumina2")
-        if lora:                     # a product taught to the model (harness/train.py): it draws that exact product
+        if lora:                     # optional product adapter from harness/train.py
             g["lora"] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["unet", 0], "lora_name": lora,
                                                                          "strength_model": lora_strength}}
         g |= {

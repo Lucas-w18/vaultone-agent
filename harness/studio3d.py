@@ -99,5 +99,3 @@ def graph(comfy, image_name: str, seed: int | None = None) -> dict:
     return g
 
 
-def outputs(history_files: list[dict]) -> list[dict]:
-    return [f for f in history_files if str(f.get("filename", "")).lower().endswith((".glb", ".gltf", ".obj", ".fbx"))]

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.3
+
+- The gate keeps every tool, read-only ones included, out of credential stores: SSH keys and config, AWS, Azure,
+  GnuPG, kube, the GitHub and gcloud CLI configs, git and npm credentials, and browser logins and cookies; and
+  blocks commands that ask for stored tokens (`gh auth token`). Until now, reading most of them outside the
+  workspace was only an Ask, so it ran under `--yes`. `tests/test_poisoned_skill.py` runs a poisoned skill with
+  every Ask approved.
+- README: where VaultOne is going. An AI layer on your device, between you and the internet: thought stays open,
+  action is gated.
+- `harness.reviews` keeps every ad review (score, the AI tells it found and the frames they refer to): the training set for a local ad judge.
+- The ad Studio warns before rendering when the script claims a material (real flowers, leather, solid wood,
+  gold, waterproof, handmade...) that the product details contradict or never mention (`harness.claims`).
+- New `ad-edit` skill and review scripts (continuity, limb review, mask edges, product stills).
+- `serve` and `wake` name agents whose folder the OS sandbox can't open.
+
 ## 0.2.2
 
 - On PyPI: `pip install vaultone`.

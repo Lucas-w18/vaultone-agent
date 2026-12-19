@@ -49,6 +49,11 @@ NTFS stream suffixes (`file::$DATA`) and `\\?\` prefixes are stripped first.
    equals the protected name (`../harness/x`, `harness/x`): `vaultone-harness/`
    does not match `harness`. Every token is also resolved (realpath), so a
    symlink in the workspace that points into a protected path is caught.
+   **Credential stores** are Never for every tool, read-only ones included: any path with a component
+   `.ssh`, `.aws`, `.gnupg`, `.azure`, `.kube`, `.password-store`, `.config/gh` or `.config/gcloud`, or a file
+   such as `.git-credentials`, `.netrc`, `.npmrc`, `.pypirc`, an SSH private key or a browser's saved logins and
+   cookies; and any exec command that names one or asks for a stored token (`gh auth token`, `git credential
+   fill`). A poisoned skill run with every Ask approved finds nothing to steal (`tests/test_poisoned_skill.py`).
 2. Per subject, the strictest matching rule (Never > Ask > Do); no match = Ask.
    The call's decision is the strictest across its subjects. Content readers
    (`grep`) are also bound by every `## Never` rule written for `read_file`, and
