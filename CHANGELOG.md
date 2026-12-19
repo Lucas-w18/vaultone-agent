@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.4
+
+- README: why I built this.
+- `@lens`, your window to the internet: a new home ships `agents/lens.md` and `lens/lens.md`. @lens follows your
+  rules every 12 hours and writes a briefing where every item has a source, the rule that kept it and the other
+  side, plus what it dropped and why.
+- A relative `workspace:` in an agent file is a folder inside the home (`workspace: lens`).
+- One `VAULTONE_AI_DIR` default (`harness/paths.py`); the review contact sheet finds ffmpeg on Linux too.
+
 ## 0.2.3
 
 - The gate keeps every tool, read-only ones included, out of credential stores: SSH keys and config, AWS, Azure,

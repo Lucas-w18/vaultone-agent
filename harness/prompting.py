@@ -255,7 +255,7 @@ def candid(look: str, key: str, frame: str, show: str, product: str, talk: bool)
         "They look at what they are doing, not at the camera, mouth closed." if subject(frame)[0] != "the subject" else
         # a close-up of the product at work with nobody holding it: in J2 the video slid and lifted it on its own
         "The hand holding and moving the product is in the frame, gripping it." if key in ("macro", "static", "pov")
-        and re.search(r"\b(held|holds?|holding|push|presses|pressed|scrap|swipe|wipe|rub|brush|pull)", frame + " " + show,
+        and re.search(r"\b(held|holds?(?!er)|holding|push|presses|pressed|scrap|swipe|wipe|rub(?!ber)|brush(?!ed)|pull)", frame + " " + show,
                       re.I) else "")
     thing = f"The product is {product.rstrip('. ')}." if product else ""
     return " ".join(x for x in (head, _sentences(frame), _sentences(show), thing, who, feel) if x)

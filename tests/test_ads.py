@@ -391,6 +391,17 @@ def test_a_clean_photo_that_lost_the_product_falls_back_to_the_original(tmp_path
     assert meta["qa"][0] == {"shot": 0, "of": "clean", "try": 1, "ok": False, "problem": "the scraper is gone"}
 
 
+@need_ffmpeg
+def test_a_photo_without_supplier_text_can_skip_the_cleaning_and_is_still_described(tmp_path, monkeypatch):
+    ff, comfy, graphs, uploads = _fake(tmp_path, monkeypatch)
+    monkeypatch.setattr(qa, "describe", lambda png, **kw: "A clear cup with a flat lid.")
+    r = ads.make_ad({"comfy_dir": "x"}, ads.setup({}), str(tmp_path / "ws"), _png(500, 500), ["Rain again?"],
+                    scenes=["cup on a table"], music="none", comfy=comfy, unload=lambda: None, clean=False)
+    meta = json.loads((tmp_path / "ws" / (r["video"][:-4] + ".json")).read_text())
+    assert [_kind(g) for g in graphs] == ["ideo", "ltx"] and "A clear cup with a flat lid" in graphs[1]["pos"]["inputs"]["text"]
+    assert not meta["pipeline"].startswith("ideogram clean") and meta["spans"] == [[0.0, 1.4]]
+
+
 def test_refine_graph_is_the_official_iclora_recipe(monkeypatch):
     from harness import workflows, media
     monkeypatch.setattr(media, "available_models", lambda cfg: None)
@@ -918,6 +929,21 @@ def test_a_realistic_still_is_the_caption_of_a_real_photo_with_ideograms_prompt_
     assert talk.startswith("Front-camera selfie") and "into the lens" in talk
 
 
+@need_ffmpeg
+@pytest.mark.parametrize("on,frame,used", [(True, "a kettlebell on a gym floor", True),
+                                           (False, "a kettlebell on a gym floor", False),
+                                           (True, "a nurse beside a kettlebell", False)])
+def test_a_close_up_gets_the_room_of_the_first_still_only_when_nobody_is_in_the_ad(tmp_path, monkeypatch, on, frame, used):
+    ff, comfy, graphs, uploads = _fake(tmp_path, monkeypatch)
+    monkeypatch.setattr(prompting, "CANDID", dict(_CANDID))
+    monkeypatch.setattr(ads, "CLOSEUP_ROOM", on)
+    ads.make_ad({"comfy_dir": "x"}, ads.setup({}), str(tmp_path / "ws"), _png(500, 500), ["Nervous?", "Come by."],
+                scenes=["handheld: " + frame, "macro: the wide handle"], music="none", comfy=comfy,
+                unload=lambda: None, clean=False)
+    close = next(g for g in graphs if "refl" in g and "wide handle" in g["pos"]["inputs"]["text"])
+    assert (ads.SAME_PLACE.strip() in close["pos"]["inputs"]["text"]) is used and ("img2" in close or "ref2" in close) is used
+
+
 def test_a_still_with_a_look_alike_or_a_two_part_animal_is_rejected_by_the_narrow_question_first(monkeypatch):
     asked = []
 
@@ -950,6 +976,10 @@ def test_a_close_up_of_the_product_in_use_shows_the_hand_moving_it():
                          "a palm-sized scraper", False)
     assert "hand holding and moving the product is in the frame" in p
     assert "hand" not in prompting.candid("cinematic", "macro", "raindrops bead on the coat fabric", "", "", False)
+    # "rubber mat" put a stranger's hand on the kettlebell in both close-ups of a 2026-12-18 ad
+    for still in ("a kettlebell on a rubber mat", "a tap in brushed steel", "a candle in a holder"):
+        assert "gripping" not in prompting.candid("ugc", "macro", still, "", "", False)
+    assert "gripping" in prompting.candid("ugc", "macro", "a cloth rubbing a pan", "", "", False)
 
 
 def test_white_cut_puts_the_masked_product_small_on_white():

@@ -1,3 +1,5 @@
+import os
+
 import pytest
 
 from harness.agents import load_agents, parse
@@ -323,3 +325,20 @@ def test_model_switch_survives_reopening(home):
     s = Session.resume(gw.project.sessions_dir, live.session.id, "sys")
     assert s.model == "b"
     assert [r["model"] for r in Session.list(gw.project.sessions_dir) if r["id"] == live.session.id] == ["b"]
+
+
+def test_relative_workspace_is_inside_the_home(tmp_path):
+    home = tmp_path / "home"
+    (home / "agents").mkdir(parents=True)
+    agent_file(home, "lens", "---\nworkspace: lens\n---\nr")
+    assert parse(str(home / "agents" / "lens.md")).workspace == os.path.realpath(home / "lens")
+
+
+def test_lens_agent_ships_with_a_new_home(tmp_path):
+    from harness.init import init_home
+    home = tmp_path / "home"
+    init_home(str(home))
+    a = parse(str(home / "agents" / "lens.md"))
+    assert a.workspace == os.path.realpath(home / "lens") and a.memory == ("lens.md",) and a.every
+    assert set(a.tools) == {"read_file", "write_file", "edit_file", "list_dir", "web_search", "web_fetch"}
+    assert (home / "lens" / "lens.md").is_file()

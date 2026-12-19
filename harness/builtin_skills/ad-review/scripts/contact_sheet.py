@@ -9,13 +9,16 @@ import sys
 
 
 def ffmpeg() -> str:
+    """ffmpeg on PATH, else one under VAULTONE_AI_DIR/ffmpeg (C:/ai or ~/ai by default)."""
     found = shutil.which("ffmpeg")
     if found:
         return found
-    for root in (r"C:\ai\ffmpeg",):
-        for d, _, files in os.walk(root):
-            if "ffmpeg.exe" in files:
-                return os.path.join(d, "ffmpeg.exe")
+    root = os.path.join(os.environ.get("VAULTONE_AI_DIR") or ("C:/ai" if os.name == "nt" else os.path.expanduser("~/ai")),
+                        "ffmpeg")
+    name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    for d, _, files in os.walk(root):
+        if name in files:
+            return os.path.join(d, name)
     sys.exit("ffmpeg not found")
 
 

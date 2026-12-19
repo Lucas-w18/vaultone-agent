@@ -13,7 +13,8 @@ import subprocess
 import sys
 import time
 
-AI_DIR = os.environ.get("VAULTONE_AI_DIR") or ("C:/ai" if os.name == "nt" else os.path.expanduser("~/ai"))
+from .paths import AI_DIR
+
 MUSUBI = os.environ.get("VAULTONE_MUSUBI_DIR") or os.path.join(AI_DIR, "musubi-tuner")
 DIT = "models/dit/z_image_de_turbo_v1_bf16.safetensors"
 TEXT = "models/zimage-turbo/text_encoder/model-00001-of-00003.safetensors"

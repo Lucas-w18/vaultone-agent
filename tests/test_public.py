@@ -20,7 +20,7 @@ _spec.loader.exec_module(check)
 def test_templates_are_complete_and_valid():
     names = {str(p.relative_to(TEMPLATES_DIR)).replace("\\", "/") for p in Path(TEMPLATES_DIR).rglob("*") if p.is_file()}
     assert names == {"AGENTS.md", "SOUL.md", "USER.md", "DELEGATION.md", "state.md", "skills/example-skill/SKILL.md",
-                     "HEARTBEAT.md", "mcp.json"}
+                     "HEARTBEAT.md", "mcp.json", "agents/lens.md", "lens/lens.md"}
     rules = parse((Path(TEMPLATES_DIR) / "DELEGATION.md").read_text(encoding="utf-8"))
     assert {r.decision for r in rules} == {"do", "ask", "never"}
     assert ("ask", "state_update") in {(r.decision, r.tool) for r in rules}

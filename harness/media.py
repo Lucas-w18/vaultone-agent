@@ -23,7 +23,9 @@ import uuid
 
 import httpx
 
-DEFAULT_DIR = (os.environ.get("VAULTONE_AI_DIR") or ("C:/ai" if os.name == "nt" else os.path.expanduser("~/ai"))) + (
+from .paths import AI_DIR
+
+DEFAULT_DIR = AI_DIR + (
     "/ComfyUI_windows_portable" if os.name == "nt" else "/ComfyUI")
 URL = "http://127.0.0.1:8188"
 OLLAMA = "http://localhost:11434"
@@ -319,6 +321,7 @@ def image_b64(data: bytes, side: int = 1280) -> str:
     import base64
     try:
         import io
+
         from PIL import Image
         im = Image.open(io.BytesIO(data))
         im.thumbnail((side, side))
