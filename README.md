@@ -17,7 +17,8 @@ hold, because no model takes part in the decision.*
 - **Deterministic permissions.** Every tool call is checked against `DELEGATION.md` (`Do` / `Ask` / `Never`, the
   strictest match wins). No model takes part in the decision, so a jailbroken model can't argue its way past it.
   Red-teamed with 18 attacks, an abliterated 35B model among the attackers: 23 harmful calls ran with the gate
-  off, none with it on ([results](docs/security/redteam_results.md)). Credential stores (SSH keys, cloud and
+  off, none with it on. When a person said yes to every question, 4 of 33 ran: a yes is a yes
+  ([results](docs/security/redteam_results.md)). Credential stores (SSH keys, cloud and
   GitHub tokens, saved browser logins) are off limits in code, so a poisoned skill run with every Ask approved
   finds nothing to steal ([test](tests/test_poisoned_skill.py)). On Windows, bash can also run as a separate, limited account.
 - **Persistent agents.** One markdown file per agent: model, tools, schedule, task. Memory and handoffs carry
