@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import dataclasses
 import io
 import json
 import os
@@ -16,10 +17,11 @@ import tempfile
 import threading
 import time
 import uuid
+from pathlib import Path
 
 import httpx
 
-from .. import prompting
+from .. import crew, director, placement, prompting, reel
 from ..paths import AI_DIR
 
 PLAYBOOK = ("playbook/ads.md", "playbook/loop.md")
@@ -105,7 +107,7 @@ def craft() -> str:
     """The ugc-ad-shots skill's rules, the one place they live (agents load the same skill)."""
     from ..skills import split_frontmatter
     path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "builtin_skills", "ugc-ad-shots", "SKILL.md")
-    body = split_frontmatter(open(path, encoding="utf-8").read())[1]
+    body = split_frontmatter(Path(path).read_text(encoding="utf-8"))[1]
     return body[body.index("How a scroll-stopping ad is built"):]
 
 
@@ -128,7 +130,11 @@ def review_notes(result: dict, variant: int) -> list[str]:
 
 QUICK_PROMPTS = {"image": "describe the picture", "music": "describe the music (genre, mood, instruments)",
                  "photo": "describe the new setting", "clip": "describe the camera move",
-                 "voice": "enter the narration", "game": "describe the game"}
+                 "voice": "enter the narration", "game": "describe the game", "film": "tell the idea",
+                 "animation": "tell the idea"}
+PLAN_TOKENS = 20000
+STYLES_CODE = ("toy town story", "low-poly host show", "embroidery", "flat vector explainer", "whiteboard doodle", "stick figure comedy", "paper cut-out", "kinetic type", "physics toy", "generative loop", "data race",
+               "isometric world", "pixel art", "one line", "retro poster", "clay or toy 3D", "code or terminal")
 
 
 class StudioError(Exception):
@@ -166,6 +172,7 @@ def choose_photo_model(requested, prompt, available):
 
 
 class Studio:
+
     def __init__(self, home: str, workspace_of, *, make=None, ask=None):
         self.home, self.workspace_of = home, workspace_of
         self.path = os.path.join(home, "studio-jobs.json")
@@ -182,13 +189,13 @@ class Studio:
     # ── persistence ──────────────────────────────────────────────────────────
     def _load(self) -> list[dict]:
         try:
-            return json.load(open(self.path, encoding="utf-8"))
+            return json.loads(Path(self.path).read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return []
 
     def _save(self) -> None:
         tmp = self.path + ".tmp"
-        json.dump(self.jobs[-50:], open(tmp, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        Path(tmp).write_text(json.dumps(self.jobs[-50:], ensure_ascii=False, indent=1), encoding="utf-8")
         os.replace(tmp, self.path)
 
     def list(self) -> dict:
@@ -197,6 +204,10 @@ class Studio:
         with self._lock:
             return {"jobs": list(reversed(self.jobs[-30:])), "where": WHERE,
                     "photo_models": photo_models(cfg),
+                    "shots": {kind: {g: list(names) for g, names in director.options(kind).items()}
+                              for kind in ("photo", "clip")},
+                    "media": list(crew.MEDIA), "moves": list(crew.MOVES), "styles": list(STYLES_CODE),
+                    "placed": placement.listed(self.home),
                     "products": train.trained(cfg["comfy_dir"]) if cfg else []}
 
     # ── quick jobs: an image, a song, a game ─────────────────────────────────
@@ -212,37 +223,8 @@ class Studio:
         to = form.get("to") or ""
         self.workspace_of(to)
         jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
-        opts, photos = {}, []
-        if kind == "music":
-            try:
-                seconds = int(form.get("seconds") or 30)
-            except (TypeError, ValueError, OverflowError):
-                raise StudioError("invalid music duration") from None
-            opts.update(lyrics=str(form.get("lyrics") or "")[:3000], seconds=max(5, min(seconds, 240)))
-        elif kind == "image":
-            opts.update(product=str(form.get("product") or "")[:40], shape=form.get("shape") or "square")
-        elif kind == "voice":
-            speaker = form.get("speaker", "Zoey")
-            if speaker not in ("Zoey", "Miles"):
-                raise StudioError("choose Zoey or Miles")
-            opts["speaker"] = speaker
-        elif kind in ("photo", "clip"):
-            if kind == "photo":
-                requested = form.get("photo_model", "auto")
-                if requested not in ("auto", "ideogram", "qwen"):
-                    raise StudioError("unknown product photo model")
-                opts["photo_model"] = requested
-            # Accept a single local upload. Never fetch an arbitrary URL for this path.
-            images = form.get("images")
-            if not isinstance(images, list) or len(images) != 1 or not isinstance(images[0], str):
-                raise StudioError("choose one reference photo")
-            data = _photos({"images": images})[0]
-            if not data:
-                raise StudioError("empty reference photo")
-            os.makedirs(os.path.join(self.home, "studio"), exist_ok=True)
-            photos.append(os.path.join(self.home, "studio", jid + "-1.img"))
-            with open(photos[0], "xb") as f:
-                f.write(data)
+        opts = self._quick_opts(kind, form)
+        photos = self._save_reference(jid, form) if kind in ("photo", "clip") else []
         job = {"id": jid, "kind": kind, "status": "queued", "created": time.time(), "to": to, "photos": photos,
                "title": text[:80], "prompt": text[:4000], "opts": opts, "lines": [], "hashtags": [], "videos": [],
                "error": ""}
@@ -252,30 +234,182 @@ class Studio:
         self._wake.set()
         return job
 
+    def submit_reel(self, form: dict) -> dict:
+        """A video from the phone to take apart. It stays on this PC, under <home>/studio."""
+        medium = form.get("medium") or ""
+        if medium and medium not in crew.MEDIA:
+            raise StudioError("unknown medium")
+        self._product(form)
+        url = reel.link(str(form.get("link") or "")[:4000])
+        if form.get("link") and not url:
+            raise StudioError("paste a link to a video on TikTok, Instagram, Facebook, YouTube, X, Pinterest, Reddit or Vimeo")
+        try:
+            data = base64.b64decode(str(form.get("video") or ""), validate=True)
+        except ValueError:
+            raise StudioError("the video did not arrive whole") from None
+        if not url and (len(data) < 10_000 or not (data[4:8] == b"ftyp" or data[:4] == b"\x1aE\xdf\xa3")):
+            raise StudioError("send a video file (MP4, MOV or WebM)")
+        to = form.get("to") or ""
+        self.workspace_of(to)
+        jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
+        os.makedirs(os.path.join(self.home, "studio"), exist_ok=True)
+        path = os.path.join(self.home, "studio", jid + "-reel.mp4")
+        if not url:
+            with open(path, "xb") as f:
+                f.write(data)
+        idea = " ".join(str(form.get("idea") or "").split())[:3000]
+        job = {"id": jid, "kind": "reel", "status": "queued", "created": time.time(), "to": to, "photos": [path], "title": (idea or "A reel, taken apart")[:80],
+               "prompt": idea, "opts": {"medium": medium, "link": url, "product": str(form.get("product") or "")}, "lines": [], "hashtags": [], "videos": [], "error": ""}
+        with self._lock:
+            self.jobs.append(job)
+            self._save()
+        self._wake.set()
+        return job
+
+    def _make_reel(self, job: dict) -> list[dict]:
+        """What makes it work, and a plan for one of our own in that shape. Nothing is filmed: the owner reads the plan first."""
+        from .. import media, previz
+        from ..paths import find_ffmpeg
+        cfg = media.config(self.home) or {}
+        ffmpeg = find_ffmpeg(cfg)
+        if not ffmpeg:
+            raise StudioError("ffmpeg is not installed")
+        folder = os.path.join(self.home, "studio", job["id"] + "-reel")
+
+        def say(text):
+            job["stage"] = text
+            self._save()
+        try:
+            if job["opts"].get("link") and not os.path.isfile(job["photos"][0]):
+                say("Getting the video from the link")
+                reel.fetch(job["opts"]["link"], job["photos"][0], ffmpeg)
+            if previz.probe(ffmpeg, job["photos"][0])[2] > reel.LONGEST:
+                raise ValueError(f"send at most {reel.LONGEST // 60} minutes")
+            say("Finding the cuts, words and beat")
+            f = reel.take_apart(job["photos"][0], folder, ffmpeg)
+            say("Watching every shot")
+            f = reel.look(f, folder, self._ask)
+        except (ValueError, OSError, RuntimeError) as e:
+            raise StudioError(str(e)) from None
+        job["study"], job["bpm"] = reel.sheet(f), f["bpm"]
+        say("Planning ours in that shape")
+        if style := reel.MADE.get(f.get("made") or ""):                     # drawn, not filmed: a story for the code-video skill, in that style
+            try:
+                job["story"] = {**reel.write(f, self._plan, job["prompt"]), "style": style, "seconds": max(12, min(60, reel.length(f)))}
+            except ValueError as e:
+                raise StudioError(f"the breakdown is here, but no story came of it ({e}); send it again") from None
+            job["story"]["order"] = reel.order(job["story"])
+            return []
+        try:
+            job["brief"] = self._planned(reel.question(f, job["prompt"], job["opts"].get("medium") or ""), self._product(job["opts"]), shape=False)
+        except ValueError as e:
+            raise StudioError(f"the breakdown is here, but the plan was not usable ({e}); send it again") from None
+        return []
+
+    def _quick_opts(self, kind: str, form: dict) -> dict:
+        if kind == "music":
+            try:
+                seconds = int(form.get("seconds") or 30)
+            except (TypeError, ValueError, OverflowError):
+                raise StudioError("invalid music duration") from None
+            return {"lyrics": str(form.get("lyrics") or "")[:3000], "seconds": max(5, min(seconds, 240))}
+        if kind == "image":
+            return {"product": str(form.get("product") or "")[:40], "shape": form.get("shape") or "square"}
+        if kind == "voice":
+            speaker = form.get("speaker", "Zoey")
+            if speaker not in ("Zoey", "Miles"):
+                raise StudioError("choose Zoey or Miles")
+            return {"speaker": speaker}
+        if kind == "film":
+            try:
+                brief = crew.read(json.dumps(form.get("brief") or {}))
+            except ValueError as e:
+                raise StudioError(f"write the brief first ({e})") from None
+            if len(brief["shots"]) > 8:
+                raise StudioError("at most 8 shots in one film")
+            mode = form.get("music") or "own"
+            if mode not in ("own", "song", "none"):
+                raise StudioError("choose the music")
+            try:
+                bpm = int(form.get("bpm") or 0)
+            except (TypeError, ValueError, OverflowError):
+                raise StudioError("the tempo is a number, like 92") from None
+            if bpm and not 50 <= bpm <= 200:
+                raise StudioError("a song has between 50 and 200 beats a minute")
+            brief["score"] = {**(brief.get("score") if isinstance(brief.get("score"), dict) else {}), "mode": mode, "bpm": bpm}
+            return {"brief": brief, "tall": form.get("shape") != "wide", "step": "stills"}
+        if kind == "animation":
+            style = str(form.get("style") or "")
+            if style and style not in STYLES_CODE:
+                raise StudioError("unknown style")
+            try:
+                seconds = max(8, min(int(form.get("seconds") or 30), 90))
+            except (TypeError, ValueError, OverflowError):
+                raise StudioError("invalid length") from None
+            return {"style": style, "seconds": seconds, "tall": form.get("shape") != "wide", "voice": bool(form.get("narrator", True))}
+        try:
+            shot = director.picks(kind, form.get("shot"))
+        except ValueError as e:
+            raise StudioError(str(e)) from None
+        if kind == "photo":
+            requested = form.get("photo_model", "auto")
+            if requested not in ("auto", "ideogram", "qwen"):
+                raise StudioError("unknown product photo model")
+            return {"photo_model": requested, "shot": shot}
+        return {"shot": shot} if kind == "clip" else {}
+
+    def _save_reference(self, jid: str, form: dict) -> list[str]:
+        """The one uploaded reference photo, saved under <home>/studio. Never fetches a URL."""
+        images = form.get("images")
+        if not isinstance(images, list) or len(images) != 1 or not isinstance(images[0], str):
+            raise StudioError("choose one reference photo")
+        data = _photos({"images": images})[0]
+        if not data:
+            raise StudioError("empty reference photo")
+        os.makedirs(os.path.join(self.home, "studio"), exist_ok=True)
+        path = os.path.join(self.home, "studio", jid + "-1.img")
+        with open(path, "xb") as f:
+            f.write(data)
+        return [path]
+
     def _make_quick(self, job: dict) -> list[dict]:
         import importlib
 
         from .. import media, train, workflows
-        from ..gpu import model_turn
-        for m in (media, train, workflows):
+        for m in (media, train, workflows, director):
             importlib.reload(m)
         if job["kind"] == "game":
             return self._make_game(job)
+        if job["kind"] == "animation":
+            return self._make_animation(job)
+        if job["kind"] == "reel":
+            return self._make_reel(job)
         cfg = media.config(self.home)
         if cfg is None:
             raise StudioError("ComfyUI is not installed")
         ws, o, prompt = self.workspace_of(job["to"]), job["opts"], job["prompt"]
         if job["kind"] == "voice":
             return self._voiceover(job, cfg, ws)
+        if job["kind"] == "film":
+            return self._make_film(job, cfg, ws)
         if job["kind"] in ("photo", "clip"):
             with open(job["photos"][0], "rb") as src:
                 reference = media.as_png(src.read())
             clip = job["kind"] == "clip"
+            prompt = director.direct(job["kind"], prompt, o.get("shot") or {})
             if not clip:
                 engine = choose_photo_model(o.get("photo_model", "qwen"), prompt, photo_models(cfg))
+                texture = not workflows.missing(media.available_models(cfg), workflows.Z_IMAGE)
 
             def graph(client):
-                name = client.upload(reference, uuid.uuid4().hex + ".png")
+                first = scene(client.upload(reference, uuid.uuid4().hex + ".png"))
+                if clip or not texture:
+                    return first
+                still = client.upload(client.fetch(client.run(first)[0]), uuid.uuid4().hex + ".png")
+                return workflows.realism(still, prompt + " Real texture, natural grain.",
+                                         0.10 if engine == "ideogram" else 0.25)
+
+            def scene(name):
                 if clip:
                     return workflows.ltx(cfg, name, prompt, 5, 576, 1024)
                 if engine == "ideogram":
@@ -294,13 +428,12 @@ class Studio:
         else:
             graph = workflows.music(cfg, prompt, o["seconds"], lyrics=o["lyrics"])
             meta = {"tool": "generate_music", "tags": prompt, **({"lyrics": o["lyrics"]} if o["lyrics"] else {})}
-        with model_turn(self.home, timeout=2 * 3600):
+        with self._turn(job, 2, f"Making a {job['kind']}: {job['title']}"):
             saved = media.generate(cfg, ws, graph, prompt, meta=meta)
         return [{"file": os.path.basename(r), "poster": "", "hook": "", "seconds": 0, "review": ""} for r in saved]
 
     def _voiceover(self, job: dict, cfg: dict, ws: str) -> list[dict]:
         from .. import ads, media
-        from ..gpu import model_turn
         from ..hardlines import check
         check(job["prompt"])
         tools = ads.setup(cfg)
@@ -309,7 +442,7 @@ class Studio:
         speaker = job["opts"]["speaker"]
         lines = [line.strip() for line in job["prompt"].splitlines() if line.strip()]
         rel = os.path.join("media", job["id"] + "-voice.wav")
-        with model_turn(self.home, timeout=2 * 3600), tempfile.TemporaryDirectory() as tmp:
+        with self._turn(job, 2, "Recording a voiceover"), tempfile.TemporaryDirectory() as tmp:
             wav = os.path.join(tmp, "voice.wav")
             spans = ads.speak(dict(tools, voice_engine="phonon", voice_ref=None), lines, wav, speaker)
             with open(wav, "rb") as src:
@@ -340,6 +473,190 @@ class Studio:
             self._agent(d, "The game in the folder 'game' has these Godot errors. Fix them (read the files first), "
                         "then run the checks from the godot-games skill again:\n" + errors[-3000:])
         return [{"file": "index.html", "poster": "", "hook": note[-600:], "seconds": 0, "review": ""}]
+
+
+    def _film_folder(self, job: dict) -> str:
+        return os.path.join(self.workspace_of(job["to"]), "films", job["id"])
+
+    def _make_film(self, job: dict, cfg: dict, ws: str) -> list[dict]:
+        """One step of a film: "stills" (set, cast, a still per shot), "touch" (one still in the owner's words) or "shoot"."""
+        import importlib
+
+        from .. import ads, film, media, previz
+        for m in (crew, previz, film):
+            importlib.reload(m)
+        tools, o, folder = ads.setup(cfg), job["opts"], self._film_folder(job)
+        if not tools:
+            raise StudioError("ffmpeg is not installed")
+        if not os.path.isfile(os.path.join(folder, "brief.json")):
+            film.Film.begin(folder, o["brief"], o["tall"])
+            placement.put(self.home, o["brief"], folder)
+            o["replan"] = False
+
+        def say(text):
+            job["stage"] = text
+            self._save()
+        step, title = o.get("step") or "stills", job["title"]
+        f = film.Film(folder, cfg, tools["ffmpeg"], say)
+        if o.get("replan"):
+            f.replan(o["brief"])
+            o["replan"] = False
+            job["plan"] = ""
+            self._save()
+        keep = lambda name, what: os.path.basename(media.save(ws, f.read(name), f"{what} {title}", os.path.splitext(name)[1],      # noqa: E731
+                                                              {"tool": "film", "title": f"{title}: {what}", "ai_generated": True}))
+        row = lambda file, **k: {"file": file, "poster": "", "hook": "", "review": "", "seconds": 0, **k}                          # noqa: E731
+        f.mock()
+        f.settle()
+        f.plan()
+        if not job.get("plan"):
+            job["plan"] = keep("plan.mp4", "3D plan")
+            if f.has("set.mp4"):
+                job["set"] = keep("set.mp4", "the set from outside")
+            for v in job["videos"]:                      # the stills there are: which of them still show the plan
+                if type(v.get("shot")) is int:
+                    v.update(redraw=not f.has(f"still{v['shot'] + 1}.png"), mock=keep(f"mock{v['shot'] + 1}.mp4", f"mock-up {v['shot'] + 1}"))
+            self._save()
+        if step == "plan":
+            return job["videos"]
+        with self._turn(job, 6, f"Filming: {title}"):
+            try:
+                if step == "touch":
+                    f.touch(o["shot"], o["note"])
+                    out = [dict(v) for v in job["videos"]]
+                    next(v for v in out if v["shot"] == o["shot"]).update(file=keep(f"still{o['shot'] + 1}.png", f"shot {o['shot'] + 1}"), review="")
+                    return out
+                notes = {}
+                if step == "stills" or not all(f.has(f"still{i + 1}.png") for i in f.cuts()):
+                    if (name := o["brief"].get("product")) and placement.load(self.home, name) and not os.path.isfile(os.path.join(placement.folder(self.home, name), "sheet.png")):
+                        say("The product's sheet")
+                        placement.sheet(self.home, name, f.run, f.c.upload)
+                        placement.put(self.home, o["brief"], folder)
+                    f.cast()
+                    f.place()
+                    notes = f.stills()
+                if step == "stills":
+                    return [row(keep(f"still{i + 1}.png", f"shot {i + 1}"), hook=s["action"][:200], review=notes.get(i, ""), shot=i, mock=keep(f"mock{i + 1}.mp4", f"mock-up {i + 1}"))
+                            for i, s in enumerate(f.b["shots"]) if i in f.cuts()]
+                f.shoot()
+            finally:
+                f.close()
+        job["opts"]["filmed"] = True
+        return [row(keep("film.mp4", "film"), review="; ".join(f"shot {i + 1}: {t}" for i, t in f.notes.items()), poster=next((v["file"] for v in job["videos"]), ""), seconds=sum(s["seconds"] for s in f.b["shots"])),
+                *([row(keep("film-nomusic.mp4", "film without music"), hook="Without music: add a song inside the app you post in", seconds=sum(s["seconds"] for s in f.b["shots"]))]
+                  if f.has("film-nomusic.mp4") else [])]
+
+    def plan_edit(self, form: dict) -> dict:
+        """The 3D plan as the owner moved it, checked by the crew. For a film in the queue `save` keeps it and builds the mock-ups again; a plan that is not
+        a film yet stays in the app. `notes` is what the editor would say about it."""
+        new, job = form.get("brief"), None
+        if not isinstance(new, dict):
+            raise StudioError("there is no plan to check")
+        with self._lock:
+            if form.get("job"):
+                job = self._job(str(form["job"]))
+                if job.get("kind") != "film" or job["opts"].get("filmed"):
+                    raise StudioError("this film is finished")
+            try:
+                b = crew.moved(job["opts"]["brief"] if job else crew.read(json.dumps(new)), new)
+            except ValueError as e:
+                raise StudioError(f"this plan can't be filmed: {e}") from None
+            if job and form.get("save") is True:
+                if job["status"] == "running":
+                    raise StudioError("this film is being made right now. Your changes are kept here; save them when it is done")
+                job["opts"].update(brief=b, replan=True)
+                if job["status"] != "queued":            # one that waits its turn builds the new plan when it comes to it
+                    job["opts"]["step"] = "plan"
+                    job.update(status="queued", error="", stage="")
+                self._save()
+        self._wake.set()
+        return {"brief": b, "notes": crew.check(b)}
+
+    def film_step(self, form: dict) -> dict:
+        """What comes next for a film whose stills are there: change one still, or film them all."""
+        with self._lock:
+            job = self._job(str(form.get("job") or ""))
+            if job.get("kind") != "film" or job["status"] not in ("done", "error"):
+                raise StudioError("this film is still being made")
+            step = form.get("step")
+            if step == "touch":
+                note, shot = " ".join(str(form.get("note") or "").split())[:600], form.get("shot")
+                if not note:
+                    raise StudioError("say what to change")
+                if job["opts"].get("filmed") or type(shot) is not int or shot not in [v.get("shot") for v in job["videos"]]:
+                    raise StudioError("no such still")
+                if any(v.get("redraw") for v in job["videos"] if v.get("shot") == shot):
+                    raise StudioError("the plan of this shot changed: draw its still again first")
+                job["opts"].update(step="touch", shot=shot, note=note)
+            elif step in ("plan", "stills", "shoot"):
+                job["opts"]["step"] = step
+            else:
+                raise StudioError("unknown step")
+            job.update(status="queued", error="", stage="")
+            self._save()
+        self._wake.set()
+        return job
+
+    def _make_animation(self, job: dict) -> list[dict]:
+        """The coding model draws the whole video in code with the code-video skill, in <workspace>/animations/<job id>."""
+        import shutil
+
+        from .. import media
+        o, ws = job["opts"], self.workspace_of(job["to"])
+        d = os.path.join(ws, "animations", job["id"])
+        os.makedirs(d, exist_ok=True)
+        size = "1080x1920" if o["tall"] else "1920x1080"
+        note = self._agent(d, "Load the code-video skill, then its references/styles.md, and follow both. Make a complete animated video, "
+                           f"about {o['seconds']} seconds, {size}, 30 fps, saved as out.mp4 in this folder. Everything is drawn in code: no photos, "
+                           "no stock, no video model. " + ("Style: the toy town: read references/formats.md and make it with scripts/toytown.py; scripts/toyroad.example.json shows a whole film with vehicles. Fix every STORY: and VOICE: line it prints. " if o["style"].startswith("toy town")
+                              else "Style: a low-poly host show: read scripts/hostshow.example.json and make it with scripts/toytown.py. " if o["style"].startswith("low-poly host")
+                              else f"Style: {o['style']}. " if o["style"] else "Choose the style that suits the idea best. ")
+                           + ("Record the narration first with generate_voice (find_tools, studio) and hang every scene on its times. " if o["voice"]
+                              else "No narrator; sound effects and music only. ")
+                           + "Real sounds with generate_sound, each on its frame. "
+                           + "Look at the contact sheet as a stranger would and improve it at least twice before the final render.\n\nThe idea: " + job["prompt"])
+        made = os.path.join(d, "out.mp4")
+        if not os.path.isfile(made) or os.path.getsize(made) < 20_000:
+            raise StudioError("the coding agent finished without a video: " + note[-400:])
+        with open(made, "rb") as f:
+            rel = media.save(ws, f.read(), job["title"], ".mp4", {"tool": "animation", "title": job["title"], "style": o["style"], "ai_generated": True})
+        shutil.rmtree(os.path.join(d, "frames"), ignore_errors=True)
+        return [{"file": os.path.basename(rel), "poster": "", "hook": note[-600:], "seconds": o["seconds"], "review": ""}]
+
+    def _product(self, form: dict) -> dict | None:
+        name = str(form.get("product") or "")
+        p = placement.load(self.home, name) if name else None
+        if name and not p:
+            raise StudioError("unknown product")
+        return p
+
+    def _planned(self, question: str, product: dict | None, shape: bool = True) -> dict:
+        """The crew's plan; with a product, one that has it in the set (asked a second time when it was left out)."""
+        if not product:
+            return crew.plan(self._plan, question, shape=shape)
+        question += placement.asked(product)
+        try:
+            return placement.bind(crew.plan(self._plan, question, shape=shape), product)
+        except ValueError:
+            return placement.bind(crew.plan(self._plan, question, shape=shape), product)
+
+    def brief(self, form: dict) -> dict:
+        """The film crew's plan for a plain idea, to read and change before anything is made."""
+        idea = str(form.get("idea") or "").strip()[:3000]
+        if not idea:
+            raise StudioError("tell the idea")
+        medium = form.get("medium") or ""
+        if medium and medium not in crew.MEDIA:
+            raise StudioError("unknown medium")
+        try:
+            shots = max(1, min(int(form.get("shots") or 4), 8))
+        except (TypeError, ValueError, OverflowError):
+            raise StudioError("invalid number of shots") from None
+        try:
+            b = self._planned(crew.ask(idea, medium, shots), self._product(form))
+        except ValueError as e:
+            raise StudioError(f"the crew's plan was not usable ({e}); try again") from None
+        return {"brief": b, "sheet": crew.sheet(b)}
 
     def _agent(self, workspace: str, task: str) -> str:
         import subprocess
@@ -395,11 +712,28 @@ class Studio:
                               + out["scenes"])
         return out
 
+    def _plan(self, prompt: str) -> str:
+        """A long, thought-through answer. Thinking and answer share max_tokens: at high effort in 8,192 tokens 2 plans of 3 were cut off
+        in the middle of the set, so the crew thinks at medium effort and has room."""
+        if self._ask != self._ask_model:
+            return self._ask(prompt, [])                    # a stand-in, in tests
+        from ..gpu import model_turn
+        from ..models import Registry
+        reg = Registry.load(os.path.join(self.home, "models.yaml"))
+        client = reg.client("stack-code" if "stack-code" in reg.models else None)
+        client.cfg = dataclasses.replace(client.cfg, max_tokens=max(PLAN_TOKENS, client.cfg.max_tokens))
+        with model_turn(self.home, timeout=1800, who="Studio", doing="The film crew is planning", owner=True):
+            client.activate()
+            r = client.complete([{"role": "user", "content": prompt}])
+        if r.error:
+            raise StudioError(r.error)
+        return r.text
+
     def _ask_model(self, prompt: str, images: list[bytes]) -> str:
         from .. import qa
         from ..gpu import model_turn
         from ..media import see, unload_llms
-        with model_turn(self.home, timeout=1800):
+        with model_turn(self.home, timeout=1800, who="Studio", doing="Writing an ad", owner=True):
             text = see(qa.VLM, prompt, images, side=1024, temperature=0.7, json_mode=True, keep="0")
             unload_llms()
         return text
@@ -419,7 +753,7 @@ class Studio:
         files = []
         for k, data in enumerate(photos[:3]):
             p = os.path.join(self.home, "studio", f"{jid}-{k + 1}.img")
-            open(p, "wb").write(data)
+            Path(p).write_bytes(data)
             files.append(p)
         job = {"id": jid, "status": "queued", "created": time.time(), "to": to, "photos": files,
                "title": str(form.get("title") or "")[:80], "price": str(form.get("price") or "")[:20],
@@ -434,6 +768,12 @@ class Studio:
             self._save()
         self._wake.set()
         return job
+
+    def _turn(self, job: dict, hours: int, doing: str):
+        """The GPU for one job. One asked for during a pause is what the owner paused for, so it runs."""
+        from .. import gpu
+        return gpu.model_turn(self.home, timeout=hours * 3600, who="Studio", doing=doing, soon=True,
+                              owner=job["created"] > (gpu.paused(self.home) or float("inf")))
 
     def _worker(self) -> None:
         while True:
@@ -466,15 +806,14 @@ class Studio:
         import importlib
 
         from .. import ads, lipsync, media, prompting, qa, workflows
-        from ..gpu import model_turn
         # a fix to the video code reaches the next job without a restart (a restart kills the running one)
         for m in (prompting, workflows, media, qa, lipsync, ads):
             importlib.reload(m)
         cfg = media.config(self.home)
         if cfg is None:
             raise StudioError("ComfyUI is not installed")
-        photos = [open(p, "rb").read() for p in job["photos"]]
-        with model_turn(self.home, timeout=4 * 3600):     # after any agent turn that holds the GPU
+        photos = [Path(p).read_bytes() for p in job["photos"]]
+        with self._turn(job, 4, f"Making an ad: {job['title']}"):
             r = ads.make_ad(cfg, ads.setup(cfg), self.workspace_of(job["to"]), photos[0], job["lines"],
                             scenes=job["scenes"] or None, hooks=job["hooks"] or None, more_photos=photos[1:],
                             title=job["title"], price=job["price"], cta=job["cta"] or "Follow for more",
@@ -493,7 +832,7 @@ class Studio:
         jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
         os.makedirs(os.path.join(self.home, "studio"), exist_ok=True)
         p = os.path.join(self.home, "studio", f"{jid}-1.img")
-        open(p, "wb").write(photos[0])
+        Path(p).write_bytes(photos[0])
         job = {"id": jid, "kind": "3d", "status": "queued", "created": time.time(), "to": to, "photos": [p],
                "title": str(form.get("title") or "3D model")[:80], "lines": [], "hashtags": [],
                "source": str(form.get("source") or "")[:500], "videos": [], "error": ""}
@@ -534,7 +873,7 @@ class Studio:
         files = []
         for k, data in enumerate(photos[:30]):
             files.append(os.path.join(d, f"{k:02d}.img"))
-            open(files[-1], "wb").write(data)
+            Path(files[-1]).write_bytes(data)
         job = {"id": jid, "kind": "train", "status": "queued", "created": time.time(), "to": to, "photos": files,
                "title": title[:80] or name, "name": name, "subject": str(form.get("about") or title)[:300],
                "lines": [], "hashtags": [], "videos": [], "error": ""}
@@ -548,15 +887,14 @@ class Studio:
         import importlib
 
         from .. import media, train, workflows
-        from ..gpu import model_turn
         for m in (media, train, workflows):
             importlib.reload(m)
         cfg = media.config(self.home)
         if cfg is None:
             raise StudioError("ComfyUI is not installed")
         ws = self.workspace_of(job["to"])
-        photos = [open(p, "rb").read() for p in job["photos"]]
-        with model_turn(self.home, timeout=6 * 3600):
+        photos = [Path(p).read_bytes() for p in job["photos"]]
+        with self._turn(job, 6, f"Learning a product: {job['title']}"):
             media.unload_llms()
             lora = train.train(cfg["comfy_dir"], os.path.join(ws, "training", job["name"]), photos, job["name"],
                                job["subject"])
@@ -573,18 +911,17 @@ class Studio:
         import importlib
 
         from .. import media, studio3d
-        from ..gpu import model_turn
         for m in (media, studio3d):
             importlib.reload(m)
         cfg = media.config(self.home)
         if cfg is None:
             raise StudioError("ComfyUI is not installed")
         ws = self.workspace_of(job["to"])
-        png = media.as_png(open(job["photos"][0], "rb").read())
+        png = media.as_png(Path(job["photos"][0]).read_bytes())
         meta = {"tool": "generate_3d", "title": job["title"], "source": job.get("source", "")}
         for attempt in (1, 2):    # ComfyUI's VRAM manager sometimes fails a load (IndexError); a second run works
             try:
-                with model_turn(self.home, timeout=2 * 3600):
+                with self._turn(job, 2, f"Making a 3D model: {job['title']}"):
                     saved = media.generate(cfg, ws, lambda c: studio3d.graph(c, c.upload(png, "object.png"), None),
                                            "3d " + job["title"], meta=meta)
                 break
@@ -608,7 +945,7 @@ class Studio:
         ws = self.workspace_of(job["to"])
         os.makedirs(os.path.join(ws, "drafts", "posts"), exist_ok=True)
         tags = " ".join(t if t.startswith("#") else "#" + t for t in job["hashtags"])
-        for k, v in enumerate(job["videos"]):
+        for v in job["videos"]:
             name = v["file"].rsplit(".", 1)[0]
             if v.get("review"):
                 with open(os.path.join(ws, "drafts", "posts", name + "-review.md"), "w", encoding="utf-8") as f:
@@ -687,7 +1024,7 @@ def godot_build(game: str, run=None) -> str:
     if not os.path.isfile(os.path.join(game, "project.godot")):
         return "there is no game/project.godot"
     if not os.path.isfile(os.path.join(game, "export_presets.cfg")):
-        open(os.path.join(game, "export_presets.cfg"), "w", encoding="utf-8").write(WEB_PRESET)
+        Path(os.path.join(game, "export_presets.cfg")).write_text(WEB_PRESET, encoding="utf-8")
     os.makedirs(os.path.join(game, "build"), exist_ok=True)
     out = []
     for args, limit in ((["--import"], 300), (["--quit-after", "3000", "--", "--bot"], 180),

@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+from pathlib import Path
 
 import yaml
 
@@ -72,15 +73,21 @@ def render(lines: list[str], rules: dict[str, list[str]]) -> str:
 
 
 def set_rule(text: str, tool: str, glob: str, where: str) -> str:
+    """Move one rule to a section, leaving every other line, comments included, where it is."""
     where = where.capitalize()
     if where not in SECTIONS:
         raise SystemExit(f"where must be do, ask or never, not {where!r}")
-    lines, rules = parse(text)
-    rule = f"- {tool}: {glob}"
-    for s in SECTIONS:
-        rules[s] = [r for r in rules[s] if r != rule]
-    rules[where].append(rule)
-    return render(lines, rules)
+    same = {f"{tool}:{glob}"} | ({f"{tool}:*", f"{tool}:**"} if glob in ("*", "**") else set())
+    lines = [ln for ln in text.splitlines()
+             if not (ln.strip().startswith("-") and ln.strip()[1:].replace(" ", "") in same)]
+    heads = [i for i, ln in enumerate(lines) if re.match(r"##\s+\w+\s*$", ln)]
+    start = next((i for i in heads if re.match(rf"##\s+{where}\s*$", lines[i])), None)
+    if start is None:
+        return "\n".join([*lines, "", f"## {where}", f"- {tool}: {glob}"]).strip() + "\n"
+    end = next((i for i in heads if i > start), len(lines))
+    while end > start + 1 and not lines[end - 1].strip():
+        end -= 1
+    return "\n".join([*lines[:end], f"- {tool}: {glob}", *lines[end:]]).rstrip() + "\n"
 
 
 def preset(text: str, name: str) -> str:
@@ -108,7 +115,7 @@ def permissions(home: str, argv: list[str], say=print) -> int:
     path = os.path.join(home, "DELEGATION.md")
     if not os.path.exists(path):
         init_home(home)
-    text = open(path, encoding="utf-8").read()
+    text = Path(path).read_text(encoding="utf-8")
     if not argv or argv[0] == "show":
         _, rules = parse(text)
         say(f"{path}  (yours to edit by hand too; agents can never change it)")
@@ -164,7 +171,7 @@ def write_models(home: str, entry: dict) -> str:
 
 def save_key(home: str, name: str, value: str) -> None:
     path = os.path.join(home, ".env")
-    lines = [ln for ln in (open(path, encoding="utf-8").read().splitlines() if os.path.exists(path) else [])
+    lines = [ln for ln in (Path(path).read_text(encoding="utf-8").splitlines() if os.path.exists(path) else [])
              if not ln.startswith(name + "=")]
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join([*lines, f"{name}={value}"]) + "\n")
@@ -175,7 +182,7 @@ def load_keys(home: str) -> None:
     path = os.path.join(home, ".env")
     if not os.path.exists(path):
         return
-    for ln in open(path, encoding="utf-8"):
+    for ln in Path(path).read_text(encoding="utf-8").splitlines():
         k, sep, v = ln.strip().partition("=")
         if sep and k and not k.startswith("#"):
             os.environ.setdefault(k.strip(), v.strip().strip('"'))
@@ -207,6 +214,26 @@ def workspace_for(home: str) -> str | None:
 
 # ---- the wizard -------------------------------------------------------------------------------------------
 
+def _offer_pull(model: str, yes, q, say) -> None:
+    if not shutil.which("ollama"):
+        say("Ollama isn't installed: get it from https://ollama.com/download (Windows: winget install Ollama.Ollama),"
+            f" then run: ollama pull {model}")
+    elif not yes and not q(f"Download {model} now? (big models take a while) [Y/n]", "y").lower().startswith("n"):
+        subprocess.run(["ollama", "pull", model])
+
+
+def _ask_key(home: str, provider: str, base_url: str, opts: dict, yes, ask) -> str | None:
+    """The environment variable holding the API key, saving a key typed in now; None for a local server."""
+    key_env = opts.get("key_env") or PROVIDERS[provider]["key"]
+    if provider == "openai" and base_url.startswith(("http://localhost", "http://127.")):
+        key_env = opts.get("key_env")                    # a local OpenAI-compatible server needs no key
+    if key_env and not os.environ.get(key_env):
+        key = opts.get("api_key") or ("" if yes else ask(f"{key_env} (saved in {home}/.env, Enter to skip): ").strip())
+        if key:
+            save_key(home, key_env, key)
+    return key_env
+
+
 def setup(home: str, opts: dict, ask=input, say=print) -> int:
     yes = opts.get("yes")
 
@@ -233,25 +260,15 @@ def setup(home: str, opts: dict, ask=input, say=print) -> int:
         say("Installed: " + ", ".join(local))
     model = opts.get("model") or q("Model", default_model)
     if provider == "ollama" and model not in local and not any(m.split(":")[0] == model for m in local):
-        if not shutil.which("ollama"):
-            say("Ollama isn't installed: get it from https://ollama.com/download (Windows: winget install Ollama.Ollama),"
-                f" then run: ollama pull {model}")
-        elif not yes and not q(f"Download {model} now? (big models take a while) [Y/n]", "y").lower().startswith("n"):
-            subprocess.run(["ollama", "pull", model])
+        _offer_pull(model, yes, q, say)
     base_url = opts.get("base_url") or q("Server URL", PROVIDERS[provider]["base_url"])
-    key_env = opts.get("key_env") or PROVIDERS[provider]["key"]
-    if provider == "openai" and base_url.startswith(("http://localhost", "http://127.")):
-        key_env = opts.get("key_env")                    # a local OpenAI-compatible server needs no key
-    if key_env and not os.environ.get(key_env):
-        key = opts.get("api_key") or ("" if yes else ask(f"{key_env} (saved in {home}/.env, Enter to skip): ").strip())
-        if key:
-            save_key(home, key_env, key)
+    key_env = _ask_key(home, provider, base_url, opts, yes, ask)
     say(f"Model: {write_models(home, model_entry(provider, model, base_url, key_env))}")
     level = opts.get("permissions") or q("How much may it do without asking? cautious (asks before any change), "
                                          "balanced (edits and web reading on its own), autonomous (asks for nothing "
                                          "outside its Never list)", "cautious")
     path = os.path.join(home, "DELEGATION.md")
-    _write(path, preset(open(path, encoding="utf-8").read(), level))
+    _write(path, preset(Path(path).read_text(encoding="utf-8"), level))
     say(f"Permissions: {level} -> {path}  (change any time: harness permissions)")
     done = add_context(home, opts.get("about") or q("About you, in a line or two (what you do, what you want help "
                                                      "with); Enter to skip", ""),

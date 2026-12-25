@@ -1,0 +1,4 @@
+prompt: >-
+  Implement slugify() in slug.py exactly as SPEC.md describes. There are no tests yet: write your own
+  to check every rule in the spec.
+tags: [implement, spec, medium]

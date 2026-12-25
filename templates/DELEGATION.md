@@ -36,6 +36,11 @@ speed bump, not a sandbox.
 - todo_write: *
 - repo_map: **
 - search_sessions: *
+<!-- Messages. `send: coder` under Never keeps agents from writing to that one. -->
+- send: *
+- ask_user: *
+<!-- The shared task board (board.md). -->
+- board_*: *
 
 ## Ask
 <!-- Anything that changes files, runs commands, or edits memory/state. -->
@@ -51,6 +56,9 @@ speed bump, not a sandbox.
 - generate_video: *
 - generate_3d: *
 - make_ad: *
+- film_from_3d: *
+- film_brief: *
+- generate_voice: *
 - delegate: *
 - state_update: *
 

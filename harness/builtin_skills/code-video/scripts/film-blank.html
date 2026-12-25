@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>Working title</title>
+<script src="motion.js"></script>
+<style>
+  .head { position:absolute; left:80px; top:170px; width:920px }
+</style>
+<section id="one">
+  <div class="huge head" id="h1"><div data-fit>SAY ONE</div><div data-fit>THING.</div></div>
+  <svg class="world" width="1080" height="1920"><circle id="a" cx="540" cy="1130" r="330" fill="var(--pop)"/></svg>
+</section>
+<section id="two" data-ground="night">
+  <svg class="world" width="1080" height="1920"><circle id="b" cx="300" cy="1290" r="120" fill="var(--pop)"/><path id="line" d="M300 1290C520 1290 560 820 960 800" fill="none" stroke="var(--fg)" stroke-width="10"/></svg>
+  <div class="serif" id="h2" style="position:absolute;left:84px;top:190px;font-size:140px">Then show<br>what it does.</div>
+</section>
+<script>
+film(8, { accent: "#e2502a" });
+
+words("#h1", -1, { out: 2.4 });
+move("#a", .3, { scale: 1.12, for: 2.4, ease: "glide" });
+
+cut(3, "#two", { match: ["#a", "#b"] }); sound("air", 3, .4);
+words("#h2", 3.6);
+move("#line", 3.9, { draw: [0, 1], for: 1.4, ease: "glide" });
+look(5.2, [620, 1000, 860], { for: 1.6 });
+</script>

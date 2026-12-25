@@ -6,6 +6,7 @@ import json
 import time
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from harness.gateway import studio
@@ -30,6 +31,7 @@ def _wait(gw, status, timeout=10):
     raise AssertionError(f"job never reached {status}: {gw.studio.list()['jobs']}")
 
 
+@pytest.mark.studio_queue
 def test_draft_make_post_kit_and_results_log(server, tmp_path):
     gw = server.gw
     ws = tmp_path / "ws"
@@ -73,7 +75,7 @@ def test_draft_make_post_kit_and_results_log(server, tmp_path):
 
     p = {"job": job["id"], "file": "x-ad.mp4", "platform": "TikTok", "url": "https://www.tiktok.com/@x/video/1"}
     assert server.authed("POST", "/api/studio/posted", p).status == 200
-    rows = list(csv.DictReader(open(ws / "research" / "results.csv", encoding="utf-8")))
+    rows = list(csv.DictReader(Path(ws / "research" / "results.csv").read_text(encoding="utf-8").splitlines()))
     assert rows[0]["url"].endswith("/video/1") and rows[0]["product"] == "Dog Raincoat" and rows[0]["platform"] == "TikTok"
     assert server.authed("POST", "/api/studio/posted", {**p, "url": "javascript:x"}).status == 400
 
@@ -88,6 +90,7 @@ def test_studio_refuses_what_it_should(server, tmp_path):
     assert server.req("GET", "/api/studio").status == 401
 
 
+@pytest.mark.studio_queue
 def test_a_failed_ad_is_reported_and_the_queue_goes_on(server):
     gw = server.gw
     gw.studio._make = lambda job: (_ for _ in ()).throw(RuntimeError("ComfyUI ran out of memory"))
@@ -148,6 +151,7 @@ def test_every_drafted_shot_is_told_the_one_setting():
                               " | moves: it slides | show: clear glass")
 
 
+@pytest.mark.studio_queue
 def test_a_3d_job_goes_to_the_3d_maker_and_its_model_shows_in_the_grid(tmp_path, monkeypatch):
     import base64 as b64
 
@@ -186,6 +190,7 @@ def test_training_takes_a_supplier_gallery_and_refuses_too_few_photos(tmp_path, 
         s.submit_train({"images": [b64.b64encode(b"x").decode()]})
 
 
+@pytest.mark.studio_queue
 def test_quick_jobs_route_by_kind_and_need_a_description(tmp_path, monkeypatch):
     import pytest
     s = studio.Studio(str(tmp_path), lambda to: str(tmp_path), make=lambda job: [])
@@ -231,6 +236,7 @@ def test_a_game_without_a_project_is_an_error_and_a_preset_is_written(tmp_path):
 
 def test_studio_reference_and_voice_inputs(tmp_path, monkeypatch):
     import base64
+
     import pytest
     monkeypatch.setattr(studio.Studio, "_worker", lambda self: None)
     s = studio.Studio(str(tmp_path), lambda to: str(tmp_path))
@@ -240,7 +246,7 @@ def test_studio_reference_and_voice_inputs(tmp_path, monkeypatch):
             with pytest.raises(studio.StudioError):
                 s.submit_quick(dict(kind=kind, prompt="move", images=images))
         job = s.submit_quick(dict(kind=kind, prompt="move", images=[ref], lyrics="private"))
-        assert open(job["photos"][0], "rb").read() == b"photo"
+        assert Path(job["photos"][0]).read_bytes() == b"photo"
         assert "private" not in str(job)
     with pytest.raises(studio.StudioError):
         s.submit_quick(dict(kind="voice", speaker="unlisted", prompt="hi"))
@@ -252,6 +258,7 @@ def test_studio_reference_and_voice_inputs(tmp_path, monkeypatch):
 
 def test_voiceover_keeps_timing_but_no_private_job_files(tmp_path, monkeypatch):
     from pathlib import Path
+
     from harness import ads
     from harness.gateway import dashboard
 
@@ -320,3 +327,263 @@ def test_an_agent_written_game_is_sandboxed_and_needs_its_own_key(server):
     for bad in ("/play/g9/" + "0" * 32 + "/index.html", "/play/g9/index.html", play.replace("g9", "g8", 1)):
         assert server.req("GET", bad).status == 404
     assert "play" not in json.dumps(gw.studio.jobs)                   # the key is never stored
+
+
+def test_a_product_photo_follows_the_chosen_shot_and_gets_its_texture(tmp_path, monkeypatch):
+    import base64
+    import io
+
+    import pytest
+    from PIL import Image
+
+    from harness import media, workflows
+    buf = io.BytesIO()
+    Image.new("RGB", (64, 64)).save(buf, "PNG")
+    monkeypatch.setattr(studio.Studio, "_worker", lambda self: None)
+    monkeypatch.setattr(studio, "photo_models", lambda cfg: ["ideogram"])
+    monkeypatch.setattr(media, "config", lambda home: {})
+    monkeypatch.setattr(media, "available_models", lambda cfg: set(workflows.Z_IMAGE + workflows.IDEOGRAM))
+    monkeypatch.setattr("importlib.reload", lambda m: m)
+    ran = []
+
+    class Client:
+        upload = staticmethod(lambda data, name: name)
+        fetch = staticmethod(lambda f: b"still")
+
+        def run(self, graph):
+            ran.append(graph)
+            return [{}]
+
+    def generate(cfg, ws, graph, prompt, meta=None):
+        ran.append(graph(Client()))
+        return ["media/x.png"]
+    monkeypatch.setattr(media, "generate", generate)
+    s = studio.Studio(str(tmp_path), lambda to: str(tmp_path))
+    form = dict(kind="photo", prompt="the mug on a table", images=[base64.b64encode(buf.getvalue()).decode()])
+    with pytest.raises(studio.StudioError, match="unknown light: candle"):
+        s.submit_quick({**form, "shot": {"light": "candle"}})
+    s._make_quick(s.submit_quick({**form, "shot": {"light": "golden hour", "angle": "low"}}))
+    still, texture = ran
+    asked = still["magic"]["inputs"]["prompt"] if "magic" in still else still["pos"]["inputs"]["text"]
+    assert asked.index("looking up at the product") < asked.index("evening sun") < asked.index("exactly the same")
+    assert texture["run"]["inputs"]["denoise"] == 0.10 and "evening sun" in texture["pos"]["inputs"]["text"]
+
+
+BRIEF = {"title": "Night shift", "logline": "x", "medium": "film", "cast": [{"id": "Mia", "look": "a tired waitress in a blue apron"}],
+         "place": {"look": "a small roadside diner", "light": "warm lamps"}, "camera": {"lens": "35mm", "palette": "teal and amber"},
+         "shots": [{"size": "wide shot", "move": "static", "who": ["mia"], "action": "Mia wipes the counter", "seconds": 4}]}
+
+
+def test_the_crew_plans_a_film_and_a_bad_plan_is_asked_for_once_more(server):
+    gw, said = server.gw, ["no plan today", "Here: " + json.dumps(BRIEF)]
+    gw.studio._ask = lambda prompt, images: said.pop(0)
+    r = server.authed("POST", "/api/studio/brief", {"idea": "a waitress, late at night", "shots": 1})
+    b = json.loads(r.body)["brief"]
+    assert r.status == 200 and not said and b["cast"][0]["id"] == "mia" and b["shots"][0]["who"] == ["mia"]
+    gw.studio._ask = lambda prompt, images: "still nothing"
+    assert server.authed("POST", "/api/studio/brief", {"idea": "x"}).status == 400
+    assert server.authed("POST", "/api/studio/brief", {"idea": " "}).status == 400
+
+
+def test_the_editor_sends_a_plan_back_once_and_the_worse_one_is_dropped(server):
+    shots = [{"size": z, "move": "static", "who": ["mia"], "action": "Mia wipes the counter", "seconds": 5} for z in ("wide shot", "medium shot", "close-up")]
+    plan, asked = {**BRIEF, "shots": shots}, []
+    good = {**plan, "shots": [{**shots[1]}, {**shots[0], "seconds": 6}, {**shots[2], "seconds": 3}]}
+    for second, sizes in ((good, "medium shot"), ({**good, "shots": good["shots"][:2]}, "wide shot"), ("no idea", "wide shot"), (plan, "wide shot")):
+        said = [json.dumps(plan), json.dumps(second)]
+        server.gw.studio._ask = lambda prompt, images, said=said: asked.append(prompt) or said.pop(0)
+        r = json.loads(server.authed("POST", "/api/studio/brief", {"idea": "a waitress", "shots": 3}).body)
+        assert not said and r["brief"]["shots"][0]["size"] == sizes
+        assert ("The editor would change" in r["sheet"]) == (sizes == "wide shot")
+    assert "Shot 1 is a wide shot" in asked[1] and "Every shot lasts 5 seconds" in asked[1] and '"Night shift"' in asked[1]
+
+
+def test_a_film_needs_its_brief_and_an_animation_a_known_style(tmp_path, monkeypatch):
+    (tmp_path / "h").mkdir()
+    s = studio.Studio(str(tmp_path / "h"), lambda to: str(tmp_path))
+    monkeypatch.setattr(s, "_wake", type("W", (), {"set": lambda self: None, "wait": lambda self, t=None: time.sleep(60), "clear": lambda self: None})())
+    for bad in ({"kind": "film", "prompt": "x"}, {"kind": "film", "prompt": "x", "brief": {**BRIEF, "shots": BRIEF["shots"] * 9}},
+                {"kind": "animation", "prompt": "x", "style": "nope"}, {"kind": "animation", "prompt": "x", "seconds": "long"}):
+        try:
+            s.submit_quick(bad)
+        except studio.StudioError:
+            continue
+        raise AssertionError(bad)
+    film = s.submit_quick({"kind": "film", "prompt": "x", "brief": BRIEF, "shape": "wide"})
+    assert film["opts"]["brief"]["shots"][0]["size"] == "wide shot" and film["opts"]["tall"] is False
+    assert s.submit_quick({"kind": "animation", "prompt": "x", "seconds": 500})["opts"]["seconds"] == 90
+
+
+def test_an_animation_is_kept_and_one_without_a_video_is_an_error(tmp_path, monkeypatch):
+    (tmp_path / "h").mkdir()
+    s = studio.Studio(str(tmp_path / "h"), lambda to: str(tmp_path))
+    job = {"id": "a1", "kind": "animation", "to": "", "title": "Octopus", "prompt": "three hearts",
+           "opts": {"style": "one line", "seconds": 20, "tall": True, "voice": True}}
+    monkeypatch.setattr(s, "_agent", lambda d, task: "I gave up")
+    try:
+        s._make_animation(job)
+        raise AssertionError("no video, no error")
+    except studio.StudioError as e:
+        assert "I gave up" in str(e)
+
+    def draw(d, task):
+        assert "one line" in task and "generate_voice" in task and "1080x1920" in task
+        Path(d, "out.mp4").write_bytes(b"0" * 30_000)
+        return "done"
+    monkeypatch.setattr(s, "_agent", draw)
+    assert (tmp_path / "media" / s._make_animation(job)[0]["file"]).is_file()
+
+
+def test_the_word_finder_answers_plain_words_and_serves_only_its_own_pictures(server):
+    words = json.loads(server.authed("GET", "/api/words?q=light%20through%20leaves").body)["words"]
+    assert words and {"name", "see", "use", "pic"} <= set(words[0])
+    assert server.authed("GET", "/book/..%2Fapp.js").status == 404
+
+
+@pytest.mark.studio_queue
+def test_a_film_stops_at_the_stills_takes_a_touch_up_and_films_only_what_is_missing(tmp_path, monkeypatch):
+    from harness import ads, crew, film, media, previz, qa
+    from harness import workflows as wf
+    did, ran, said = [], [], [{"ok": False, "problem": "two heads", "fix": "One head."}] * 2
+
+    class Comfy:
+        def __init__(self, cfg): pass
+        def start(self): did.append("start")
+        def stop(self): did.append("stop")
+        def free(self): did.append("freed")
+        def upload(self, data, name): return name
+        def run(self, graph): did.append(graph); return ["f"]
+        def fetch(self, f): return real.getvalue()
+    for name in ("scene", "image", "realism", "ltx"):
+        monkeypatch.setattr(wf, name, lambda *a, _n=name, **k: (_n, str(a[2]) if _n == "scene" else "", k.get("extra") or k.get("follow")))
+    monkeypatch.setattr(media, "Comfy", Comfy)
+    monkeypatch.setattr(media, "available_models", lambda cfg: set())           # without the control model every take edits the mock-up
+    monkeypatch.setattr(media, "config", lambda home: {"url": "x"})
+    monkeypatch.setattr(ads, "setup", lambda cfg: {"ffmpeg": "ffmpeg"})
+    import io as _io
+    real = _io.BytesIO()
+    Image.new("RGB", (160, 90), "red").save(real, "PNG")
+    monkeypatch.setattr(previz, "character_sheet", lambda *a: real.getvalue())
+    monkeypatch.setattr(media, "unload_llms", lambda: None)
+    monkeypatch.setattr(media, "_stop_later", lambda: None)
+    monkeypatch.setattr(qa, "unload", lambda: None)
+    monkeypatch.setattr(qa, "ask", lambda pics, q: {"ok": True, "problem": ""} if "reference sheet" in q else said.pop(0))
+    monkeypatch.setattr(media, "see", lambda *a, **k: 'The second. {"best": 2}')
+
+    def run(cmd, **k):                                  # the 3D mock-up and ffmpeg
+        ran.append(cmd)
+        out = "[]"
+        for i in range(2):
+            if "--clothe" in cmd:
+                Path(cmd[3], f"guide{cmd[-1][0]}.mp4").write_bytes(b"clothed")
+            elif "mockup.py" in str(cmd[1]):
+                Path(cmd[3], f"mock{i + 1}.png").write_bytes(b"mock")
+                Path(cmd[3], f"mock{i + 1}.mp4").write_bytes(b"moving")
+                out = '[{"view": {"things": [{"thing": "counter", "share": 0.3, "side": "left"}]}, "people": [{"who": "mia", "x": 0.2, "y": 0.4, "head": 0.1, "sees": "front"}]}, {"view": {"things": []}, "people": []}]'
+            elif cmd[-1] != "-":
+                Path(cmd[-1]).write_bytes(b"film")
+        return type("P", (), {"returncode": 0, "stderr": "" if k.get("text") else b"", "stdout": out if "mockup.py" in str(cmd[1]) else b"png"})()
+    monkeypatch.setattr(film.subprocess, "run", run)
+    monkeypatch.setattr(film, "length", lambda ff, clip: 4.0)
+    monkeypatch.setattr(film.Film, "_sound", lambda self, name, want: None)
+    monkeypatch.setattr(studio.importlib if hasattr(studio, "importlib") else __import__("importlib"), "reload", lambda m: m)
+    (tmp_path / "h").mkdir()
+    s = studio.Studio(str(tmp_path / "h"), lambda to: str(tmp_path))
+    two = crew.read(json.dumps({**BRIEF, "shots": [{**BRIEF["shots"][0], "size": "medium shot"}, {**BRIEF["shots"][0], "size": "close-up", "who": []}]}))
+    said[1:] = [{"ok": True, "problem": ""}, {"ok": False, "problem": "two heads"}, {"ok": False, "problem": "two heads"}]
+    job = s.submit_quick({"kind": "film", "prompt": "Night shift", "brief": two})
+
+    def until(status):
+        for _ in range(200):
+            if job["status"] == status:
+                return
+            time.sleep(.05)
+        raise AssertionError(job)
+    until("done")
+    kinds = [d[0] for d in did if isinstance(d, tuple)]
+    drawn = [d for d in did if d[0] == "scene"]             # the empty place; shot 1 in three passes (frame, clothes and room, face), three times; shot 2 gets its room
+    assert len(drawn) == 12 and kinds.count("ltx") == 0 and "One head." in drawn[6][1] and job["plan"].endswith(".mp4")
+    assert [v["review"] for v in job["videos"]] == ["two heads", ""] and did[-1] == "stop"
+    assert "empty place without people" in drawn[0][1] and not drawn[0][2]
+    assert "yellow figure" in drawn[1][1] and "Exactly 1 person" in drawn[1][1] and "the counter on the left" in drawn[1][1] and not drawn[1][2]
+    assert "on the left" in drawn[2][1] and "The room is the one in image 3" in drawn[2][1] and drawn[2][2] == ["film-cast-mia.png", "film-place.png"]
+    assert "Change only the facial features" in drawn[3][1] and drawn[3][2] == ["film-face.png"]
+    kept = tmp_path / "films" / job["id"]
+    (kept / "take1-2.png").write_bytes(b"the good one")
+    assert film.Film(str(kept), {}, "ffmpeg")._best(0) == 2
+    with_note = {"job": job["id"], "step": "touch", "shot": 0, "note": "make her smile"}
+    for bad in ({**with_note, "note": " "}, {**with_note, "shot": 7}, {**with_note, "step": "explode"}):
+        try:
+            s.film_step(bad)
+        except studio.StudioError:
+            continue
+        raise AssertionError(bad)
+    s.film_step(with_note)
+    until("done")
+    assert "make her smile" in str(did).lower() and len(job["videos"]) == 2 and (tmp_path / "films" / job["id"] / "still1.before.png").is_file()
+    said[:] = [{"ok": True, "problem": ""}, {"ok": False, "problem": "a cup appears", "fix": "The cup is there from the start."}]
+    s.film_step({"job": job["id"], "step": "shoot"})
+    until("done")
+    kinds = [d[0] for d in did if isinstance(d, tuple)]
+    # shot 1's still never passed the check, so nothing is painted over its mock-up; shot 2's did
+    assert [d[2] for d in did if d[0] == "ltx"] == [None, "film-guide.mp4", "film-guide.mp4"]
+    assert kinds.count("ltx") == 3 and "a cup appears" in job["videos"][0]["review"] and "concat=n=2" in [c[c.index("-filter_complex") + 1] for c in ran if "-filter_complex" in c][-1] and kinds.count("scene") == 13 and job["opts"]["filmed"] and job["videos"][0]["file"].endswith(".mp4")
+
+
+def test_every_picture_in_the_word_book_belongs_to_a_term_and_a_shelf_opens_whole(server):
+    from harness import lexicon
+    book = Path(studio.__file__).parent / "static" / "book"
+    terms = {f"{g}-{n.replace(' ', '-').replace(chr(39), '')}.jpg" for g, names in lexicon.ALL.items() for n in names}
+    pics = {p.name for p in book.glob("*.jpg")}
+    assert len(pics) > 70 and pics <= terms, pics - terms
+    shelf = json.loads(server.authed("GET", "/api/words?q=%23angle").body)["words"]
+    assert len(shelf) == len(lexicon.ANGLE) and all(w["pic"] for w in shelf)
+    assert server.authed("GET", "/book/" + shelf[0]["pic"]).status == 200
+
+
+def test_the_drawing_model_is_told_whose_back_it_sees_and_what_is_near(tmp_path):
+    from harness import crew, film
+    b = crew.read(json.dumps({**BRIEF, "cast": [*BRIEF["cast"], {"id": "ray", "look": "a man with grey hair"}],
+                              "shots": [{**BRIEF["shots"][0], "size": "medium shot", "angle": "over the shoulder", "who": ["mia", "ray"]}]}))
+    film.Film.begin(str(tmp_path), b, False)
+    (tmp_path / "view.json").write_text(json.dumps([{"view": {"things": [{"thing": "counter", "share": .2, "side": "left"}, {"thing": "far wall of the room", "share": .5, "side": "middle"}]},
+                                                     "people": [{"who": "mia", "x": .5, "sees": "front", "away": 3}, {"who": "ray", "x": .8, "sees": "back", "away": 1, "pose": "sit"}]}]))
+    said = film.Film(str(tmp_path), {}, "ffmpeg")._shaped(0)
+    assert "Exactly two people. Large in the foreground on the right, sitting, seen from behind, only the back of the head" in said
+    assert "In the middle, facing us: a tired waitress" in said and "Around: a counter, a plain dark wall far behind" in said
+
+
+def test_a_still_has_only_who_the_camera_sees_and_a_picture_of_hands_no_face(tmp_path):
+    from harness import crew, film
+    b = crew.read(json.dumps({**BRIEF, "cast": [{"id": "mia", "look": "a waitress with red hair, freckles, a green dress"}, {"id": "ray", "look": "a man with grey hair"}],
+                              "shots": [{"size": "medium close-up", "who": ["mia", "ray"], "focus": "mia", "action": "Mia looks up"}, {"size": "extreme close-up", "who": ["mia"], "action": "her fingers open"}]}))
+    film.Film.begin(str(tmp_path), b, False)
+    (tmp_path / "view.json").write_text(json.dumps([{"people": [{"who": "mia", "x": .5, "sees": "three-quarter left", "away": 2, "in": True}, {"who": "ray", "x": 4, "sees": "front", "away": 3, "in": False}]},
+                                                    {"people": [{"who": "mia", "x": .5, "sees": "left", "away": 1, "in": False}]}]))
+    f = film.Film(str(tmp_path), {}, "ffmpeg")
+    assert "One person. In the middle, in three-quarter view, the head turned to the left, the eyes on something outside the picture on the left: a waitress" in f._shaped(0) and "grey hair" not in f._shaped(0) + f._prompt(0)
+    assert "nly hands and forearms, close, of somebody wearing a green dress." in f._shaped(1) and "hair" not in f._shaped(1) and "hands fill the picture" in f._prompt(1)
+
+
+def test_the_set_names_its_colours():
+    from harness.film import colour
+    assert [colour(c) for c in ("#7a2222", "#e8dcc0", "#223a55", "#888888", "#5a4632", "#c43a33", "#9ad6b0", "#101010")] == [
+        "dark red", "cream", "dark blue", "grey", "brown", "red", "green", "black"]
+
+
+def test_a_new_head_goes_on_along_the_neck_and_not_through_the_collar():
+    from PIL import Image, ImageDraw
+
+    from harness import film
+
+    def take(shift):
+        im = Image.new("RGB", (600, 600), "#5a1010")
+        d = ImageDraw.Draw(im)
+        d.rectangle([90, 400, 510, 600], fill="#4fb5a0")
+        d.rectangle([262, 300, 338, 420], fill="#d9a080")
+        d.ellipse([210, 130, 390, 340], fill="#e0b090" if shift else "#d9a080")
+        d.polygon([(200 + shift, 380), (300 + shift, 470), (250 + shift, 370)], fill="white")
+        d.polygon([(400 + shift, 380), (300 + shift, 470), (350 + shift, 370)], fill="white")
+        return im
+    line = film.seam(take(0), take(28), 300, 235, 143)
+    assert max(y for _, y in line) < 370 and min(y for _, y in line) < 150       # under the chin, over the hair

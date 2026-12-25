@@ -1,0 +1,6 @@
+# production overrides (merged over base.yaml)
+api:
+  port: 80
+worker:
+  threads: 16
+  port_env: WORKER_PORT   # read the port from this environment variable when it is set

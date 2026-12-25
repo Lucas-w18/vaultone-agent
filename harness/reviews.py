@@ -11,7 +11,9 @@ import json
 import os
 import re
 import shutil
+import time
 from datetime import datetime
+from pathlib import Path
 
 KINDS = ("astra", "eye", "local", "ab")
 SEVERITIES = ("minor", "moderate", "major", "critical")
@@ -93,13 +95,29 @@ def load(home: str) -> list[dict]:
     return rows
 
 
+def cloud_off(home: str) -> bool:
+    """Pause cloud reviews for 24 hours from the first local-only wake."""
+    try:
+        started = Path(home, "cloud-off", "started").stat().st_mtime
+    except FileNotFoundError:
+        return False
+    return time.time() < started + 86400
+
+
 def best_score(home: str, video: str) -> float | None:
-    """The latest scored verdict on this exact file (the owner's eye wins over a model's), or None if unreviewed."""
+    """Prefer human verdicts over model reviews. Local trials and A/B notes never authorize use."""
     path = os.path.join(home, "reviews", ad_id(video) + ".jsonl")
     if not os.path.isfile(path):
         return None
+    latest = {}
     with open(path, encoding="utf-8") as f:
-        rows = [r for r in (json.loads(x) for x in f if x.strip()) if r.get("score") is not None]
-    eye = [r for r in rows if r.get("kind") == "eye"]
-    return float((eye or rows)[-1]["score"]) if rows else None
+        for row in (json.loads(line) for line in f if line.strip()):
+            kind, score = row.get("kind"), row.get("score")
+            if kind in ("eye", "astra") and score is not None:
+                latest[kind] = score
+    score = latest.get("eye", latest.get("astra"))
+    # An invalid new verdict must not reveal an older passing score.
+    if isinstance(score, (float, int)) and not isinstance(score, bool) and 1 <= score <= 10:
+        return float(score)
+    return None
 

@@ -110,7 +110,7 @@ def shift(ffmpeg: str, video: str, offset: int, lead: float = 0.0) -> None:
     args += (["-ss", f"{d:.3f}", "-i", video] if offset > 0
              else ["-i", video, "-vf", f"tpad=start_duration={d:.3f}:start_mode=clone"])
     args += ["-an", "-c:v", "libx264", "-preset", "slow", "-crf", "14", tmp]
-    p = subprocess.run(args, capture_output=True, text=True, errors="replace",
+    p = subprocess.run(args, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=1800,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if p.returncode:
         raise RuntimeError(f"ffmpeg failed: {p.stderr.strip()[-300:]}")

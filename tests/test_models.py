@@ -1,10 +1,12 @@
 import json
+import os
 
 import httpx
 import pytest
 
 from harness.models import ModelClient, ModelConfig, Registry
 from harness.models.parse import parse_prompted_tool_calls, split_think_tags, validate_args
+from harness.models.types import ModelError
 
 ADD = {"name": "add", "description": "add", "parameters": {
     "type": "object", "properties": {"a": {"type": "integer"}, "b": {"type": "integer"}},
@@ -165,17 +167,22 @@ def test_malformed_call_retried_then_succeeds():
     assert "must be integer" in seen[1][1]["messages"][-1]["content"]
 
 
-def test_malformed_call_fails_cleanly_after_two_retries():
+def test_a_call_still_wrong_after_two_retries_goes_on_to_be_explained_by_the_tool():
     seen = []
     bad = ollama_msg(calls=[("nonexistent", {})])
     c = ModelClient(cfg(), http=scripted([bad, bad, bad], seen))
     r = c.complete([{"role": "user", "content": "q"}], [ADD])
-    assert len(seen) == 3 and r.tool_calls == [] and "after 3 attempts" in r.error
+    assert len(seen) == 3 and r.error is None and r.tool_calls[0].name == "nonexistent"
 
 
-def test_ollama_tool_call_parse_error_is_retried():
-    """Ollama returns HTTP 500 when a small model writes broken tool-call JSON: retry it like a bad call."""
-    seen, replies = [], iter([httpx.Response(500, json={"error": "error parsing tool call: raw='{...'"}),
+@pytest.mark.parametrize("body", [
+    {"error": "error parsing tool call: raw='{...'"},                                     # Ollama
+    {"error": {"code": 500, "message": "The model produced output that does not match "
+                                       "the expected peg-native format"}},                # llama.cpp
+])
+def test_server_side_tool_call_parse_error_is_retried(body):
+    """Ollama and llama.cpp answer HTTP 500 when the model writes a broken tool call: retry it like a bad call."""
+    seen, replies = [], iter([httpx.Response(500, json=body),
                               httpx.Response(200, json=ollama_msg(calls=[("add", {"a": 2, "b": 3})]))])
 
     def handler(req):
@@ -184,7 +191,7 @@ def test_ollama_tool_call_parse_error_is_retried():
     c = ModelClient(cfg(), http=httpx.Client(transport=httpx.MockTransport(handler)))
     r = c.complete([{"role": "user", "content": "q"}], [ADD])
     assert r.error is None and r.attempts == 2 and r.tool_calls[0].arguments == {"a": 2, "b": 3}
-    assert "not valid JSON" in seen[1]["messages"][-1]["content"]
+    assert "malformed and was NOT executed" in seen[1]["messages"][-1]["content"]
 
 
 def test_http_error_is_clean():
@@ -195,8 +202,9 @@ def test_http_error_is_clean():
 
 # ── registry ─────────────────────────────────────────────────────────────────
 def test_registry_loads_repo_models_yaml():
-    from harness import REPO_DIR
     import os
+
+    from harness import REPO_DIR
     reg = Registry.load(os.path.join(REPO_DIR, "models.yaml"))
     assert reg.get().name == "build_model"
     assert "uncensored" in reg.get("test_model").model.lower()   # an abliterated build (local tag or public one)
@@ -212,8 +220,9 @@ def test_registry_rejects_unknown_keys(tmp_path):
 
 @pytest.mark.live
 def test_live_smoke_build_model():
-    from harness import REPO_DIR
     import os
+
+    from harness import REPO_DIR
     from harness.models import smoke
     reg = Registry.load(os.path.join(REPO_DIR, "models.yaml"))
     row = smoke.run(ModelClient(reg.get("build_model")))
@@ -270,11 +279,161 @@ def test_llamacpp_keeps_one_model_loaded_like_ollama():
 def test_vision_helper_follows_the_backend_in_models_yaml(tmp_path, monkeypatch):
     from harness import media
     (tmp_path / "models.yaml").write_text(
-        "models:\n  stack-agent: {provider: llamacpp, base_url: 'http://h:8080/v1', model: qwen4-35b-uncensored}\n")
+        "models:\n  build_model: {provider: llamacpp, base_url: 'http://h:8080/v1', model: qwen4-35b-uncensored}\n")
     monkeypatch.setattr(media.os.path, "expanduser", lambda p: str(tmp_path) if p == "~/.vaultone" else p)
     seen = []
     http = scripted([{"choices": [{"message": {"content": '{"ok": true}'}}]}], seen)
     monkeypatch.setattr(media, "image_b64", lambda data, side=1280: "QUJD")
-    assert media.see("stack-agent", "check", [b"img"], http=http) == '{"ok": true}'
+    assert media.see("build_model", "check", [b"img"], http=http) == '{"ok": true}'
     assert seen[0][0] == "/v1/chat/completions" and seen[0][1]["model"] == "qwen4-35b-uncensored"
+    assert seen[0][1]["chat_template_kwargs"] == {"enable_thinking": False} and seen[0][1]["max_tokens"] == 1500
     assert media.local_model("unknown-alias")["provider"] == "ollama"
+
+
+def test_vision_helper_lets_a_reasoning_model_think(tmp_path, monkeypatch):
+    """Muse told not to think reasons inside its answer until the tokens run out, and QA passes what it can't read."""
+    from harness import media
+    (tmp_path / "models.yaml").write_text(
+        "models:\n  build_model: {provider: llamacpp, base_url: 'http://h:8080/v1', model: muse, think: low}\n")
+    monkeypatch.setattr(media.os.path, "expanduser", lambda p: str(tmp_path) if p == "~/.vaultone" else p)
+    seen = []
+    http = scripted([{"choices": [{"message": {"content": "ok", "reasoning_content": "hmm"}}]}], seen)
+    assert media.see("build_model", "check", [], max_tokens=900, http=http) == "ok"
+    assert seen[0][1]["chat_template_kwargs"] == {"enable_thinking": True, "reasoning_effort": "low"}
+    assert seen[0][1]["max_tokens"] == 900 + media.THINK_ROOM
+
+
+def test_validate_args_checks_the_items_of_a_list():
+    item = {"type": "object", "properties": {"text": {"type": "string"}, "status": {"enum": ["pending", "done"]}},
+            "required": ["text", "status"]}
+    s = {"type": "object", "properties": {"items": {"type": "array", "items": item}}, "required": ["items"]}
+    assert validate_args(s, {"items": [{"text": "a", "status": "done"}]}) == []
+    errs = validate_args(s, {"items": [{"text": "a", "status": "done"}, {"text": "b", "status": "completed"}, "c"]})
+    assert "items[1]" in errs[0] and "completed" in errs[0] and "items[2]" in errs[1]
+
+
+def test_a_server_swapping_models_is_waited_for(monkeypatch):
+    from harness.models import providers
+    monkeypatch.setattr(providers, "BUSY_POLL", 0)
+    replies = [httpx.Response(503, text="server is shutting down"), httpx.Response(503, text="loading model"),
+               httpx.Response(200, json={"choices": [{"message": {"content": "here"}}]})]
+    http = httpx.Client(transport=httpx.MockTransport(lambda _r: replies.pop(0)))
+    c = ModelClient(cfg(provider="openai", base_url="http://h/v1"), http=http)
+    assert c.complete([{"role": "user", "content": "x"}]).text == "here"
+
+
+def test_a_server_that_stays_busy_is_an_error(monkeypatch):
+    from harness.models import providers
+    monkeypatch.setattr(providers, "BUSY_WAIT", 0)
+    monkeypatch.setattr(providers, "BUSY_POLL", 0)
+    http = httpx.Client(transport=httpx.MockTransport(lambda _r: httpx.Response(503, text="busy")))
+    r = ModelClient(cfg(provider="openai", base_url="http://h/v1"), http=http).complete([{"role": "user", "content": "x"}])
+    assert "503" in r.error
+
+
+def test_llamacpp_reads_the_vision_file_ahead_of_a_load(tmp_path):
+    from harness.models.providers import LlamaCppProvider
+    vision = tmp_path / "vision.gguf"
+    vision.write_bytes(b"x" * 100)
+    state, asked = {"value": "unloaded", "args": ["-m", "a.gguf", "--mmproj", str(vision)]}, []
+
+    def handler(req):
+        asked.append(req.url.path)
+        return httpx.Response(200, json={"data": [{"id": "muse", "status": state}]})
+    p = LlamaCppProvider(cfg(provider="llamacpp", base_url="http://h:8080/v1", model="muse"),
+                         httpx.Client(transport=httpx.MockTransport(handler)))
+    p._read_ahead()
+    vision.unlink()
+    p._read_ahead()                                 # gone, or on another machine: loading goes on without it
+    state.update(value="loaded")
+    asked.clear()
+    p.activate()
+    assert asked == ["/models"]                     # already loaded: nothing to read
+
+
+def test_a_model_squeezed_out_of_the_gpu_is_given_room_once(monkeypatch):
+    os.makedirs(os.environ["VAULTONE_HOME"], exist_ok=True)
+    from harness import media
+    from harness.models.providers import LlamaCppProvider
+    did = []
+    monkeypatch.setattr(media, "config", lambda home: {"url": "x"})
+    monkeypatch.setattr(media, "close_idle", lambda cfg: did.append("closed ComfyUI"))
+    monkeypatch.setattr(LlamaCppProvider, "unload", lambda self: did.append("loaded afresh"))
+    monkeypatch.setattr(LlamaCppProvider, "best", {})
+    monkeypatch.setattr(LlamaCppProvider, "eased", -1e9)
+    p = LlamaCppProvider(cfg(provider="llamacpp", base_url="http://127.0.0.1:8080/v1", model="muse"))
+    read = lambda tokens, sec: p._watch_speed({"read_tokens": tokens, "read_seconds": sec})                 # noqa: E731
+    read(20000, 10)                                      # 2,000 a second: its best
+    read(300, 1)                                         # too short to say anything
+    read(20000, 15)                                      # slower, not squeezed
+    assert did == []
+    read(40000, 120)                                     # 333 a second
+    read(40000, 120)                                     # not again so soon
+    assert did == ["closed ComfyUI", "loaded afresh"]
+    did.clear()
+    monkeypatch.setattr(LlamaCppProvider, "eased", -1e9)
+    p._watch_speed({"output_tokens": 200, "gen_seconds": 5})
+    p._watch_speed({"output_tokens": 200, "gen_seconds": 50})
+    assert did == ["closed ComfyUI", "loaded afresh"]
+
+    did.clear()                                          # a new process knows the speed from the last one
+    monkeypatch.setattr(LlamaCppProvider, "best", {})
+    monkeypatch.setattr(LlamaCppProvider, "eased", -1e9)
+    p._watch_speed({"output_tokens": 1000, "guessed_tokens": 900, "gen_seconds": 2.5})      # copied text: 40 a second of its own
+    p._watch_speed({"output_tokens": 200, "gen_seconds": 5})
+    p.pictures = True
+    read(3000, 60)                                       # two pictures, read on the CPU
+    assert did == []
+    p.pictures = False
+    read(3000, 60)
+    assert did == ["closed ComfyUI", "loaded afresh"]
+
+
+def test_a_call_that_times_out_gets_a_fresh_model_and_one_more_try(monkeypatch):
+    from harness import media
+    from harness.models.providers import LlamaCppProvider
+    did, fail = [], [True]
+    monkeypatch.setattr(media, "config", lambda home: {"url": "x"})
+    monkeypatch.setattr(media, "after_render", lambda cfg: did.append("waited for the render"))
+    monkeypatch.setattr(media, "close_idle", lambda cfg: did.append("closed ComfyUI"))
+    monkeypatch.setattr(LlamaCppProvider, "unload", lambda self: did.append("loaded afresh"))
+    monkeypatch.setattr(LlamaCppProvider, "eased", -1e9)
+
+    def answer(request):
+        if fail and fail.pop():
+            raise httpx.ReadTimeout("timed out", request=request)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "hi"}}]})
+    p = LlamaCppProvider(cfg(provider="llamacpp", base_url="http://127.0.0.1:8080/v1", model="muse"),
+                         httpx.Client(transport=httpx.MockTransport(answer)))
+    ask = [{"role": "user", "content": "hello"}]
+    assert p.complete(ask, None).text == "hi"
+    assert did == ["waited for the render", "closed ComfyUI", "loaded afresh"]
+    fail[:] = [True, True]                               # still no answer: say so, don't go round again
+    with pytest.raises(ModelError):
+        p.complete(ask, None)
+
+
+def test_the_effort_level_reaches_any_openai_compatible_server():
+    from harness.models.providers import OpenAIProvider
+    body = lambda think: OpenAIProvider(cfg(provider="openai", base_url="http://h/v1", think=think))._request([], None)[0]     # noqa: E731
+    assert body("high")["reasoning_effort"] == "high" and "reasoning_effort" not in body(None) and "reasoning_effort" not in body(True)
+
+
+def test_a_model_that_finds_no_room_is_loaded_once_more(monkeypatch):
+    from harness import media
+    from harness.models import providers
+    left, did = [1], []
+    monkeypatch.setattr(media, "config", lambda home: {"url": "x"})
+    monkeypatch.setattr(media, "after_render", lambda cfg: None)
+    monkeypatch.setattr(media, "close_idle", lambda cfg: did.append("made room"))
+    monkeypatch.setattr(providers.LlamaCppProvider, "unload", lambda self: None)
+    monkeypatch.setattr(providers, "LOAD_AGAIN", 0)
+
+    def answer(request):
+        if left:
+            left.pop()
+            return httpx.Response(500, json={"error": {"message": "model name=muse failed to load"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "hi"}}]})
+    p = providers.LlamaCppProvider(cfg(provider="llamacpp", base_url="http://127.0.0.1:8080/v1", model="muse"),
+                                   httpx.Client(transport=httpx.MockTransport(answer)))
+    assert p.complete([{"role": "user", "content": "x"}], None).text == "hi" and did == ["made room"]

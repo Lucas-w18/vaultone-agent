@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><style>body{margin:0;overflow:hidden}canvas{display:block}</style>
+<!-- The page mockup.py draws with; the set and its camera are in filmset.js. window.shoot(brief, n) draws the first frame of shot n and says where everybody is
+     in the picture; frame(k), outside(), look(k), depth() and clothe(picture) are for that shot. window.FILM: the film's shape, when this page has another. -->
+<script type="module">
+import{board,filmset}from"./filmset.js";
+const R=board({preserveDrawingBuffer:true});R.setSize(innerWidth,innerHeight);document.body.append(R.domElement);
+const set=filmset(R,innerWidth,innerHeight,window.FILM);
+window.shoot=(b,n)=>{const film=set(b,n);Object.assign(window,{frame:film.frame,depth:film.depth,check:film.check,clothe:film.clothe,outside(){const corner=film.outside();window.look=film.look;return corner}});film.frame(0);return film.said};
+// the finished picture of shot m thrown onto the set, then the empty set seen by the camera of shot n: the same table, walls and window from another side
+let worn=null;window.wear=async(b,m,data)=>{const i=new Image();i.src="data:image/png;base64,"+data;await i.decode();worn=set(b,m);worn.clothe(i,true)};
+window.from=(b,n)=>{const o=set(b,n);o.aim(0);const q=worn.c;q.position.copy(o.c.position);q.quaternion.copy(o.c.quaternion);q.projectionMatrix.copy(o.c.projectionMatrix);q.projectionMatrixInverse.copy(o.c.projectionMatrixInverse);
+  worn.folk.forEach(g=>{g.visible=false});q.updateMatrixWorld(true);R.render(worn.S,q);o.dispose()};
+window.who=(b,n)=>{const o=set(b,n),said=o.who();o.dispose();return said};
+window.ready=true;
+</script>

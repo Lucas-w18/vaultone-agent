@@ -1,0 +1,84 @@
+<!doctype html><meta charset="utf-8"><title>This map lies</title>
+<!-- A map story, 14 s: Greenland is pulled to the equator and shrinks by the real projection, fills Africa 14 times, then the whole map bends to true sizes. -->
+<script src="motion.js"></script><script src="film-map.data.js">sound("swipe/glide", 2.9, .4); sound("tap/soft", 3.38, .5); sound("swipe/paper", 4.35, .5); sound("whoosh_big/cape", 5.7, .45); sound("tap/table", 6.95, .6);
+for (let i = 0; i < 14; i++) sound("note:" + ["D4", "E4", "F4", "G4", "A4", "C5", "D5", "E5", "F5", "G5", "A5", "C6", "D6", "F6"][i], STEP(i), .34 + i * .012);
+sound("impact/classic", STEP(13) + .02, .35); sound("swell", 11.3, .3); sound("whoosh_big/swell", 11.4, .4); sound("cut_hit/sub", 12.35, .4);
+</script>
+<style>
+  #page { position:absolute; left:0; top:0; width:1080px; height:620px; background:var(--fg); color:var(--bg); overflow:hidden }
+  .head { position:absolute; left:64px; top:160px; white-space:nowrap } .big { font-size:252px } #a4 { left:508px; font-size:104px; line-height:.92 } #n { position:absolute; left:30px; top:146px; width:440px; text-align:right; font-size:448px; color:#d53a17 }
+  svg text { font:800 44px Archivo; font-stretch:82%; text-anchor:middle } #land { fill:#58737c } #net { fill:none; stroke:var(--fg); stroke-width:1.5; opacity:.13 }
+  #shore path { fill:none; stroke-linejoin:round; stroke:#1d4152 } #shore path:nth-child(2n) { stroke:var(--bg) } #africa { fill:var(--fg) } #africa { stroke:var(--fg); stroke-width:3 } #africa2, #green { fill:var(--accent) } #africa2 { stroke:var(--accent); stroke-width:3 }
+  #trace, #twin { fill:none; stroke:var(--accent); stroke-width:4; stroke-dasharray:3 11; stroke-linecap:round } #twin { stroke-width:8; stroke-dasharray:none; stroke-linejoin:round }
+</style>
+<section id="map" data-ground="night">
+  <svg width="1080" height="1920">
+    <defs><clipPath id="fill"><rect id="level" x="-2000" width="6000" height="4000"/></clipPath><clipPath id="inside"><path id="africa3"/></clipPath></defs>
+    <g id="shore"><path stroke-width="58"/><path stroke-width="53"/><path stroke-width="38"/><path stroke-width="33"/><path stroke-width="20"/><path stroke-width="14"/></g>
+    <path id="net"/><path id="land"/><path id="africa"/><g clip-path="url(#fill)"><path id="africa2"/></g><g clip-path="url(#inside)"><path id="cuts" fill="none" stroke="var(--bg)" stroke-width="6"/></g>
+    <path id="trace"/><path id="twin"/><g id="lift"><path id="green"/></g>
+    <text id="lg2" fill="var(--fg)">Greenland</text><text id="la" fill="var(--bg)">Africa</text>
+  </svg>
+  <div id="page">
+    <div class="huge head big" id="a1">THIS MAP<br>LIES.</div>
+    <div class="huge head big" id="a2">THE SAME<br>SIZE?</div>
+    <div class="huge head big" id="a3">PULL IT<br>SOUTH.</div>
+    <div class="huge head" id="a4">GREENLANDS<br>IN ONE<br>AFRICA.</div>
+    <div class="huge num" id="n"></div>
+    <div class="huge head big" id="a5">THE TRUE<br>SIZES.</div>
+  </div>
+</section>
+<script>
+film(14, { accent:"#ff5a36", paper:"#f2e6cf", ink:"#0f2b3c" });
+const Q = s => document.querySelector(s), RAD = Math.PI / 180, { sin, cos, asin, atan2, tan, log, sqrt } = Math;
+// Two ways to flatten the Earth: Mercator (1569), and Lambert's equal-area view (1772), which keeps every size true. k goes from one to the other.
+const merc = (l, f) => [l, log(tan(Math.PI / 4 + f / 2))];
+const equal = (l, f, l0 = -14 * RAD, f0 = 26 * RAD) => { const c = sin(f0) * sin(f) + cos(f0) * cos(f) * cos(l - l0), q = sqrt(2 / Math.max(.02, 1 + c)); return [q * cos(f) * sin(l - l0) - .19, q * (cos(f0) * sin(f) - sin(f0) * cos(f) * cos(l - l0)) + .44]; };
+const ring = r => { const o = []; for (let i = 0; i < r.length; i += 2) o.push([r[i] / 20 * RAD, r[i + 1] / 20 * RAD]); return o; };
+const NEAR = r => Math.max(...r.map(([l, f]) => sin(.45) * sin(f) + cos(.45) * cos(f) * cos(l + .24))) > -.45;             // the far side of the Earth never comes into the picture
+const LAND = MAP.land.map(ring).filter(NEAR), AFRICA = MAP.africa.map(ring), GREEN = MAP.greenland.map(ring);
+// A shape carried over the globe itself: from its own middle to another place, without changing its size.
+const HOME = [-41 * RAD, 72 * RAD], turn = (p, a, b) => [p[0] * cos(a) - p[1] * sin(a), p[0] * sin(a) + p[1] * cos(a), b];
+const carry = (r, [l1, f1], spin) => r.map(([l, f]) => {
+  let v = [cos(f) * cos(l - HOME[0]), cos(f) * sin(l - HOME[0]), sin(f)];
+  let x = v[0] * cos(HOME[1]) + v[2] * sin(HOME[1]), z = -v[0] * sin(HOME[1]) + v[2] * cos(HOME[1]), y = v[1];         // its middle now at 0, 0
+  [y, z] = [y * cos(spin) - z * sin(spin), y * sin(spin) + z * cos(spin)];
+  const x2 = x * cos(f1) - z * sin(f1), z2 = x * sin(f1) + z * cos(f1); return [l1 + atan2(y, x2), asin(z2)]; });
+const NET = []; for (let l = -120; l <= 105; l += 15) NET.push(Array.from({ length: 41 }, (_, i) => [l * RAD, (-60 + i * 3.5) * RAD])); for (let f = -60; f <= 75; f += 15) NET.push(Array.from({ length: 61 }, (_, i) => [(-120 + i * 3.75) * RAD, f * RAD]));
+const size = pts => Math.abs(pts.reduce((s, p, i) => { const q = pts[(i + 1) % pts.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0) / 2);
+const TRUE = size(GREEN[0].map(p => equal(...p)));
+
+words("#a1", -1, { out: 1.9 });
+words("#a2", 2.2, { out: 4.0 });
+words("#a3", 4.3, { out: 7.0 });
+words("#a4", 7.3, { out: 10.2 });
+words("#a5", 11.0, {});
+move("#n", 9.15, { scale: [1.14, 1], for: .4, stay: true, pivot: "80% 60%" });
+move("#n", 10.1, { y: -120, show: 0, for: .25, ease: "leave" });
+const STEP = i => 7.55 + 1.6 * (i / 13) ** .8;                      // the slices come in, a little faster each time
+each((t, frame) => {
+  const k = ease(P(t, 10.4, 12.4), "glide"), go = ease(P(t, 4.5, 6.9), "glide"), up = ease(P(t, 4.1, 4.5)) * (1 - ease(P(t, 6.8, 7.1)));
+  // the camera: both lands, then Africa, then the whole world
+  const near = ease(P(t, 5.0, 7.3), "glide") - k, open = 1 - ease(P(t, -.4, 2.1), "glide"), R = mix(mix(318 + 190 * open, 610, near), 436, k) + 9 * P(t, 12.4, 14), cx = mix(mix(-11 - 14 * open, 8, near), -11, k) * RAD, y0 = mix(mix(1585 + 470 * open, 1420, near), 1310, k);
+  const put = p => { const a = merc(...p), b = k ? equal(...p) : a; return [540 + R * (mix(a[0], b[0], k) - cx), y0 - R * mix(a[1], b[1], k)]; };
+  const path = (rs, shut = "Z") => rs.map(r => { const o = r.map(put); return Math.max(...o.map(p => p[1])) < -80 || Math.min(...o.map(p => p[1])) > 2000 ? "" : "M" + o.map(p => p[0].toFixed(1) + " " + p[1].toFixed(1)).join("L") + shut; }).join("");
+  const land = path(LAND); Q("#land").setAttribute("d", land); Q("#net").setAttribute("d", path(NET, ""));
+  const af = path(AFRICA); Q("#africa").setAttribute("d", af); for (const x of ["#africa2", "#africa3"]) Q(x).setAttribute("d", af);
+  document.querySelectorAll("#shore path").forEach(e => e.setAttribute("d", land));
+  const back = ease(P(t, 10.0, 11.2), "glide"), way = go - back, at = [mix(HOME[0], -24 * RAD, way), mix(HOME[1], 3 * RAD, way)];
+  const g = GREEN.map(r => carry(r, at, -.12 * way)), gp = g.map(r => r.map(put));
+  Q("#green").setAttribute("d", path(g)); Q("#lift").style.filter = up > .01 ? `drop-shadow(${-10 * up}px ${26 * up}px ${14 * up}px rgba(4,16,24,.55))` : "";
+  Q("#trace").setAttribute("d", path(GREEN)); Q("#trace").style.opacity = P(t, 4.3, 4.6) * (1 - P(t, 10.9, 11.2));
+  const mid = gp[0].reduce((s, p) => [s[0] + p[0] / gp[0].length, s[1] + p[1] / gp[0].length], [0, 0]);
+  const over = ease(P(t, 2.5, 3.4), "glide");                     // the same outline, laid over Africa
+  const lay = put([20 * RAD, 4 * RAD]); Q("#twin").setAttribute("d", over && t < 4.4 ? path(GREEN) : ""); Q("#twin").setAttribute("transform", `translate(${(lay[0] - mid[0]) * over} ${(lay[1] - mid[1]) * over})`); Q("#twin").style.opacity = 1 - P(t, 4.1, 4.4);
+  const low = Math.max(...gp[0].map(p => p[1]));
+  Q("#lg2").setAttribute("transform", `translate(${mid[0] - 40 * k} ${low + 58})`); Q("#lg2").style.opacity = 1 - P(t, 10.0, 10.2) + P(t, 12.3, 12.6);
+  const a = put([21 * RAD, 7 * RAD]); Q("#la").setAttribute("transform", `translate(${a[0]} ${a[1]}) scale(${mix(1, 1.5, near + k)})`); Q("#la").style.opacity = P(t, 1.0, 1.3) - P(t, 7.2, 7.5) + P(t, 12.3, 12.6);
+  const n = Array.from({ length: 14 }, (_, i) => STEP(i)).filter(s => t >= s).length, f = [...MAP.slices, 38];
+  const lat = n ? mix(n > 1 ? f[n - 2] : -36, f[n - 1], ease(P(t, STEP(n - 1), STEP(n - 1) + .13))) : -40;
+  Q("#level").setAttribute("y", put([0, lat * RAD])[1]); Q("#africa2").style.opacity = 1 - P(t, 10.3, 10.9);
+  Q("#cuts").setAttribute("d", f.slice(0, Math.max(0, n - 1)).map(l => { const y = put([0, l * RAD])[1]; return `M${put([-20 * RAD, 0])[0]} ${y}H${put([52 * RAD, 0])[0]}`; }).join("")); Q("#cuts").style.opacity = 1 - P(t, 10.1, 10.5);
+  if (t === frame) Q("#n").textContent = n > 1 ? n : "";
+});
+</script>

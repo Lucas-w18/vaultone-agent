@@ -25,6 +25,7 @@ A call is judged on its subjects, extracted from its arguments:
 | `path`, `file_path`, `target`, `dest`, `src`, `cwd`, … | path | resolved (symlinks, `..`), then workspace-relative posix; outside the workspace = absolute |
 | `command`, `cmd`, `script` | text | whitespace-collapsed command, `*` matches anything, case-insensitive |
 | `url`, `name`, `skill`, `query` | text | as above |
+| `to`, for the `send` tool only | text | the recipient's name, lower case without `@`: `send: coder`. For any other tool `to` is a path |
 | none of these | text | the empty string |
 
 Relative path globs only match paths inside the workspace; absolute globs

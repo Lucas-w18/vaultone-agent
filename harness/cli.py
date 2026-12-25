@@ -2,13 +2,20 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import sys
+from pathlib import Path
 
 from rich.console import Console
 from rich.table import Table
 
 from . import DEFAULTS_DIR
+
+
+def _home(args) -> str:
+    from .instructions import vaultone_home
+    return os.path.realpath(os.path.expanduser(args.home or vaultone_home()))
 
 
 def models_path(arg: str | None = None, home: str | None = None) -> str:
@@ -23,8 +30,7 @@ def models_path(arg: str | None = None, home: str | None = None) -> str:
 
 
 def cmd_models(args) -> int:
-    from .models import Registry
-    from .models import smoke
+    from .models import Registry, smoke
     con = Console()
     reg = Registry.load(models_path(args.models, args.home))
     if args.action == "list":
@@ -55,6 +61,113 @@ def cmd_models(args) -> int:
     return 0 if all(r["plain"] and r["tool"] and r["recovery"] for r in rows) else 1
 
 
+SUITES = ("builtin", "swe", "swe-train", "swe-holdout", "all")
+
+
+def _eval_tasks(args, home: str) -> list:
+    """The tasks --suite and --tasks name: ours, SWE-bench's (all, train or holdout), or both."""
+    from . import evals
+    from .evals import swebench
+    names = args.tasks.split(",") if args.tasks else None
+    if args.suite == "builtin":
+        return evals.load_tasks(names)
+    tasks = swebench.load(os.path.join(home, "evals", "swe"), {"swe-train": "train", "swe-holdout": "holdout"}.get(args.suite, ""))
+    if not tasks:
+        raise SystemExit("no SWE-bench tasks yet: run `vaultone eval --setup-swe 40` first")
+    if args.suite == "all":
+        tasks = evals.load_tasks() + tasks
+    return [t for t in tasks if not names or t.name in names]
+
+
+def cmd_eval(args) -> int:
+    """Run the eval suite: real tasks in fresh homes, checked by hidden tests."""
+    from . import evals
+    from .models import Registry
+    home = _home(args)
+    if args.setup_swe:
+        from .evals import swebench
+        tasks = swebench.setup(os.path.join(home, "evals", "swe"), args.setup_swe,
+                               say=lambda m: print(m, flush=True))
+        print(f"{len(tasks)} SWE-bench tasks ready")
+        return 0
+    mp = models_path(args.models, home)
+    model = args.model or Registry.load(mp).default
+    tasks = _eval_tasks(args, home)[:args.limit]
+    guidance = Path(args.guidance).read_text(encoding="utf-8") if args.guidance else ""
+    con = Console()
+    con.print(f"{len(tasks)} tasks on {model}" + (f" with {args.guidance}" if args.guidance else ""))
+
+    def show(r):
+        mark = "[green]pass[/]" if r.passed else "[red]FAIL[/]"
+        con.print(f"  {mark}  {r.task:<26} {r.seconds:>6.0f}s  {'' if r.passed else r.why}", highlight=False)
+    out = evals.run_suite(model, mp, tasks, guidance, record=os.path.join(home, "evals", "results.jsonl"),
+                          label=args.label or "", on_result=show, review=args.review, lean=args.lean)
+    con.print(f"{out['passed']}/{out['total']} passed ({out['score']:.0%}) in {out['seconds'] / 60:.1f} min")
+    return 0
+
+
+def cmd_improve(args) -> int:
+    """Rounds of self-improvement: propose new working rules, keep them only if the eval suite improves."""
+    from . import improve
+    from .models import Registry
+    home = _home(args)
+    if args.apply:
+        print(improve.apply(home))
+        return 0
+    mp = models_path(args.models, home)
+    reg = Registry.load(mp)
+    model = args.model or reg.default
+    proposer = reg.client(args.proposer or model)
+    tasks, holdout = _eval_tasks(args, home), []
+    if args.suite == "swe":
+        tasks, holdout = ([t for t in tasks if t.row["split"] == s] for s in ("train", "holdout"))
+    if args.evolve:
+        try:
+            row = improve.evolve(home, model, mp, proposer, tasks[:args.limit], args.evolve, holdout=holdout[:args.limit])
+        except ModuleNotFoundError:
+            raise SystemExit("--evolve needs GEPA: pip install gepa") from None
+        print(row["why"])
+        return 0
+    for n in range(1, args.rounds + 1):
+        print(f"── round {n} of {args.rounds}")
+        row = improve.run_round(home, model, mp, proposer, tasks[:args.limit], holdout=holdout[:args.limit])
+        print(row["why"])
+    return 0
+
+
+def cmd_word(args) -> int:
+    """What's the word for ...? Plain words in, the trade's terms out."""
+    from . import lexicon
+    con, hits = Console(), lexicon.find(" ".join(args.words), 12)
+    for g, n, see, use in hits:
+        con.print(f"[bold]{n}[/]  [dim]{g}[/]\n  {see}\n  [dim]for {use}[/]", highlight=False)
+    if not hits:
+        con.print("Nothing fits. The book has:\n" + lexicon.menu(), markup=False, highlight=False)
+    return 0
+
+
+def cmd_scout(args) -> int:
+    """Look at what is new at the frontier, once."""
+    from . import scout
+    print(scout.look(_home(args)) or "nothing new since last time")
+    return 0
+
+
+def cmd_doctor(args) -> int:
+    from . import doctor
+    home = _home(args)
+    checks = doctor.run(home, models_path(args.models, home))
+    con = Console()
+    style = {doctor.OK: "[green]ok  [/]", doctor.WARN: "[yellow]warn[/]", doctor.FAIL: "[red]FAIL[/]"}
+    for c in checks:
+        con.print(f"{style[c.status]}  [bold]{c.name}[/]  {c.detail}")
+        if c.fix:
+            con.print(f"        [dim]fix: {c.fix}[/]")
+    failed = sum(c.status == doctor.FAIL for c in checks)
+    con.print(f"\n{failed} problem(s)" if failed else "\neverything needed is in place")
+    return 1 if failed else 0
+
+
 def cmd_serve(args) -> int:
     from .app import Project
     from .gateway.security import BindRefused, check_bind, load_or_create_token, rotate_token, tailscale_info
@@ -82,7 +195,7 @@ def cmd_serve(args) -> int:
         return 2
     gi = os.path.join(project.home, ".gitignore")
     if os.path.isdir(os.path.join(project.home, ".git")):
-        txt = open(gi, encoding="utf-8").read() if os.path.isfile(gi) else ""
+        txt = Path(gi).read_text(encoding="utf-8") if os.path.isfile(gi) else ""
         if "gateway_token" not in txt:
             con.print(f"[yellow]warning: your home is a git repo; add `gateway_token` to {gi}[/]")
     _check_sandbox(project, con)
@@ -112,6 +225,7 @@ def _start_scheduled_agents(project, con):
     background thread, so one process is the whole persistent agent."""
     import threading
 
+    from .gpu import paused
     from .scheduler import Scheduler, SchedulerBusy, load_prompt_jobs
     try:
         jobs = load_prompt_jobs(project)
@@ -119,7 +233,8 @@ def _start_scheduled_agents(project, con):
         con.print(f"[yellow]scheduled agents not started: {e}[/]")
         return None
     sch = Scheduler(jobs, os.path.join(project.home, "schedule_state.json"),
-                    os.path.join(project.home, "schedule_log.jsonl"), reload=lambda: load_prompt_jobs(project))
+                    os.path.join(project.home, "schedule_log.jsonl"), reload=lambda: load_prompt_jobs(project),
+                    paused=lambda: paused(project.home))
     show = lambda r: con.print(f"{r['ts']} {r['job']} {'ok' if r['ok'] else 'FAILED'} "   # noqa: E731
                                f"{r.get('result') or r.get('error', '')}"[:300], markup=False, highlight=False)
 
@@ -138,7 +253,10 @@ def cmd_run(args) -> int:
     """Headless: one agent turn on a task, then exit. For scripts, CI and tools that drive harnesses.
     Ask-rules are denied (nobody is there to approve) unless --yes; Never always holds."""
     import json
+
     from .app import Project
+    from .checkpoints import checkpoint, review_request
+    from .gpu import LongTurn
     from .sessions import Session
     project = Project.at(args.home, args.workspace, args.models)
     task = " ".join(args.task) if args.task and args.task != ["-"] else sys.stdin.read()
@@ -147,19 +265,42 @@ def cmd_run(args) -> int:
         return 2
     skills = project.skills()
     client = project.client(args.model)
-    client.activate()
     denied: list[str] = []
 
-    def approve(call, reason):
+    def approve(call, _reason):
         if not args.yes:
             denied.append(call.name)
         return bool(args.yes)
     d = project.dispatcher(skills, approve=approve)
-    s = Session.create(project.sessions_dir, client.cfg.name, project.system_prompt(skills, "agent"))
-    res = s.run_turn(client, d, task, step_cap=args.step_cap, handoff_path=project.handoff_path)
+    system = None
+    if args.lean:
+        from . import lean
+        d.allowed_tools = tuple(t for t in lean.TOOLS if t != "view_image" or client.cfg.vision)
+        system = lean.prompt(d.workspace)
+        extra = Path(project.home, "AGENTS.md").read_text(encoding="utf-8") if args.guidance else ""
+        system += f"\n\n{extra}" if extra else ""
+    s = Session.create(project.sessions_dir, client.cfg.name, system or project.system_prompt(skills, "agent"))
+    checkpoint(d.workspace, project.home, task)
+    log = None
+    if args.trajectory:
+        from .atif import Recorder
+        log = Recorder(args.trajectory, s.id, client.cfg.model, s.messages[0]["content"], task, client.cfg.think)
+    # one graphics card, one lock, whatever home this run was given; a benchmark that already holds it says so
+    with contextlib.nullcontext() if os.environ.get("VAULTONE_GPU_HELD") else LongTurn(None, who="vaultone run", doing=task[:80]) as turn:
+        client.activate()
+
+        def between_steps(kind, data):
+            if turn and kind == "thinking" and data["step"] > 1:
+                turn.next_step(client)
+            if log:
+                log.event(kind, data)
+        res = s.run_turn(client, d, task, step_cap=args.step_cap or (200 if args.lean else 40), handoff_path=project.handoff_path, on_event=between_steps,
+                         review=(lambda: review_request(d.workspace, project.home)) if args.review else None)
     s.close(project.state_path, res)
     if args.json:
-        print(json.dumps({"text": res.text, "stop_reason": res.stop_reason, "reason": res.reason,
+        # v: integrator contract version (docs/INTEGRATOR.md). Additive fields
+        # are non-breaking; removing or renaming one is a major bump.
+        print(json.dumps({"v": 1, "text": res.text, "stop_reason": res.stop_reason, "reason": res.reason,
                           "model": client.cfg.name, "workspace": d.workspace}, ensure_ascii=False))
     else:
         print(res.text or res.reason or "")
@@ -169,8 +310,11 @@ def cmd_run(args) -> int:
     return 0 if res.stop_reason != "error" else 1
 
 
+
+
 def cmd_wake(args) -> int:
     from .app import Project
+    from .gpu import paused
     from .scheduler import Scheduler, SchedulerBusy, load_prompt_jobs
     con = Console()
     project = Project.at(args.home, args.workspace, args.models)
@@ -183,7 +327,8 @@ def cmd_wake(args) -> int:
         con.print(f"[red]nothing to run:[/] no {path} and no agent with every/task in {project.home}/agents")
         return 2
     sch = Scheduler(jobs, os.path.join(project.home, "schedule_state.json"),
-                    os.path.join(project.home, "schedule_log.jsonl"))
+                    os.path.join(project.home, "schedule_log.jsonl"), reload=lambda: load_prompt_jobs(project, path),
+                    paused=lambda: paused(project.home))
     for j in jobs:
         con.print(f"  {j.name}: every {j.every:g}s")
     show = lambda r: con.print(f"{r['ts']} {r['job']} {'ok' if r['ok'] else 'FAILED'} {r['seconds']}s "
@@ -210,18 +355,87 @@ def _version() -> str:
         return "dev"
 
 
-def main(argv: list[str] | None = None) -> int:
+def cmd_init(args) -> int:
+    from .init import init_home
+    home = _home(args)
+    con = Console()
+    for rel, what in init_home(home):
+        con.print(f"  {'[green]created[/]' if what == 'created' else '[dim]kept   [/]'} {rel}")
+    con.print(f"home: {home}  — edit SOUL.md, USER.md, AGENTS.md and DELEGATION.md there.")
+    return 0
+
+
+def cmd_setup(args) -> int:
+    from . import setup as su
+    return su.setup(_home(args), {k: getattr(args, k) for k in ("provider", "model", "base_url", "key_env", "api_key",
+                                                               "permissions", "about", "style", "folder", "yes")})
+
+
+def cmd_permissions(args) -> int:
+    from . import setup as su
+    return su.permissions(_home(args), args.rest)
+
+
+def cmd_mcp(args) -> int:
+    """MCP server: gated file and skill tools over stdio, for other MCP clients."""
+    from .app import Project
+    from .mcp_server import SAFE_TOOLS, build_dispatcher, serve_stdio
+    tools = {t.strip() for t in args.tools.split(",") if t.strip()} if args.tools else SAFE_TOOLS
+    if extra := sorted(tools - SAFE_TOOLS):
+        print(f"not offered over MCP: {', '.join(extra)}; choose from {', '.join(sorted(SAFE_TOOLS))}", file=sys.stderr)
+        return 2
+    return serve_stdio(build_dispatcher(Project.at(args.home, args.workspace), args.yes, tools))
+
+
+def cmd_media(args) -> int:
+    from . import media, media_setup
+    return media_setup.main(media.config(_home(args)), args.rest)
+
+
+def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="vaultone", description="VaultOne: local agents under a permission gate. "
-                                 "With no command, starts the chat.")
+                                 "With no command, starts the chat; `vaultone <folder>` starts it there.")
     ap.add_argument("--version", action="version", version=f"vaultone {_version()}")
     ap.add_argument("--models", help="path to models.yaml")
     ap.add_argument("--home", help="private home (default: VAULTONE_HOME or ~/.vaultone)")
     ap.add_argument("--workspace", help="agent sandbox (default: <home>/workspace)")
+    ap.add_argument("--model", help="the chat's model (default: the one in models.yaml)")
+    ap.add_argument("--mode", choices=("agent", "chat"), default="agent", help="chat: no tools at all")
+    ap.add_argument("--resume", metavar="ID", help="go on with a saved chat")
+    ap.add_argument("-c", "--continue", dest="last", action="store_true", help="go on with this folder's last chat")
+    ap.add_argument("--step-cap", type=int, default=100, help="most model steps in one turn of the chat")
     sub = ap.add_subparsers(dest="cmd")
     m = sub.add_parser("models", help="list or smoke-test registered models")
     m.add_argument("action", choices=["list", "test"])
     m.add_argument("--only", help="test a single model (even if disabled)")
     sub.add_parser("init", help="create the private home from templates/ (never overwrites)")
+    ev = sub.add_parser("eval", help="run the eval suite: real coding tasks in fresh homes, checked by hidden tests")
+    ev.add_argument("--model", help="model name from models.yaml (default: the default model)")
+    ev.add_argument("--tasks", help="comma-separated task names (default: all)")
+    ev.add_argument("--suite", choices=SUITES, default="builtin", help="our tasks, or SWE-bench Verified's real "
+                                                                       "Django and SymPy bugs")
+    ev.add_argument("--limit", type=int, help="only the first N tasks")
+    ev.add_argument("--setup-swe", type=int, metavar="N", help="download and prove N SWE-bench tasks (about 1 GB), then exit")
+    ev.add_argument("--guidance", help="a file of extra instructions to test, put in each run's AGENTS.md")
+    ev.add_argument("--review", action="store_true", help="run the agent with `run --review`")
+    ev.add_argument("--lean", action="store_true", help="run the agent with `run --lean`")
+    ev.add_argument("--label", help="a name for this run in evals/results.jsonl")
+    im = sub.add_parser("improve", help="self-improvement: rewrite the agent's working rules, keep them only if "
+                                        "the eval suite improves")
+    im.add_argument("--model", help="the model the rules are for (default: the default model)")
+    im.add_argument("--proposer", help="the model that writes new rules (default: the same model)")
+    im.add_argument("--tasks", help="comma-separated task names (default: all)")
+    im.add_argument("--suite", choices=("builtin", "swe"), default="builtin",
+                    help="swe: learn from the SWE-bench train half, confirm on the holdout half")
+    im.add_argument("--limit", type=int, help="only the first N tasks (of each half)")
+    im.add_argument("--rounds", type=int, default=1)
+    im.add_argument("--evolve", type=float, metavar="HOURS", help="search with GEPA for this long, from where the last "
+                                                                  "search stopped, then judge its best rules")
+    im.add_argument("--apply", action="store_true", help="write the kept rules into <home>/AGENTS.md and exit")
+    wd = sub.add_parser("word", help="what's the word for ...? plain words in, the terms of film, 3D, design, music, agents out")
+    wd.add_argument("words", nargs="+")
+    sub.add_parser("scout", help="what is new at the frontier: models and tools worth a test here (asks huggingface.co, github.com)")
+    sub.add_parser("doctor", help="check models, servers, keys, permissions, agents, media, GPU and gateway")
     st = sub.add_parser("setup", help="first-run setup: model, API key, permissions, your context (asks; --yes for defaults)")
     for f in ("provider", "model", "base-url", "key-env", "api-key", "permissions", "about", "style", "folder"):
         st.add_argument(f"--{f}")
@@ -240,50 +454,45 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("run", help="headless: do one task and exit (`run \"task\"`, `run -` reads stdin)")
     r.add_argument("task", nargs="*")
     r.add_argument("--model", help="model name from models.yaml")
-    r.add_argument("--json", action="store_true", help="print {text, stop_reason, reason, model, workspace}")
+    r.add_argument("--json", action="store_true", help="print one JSON result (docs/INTEGRATOR.md)")
     r.add_argument("--yes", action="store_true", help="approve every Ask rule (Never still refused)")
-    r.add_argument("--step-cap", type=int, default=40)
+    r.add_argument("--step-cap", type=int, help="most steps (default: 40, with --lean 200)")
+    r.add_argument("--lean", action="store_true", help="coding run with nobody to ask: six tools and a short prompt, without "
+                                                       "memory, skills and other agents")
+    r.add_argument("--guidance", action="store_true", help=argparse.SUPPRESS)      # evals: rules under test, in <home>/AGENTS.md
+    r.add_argument("--trajectory", metavar="FILE", help="write the run as an ATIF trajectory, for Harbor, Terminal-Bench and "
+                                                        "harness leaderboards")
+    r.add_argument("--review", action="store_true", help="before it finishes, show the agent its own diff and have it "
+                                                         "check the work against the task")
     w = sub.add_parser("wake", help="persistent agent: run the prompt jobs in <home>/schedule.yaml forever")
     w.add_argument("--schedule", help="schedule file (default: <home>/schedule.yaml)")
     w.add_argument("--once", action="store_true", help="run whatever is due now, then exit")
-    args, rest = ap.parse_known_args(argv)
+    mc = sub.add_parser("mcp", help="MCP server: gated file and skill tools over stdio for other MCP clients")
+    # also accepted after the command; SUPPRESS keeps `vaultone --home X mcp` working
+    mc.add_argument("--home", default=argparse.SUPPRESS, help="private home, whose rules decide")
+    mc.add_argument("--workspace", default=argparse.SUPPRESS, help="workspace the tools may touch")
+    mc.add_argument("--yes", action="store_true", help="approve Ask rules (default: deny, like headless `run`)")
+    mc.add_argument("--tools", help="comma-separated: offer only these of the default tools")
+    return ap
+
+
+COMMANDS = {"init": cmd_init, "setup": cmd_setup, "permissions": cmd_permissions,
+            "models": cmd_models, "doctor": cmd_doctor, "word": cmd_word, "scout": cmd_scout, "eval": cmd_eval, "improve": cmd_improve, "serve": cmd_serve, "wake": cmd_wake,
+            "run": cmd_run, "media": cmd_media, "mcp": cmd_mcp}
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] not in COMMANDS and os.path.isdir(argv[0]):     # vaultone <folder>
+        argv.insert(0, "--workspace")
+    args = _parser().parse_args(argv)
     for stream in (sys.stdout, sys.stderr):      # cp1252 consoles/log files: never crash on a stray arrow
-        try:
+        with contextlib.suppress(AttributeError, ValueError):
             stream.reconfigure(errors="replace")
-        except (AttributeError, ValueError):
-            pass
-    if args.cmd == "init":
-        from .init import init_home
-        from .instructions import vaultone_home
-        home = os.path.realpath(os.path.expanduser(args.home or vaultone_home()))
-        con = Console()
-        for rel, what in init_home(home):
-            con.print(f"  {'[green]created[/]' if what == 'created' else '[dim]kept   [/]'} {rel}")
-        con.print(f"home: {home}  — edit SOUL.md, USER.md, AGENTS.md and DELEGATION.md there.")
-        return 0
-    if args.cmd in ("setup", "permissions"):
-        from . import setup as su
-        from .instructions import vaultone_home
-        home = os.path.realpath(os.path.expanduser(args.home or vaultone_home()))
-        if args.cmd == "permissions":
-            return su.permissions(home, args.rest)
-        return su.setup(home, {k: getattr(args, k) for k in ("provider", "model", "base_url", "key_env", "api_key",
-                                                              "permissions", "about", "style", "folder", "yes")})
-    if args.cmd == "models":
-        return cmd_models(args)
-    if args.cmd == "serve":
-        return cmd_serve(args)
-    if args.cmd == "wake":
-        return cmd_wake(args)
-    if args.cmd == "run":
-        return cmd_run(args)
-    if args.cmd == "media":
-        from . import media, media_setup
-        from .instructions import vaultone_home
-        home = os.path.realpath(os.path.expanduser(args.home or vaultone_home()))
-        return media_setup.main(media.config(home), args.rest)
-    from .repl import main as repl_main   # noqa: PLC0415  (Phase 6)
-    return repl_main(argv)
+    if args.cmd in COMMANDS:
+        return COMMANDS[args.cmd](args)
+    from .repl import main as repl_main  # noqa: PLC0415
+    return repl_main(args)
 
 
 if __name__ == "__main__":

@@ -107,7 +107,9 @@ def html_to_text(page: str) -> tuple[str, str]:
 
 
 def _get(client: httpx.Client, url: str) -> httpx.Response:
-    for _ in range(6):                                  # follow redirects ourselves: each hop is checked
+    cookies = httpx.Cookies()                           # kept by site name: the client only sees the address, and a
+    for _ in range(6):                                  # site that sets a cookie and redirects would loop. Redirects
+        # are followed here, not by httpx, so each hop is checked
         ip = _checked_ip(url)
         target, extra = url, {}
         if ip:                                          # connect to the checked address, not a fresh lookup
@@ -115,7 +117,12 @@ def _get(client: httpx.Client, url: str) -> httpx.Response:
             netloc = (f"[{ip}]" if ":" in ip else ip) + (f":{u.port}" if u.port else "")
             target = urllib.parse.urlunsplit((u.scheme, netloc, u.path, u.query, ""))
             extra = {"headers": {"Host": u.netloc.rsplit("@", 1)[-1]}, "extensions": {"sni_hostname": u.hostname}}
+        asked = httpx.Request("GET", url)
+        cookies.set_cookie_header(asked)
+        if "cookie" in asked.headers:
+            extra.setdefault("headers", {})["Cookie"] = asked.headers["cookie"]
         with client.stream("GET", target, **extra) as r:
+            cookies.extract_cookies(httpx.Response(r.status_code, headers=r.headers, request=asked))
             if r.is_redirect and r.headers.get("location"):
                 url = urllib.parse.urljoin(url, r.headers["location"])
                 continue

@@ -1,7 +1,7 @@
 """Review a masked photo projected onto the visible surface of a textured GLB."""
 import argparse
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import numpy as np
 from PIL import Image

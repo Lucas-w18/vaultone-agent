@@ -6,7 +6,7 @@ last review (3+ tool calls) and may
   - save a procedure that worked, or a mistake to avoid, as a skill
     (skill_write) in <home>/learned-skills/<name>/SKILL.md.
 It is told to reply HEARTBEAT_OK when nothing is worth keeping; otherwise
-what it learned is pushed to your phone.
+what it learned is in the daily digest.
 
 Guard rails, from the "skill misevolution" research:
   - learned skills are UNTRUSTED: they can never pre-approve a tool call,
@@ -30,6 +30,7 @@ ARCHIVE_DAYS = 90
 MIN_TOOL_CALLS = 3
 DIGEST_CHARS = 12_000
 NAME = "@learn"
+NOTHING_NEW = "nothing new"         # ends the result of a pass with nothing to tell; the digest knows it
 TOOLS = ("memory_read", "memory_write", "skill_write", "load_skill", "search_sessions")
 
 PROMPT = """You are reviewing past agent sessions to learn from them. Below is a digest of recent work.
@@ -37,6 +38,7 @@ PROMPT = """You are reviewing past agent sessions to learn from them. Below is a
 1. Read MEMORY.md and USER.md first (memory_read) so you do not save duplicates.
 2. Save only what will matter in future sessions: stable facts about the user, their business,
    accounts, preferences or decisions (memory_write). Never save secrets, keys or passwords.
+   What concerns one project or subject goes in a note on that topic, not in MEMORY.md or USER.md.
 3. If a session shows a multi-step procedure that worked and will come up again, or a mistake
    that cost time, save it as a skill (skill_write): a short name, a one-line description of
    when to use it, and the steps. Update an existing learned skill instead of making a near-copy.
@@ -76,6 +78,14 @@ def write_skill(home: str, name: str, description: str, body: str) -> str:
     return f"learned skill {'updated' if s in existing else 'saved'}: {s}"
 
 
+def _read_json(path: str) -> dict:
+    """A JSON file's contents, or {} when it does not exist yet."""
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
 def mark_used(home: str, skill_dir: str) -> None:
     """Called when a learned skill is loaded, for the curator."""
     root = learned_dir(home)
@@ -83,7 +93,7 @@ def mark_used(home: str, skill_dir: str) -> None:
         if os.path.normcase(os.path.dirname(os.path.realpath(skill_dir))) != os.path.normcase(os.path.realpath(root)):
             return
         p = os.path.join(root, ".usage.json")
-        usage = json.load(open(p, encoding="utf-8")) if os.path.isfile(p) else {}
+        usage = _read_json(p)
         usage[os.path.basename(skill_dir)] = time.time()
         with open(p, "w", encoding="utf-8") as f:
             json.dump(usage, f)
@@ -99,7 +109,7 @@ def curate(home: str, now: float | None = None) -> list[str]:
     now = now or time.time()
     p = os.path.join(root, ".usage.json")
     try:
-        usage = json.load(open(p, encoding="utf-8")) if os.path.isfile(p) else {}
+        usage = _read_json(p)
     except (OSError, ValueError):
         usage = {}
     gone = []
@@ -169,7 +179,7 @@ def learn_job(project, every: str = "1d"):
     def fn():
         from .gpu import model_turn
         from .sessions import Session
-        state = json.load(open(state_path, encoding="utf-8")) if os.path.isfile(state_path) else {}
+        state = _read_json(state_path)
         archived = curate(project.home)
         todo = pending(project.home, state)
         digest, used = "", []
@@ -181,11 +191,11 @@ def learn_job(project, every: str = "1d"):
             used.append((sid, size))
         answer = ""
         if used:
-            with model_turn(project.home):
+            with model_turn(project.home, who="learn", doing="Reviewing past sessions"):
                 skills = project.skills()
                 client = project.client()
                 client.activate()
-                d = project.dispatcher(skills, approve=lambda call, reason: call.name in ("memory_write", "skill_write"),
+                d = project.dispatcher(skills, approve=lambda call, _reason: call.name in ("memory_write", "skill_write"),
                                        depth=1)
                 d.allowed_tools = TOOLS
                 s = Session.create(project.sessions_dir, NAME, "You are the learning pass of a personal agent. "
@@ -201,9 +211,9 @@ def learn_job(project, every: str = "1d"):
         msg = "\n".join(x for x in (answer if answer and not answer.upper().startswith(QUIET) else "",
                                     f"archived unused skills: {', '.join(archived)}" if archived else "") if x)
         if msg:
-            notify.send(project.home, "learned", msg)
-        return f"reviewed {len(used)} session(s); {msg[:200] or 'nothing new'}"
-    return Job("learn", parse_every(every), fn)
+            notify.later(project.home, "learned", msg)
+        return f"reviewed {len(used)} session(s); {msg or NOTHING_NEW}"
+    return Job("learn", parse_every(every), fn, gpu=True)
 
 
 RECAP_CHARS = 12_000
@@ -217,7 +227,7 @@ def recap_prompt(project, agent):
 
     def build() -> str:
         try:
-            state = json.load(open(state_path, encoding="utf-8"))
+            state = _read_json(state_path)
         except (OSError, ValueError):
             state = {}
         sd, parts = os.path.join(project.home, "sessions"), []

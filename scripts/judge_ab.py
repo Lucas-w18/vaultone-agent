@@ -2,17 +2,17 @@
 
 Run python -m scripts.judge_ab CASES.json NEW.jsonl. Input is a list of
 {"ad": "16 hex digits", "start": 1, "end": 3, "check": "legs", "fault": true}.
-Use inclusive Astra frame numbers. Verify negatives by eye for the specific
-check. Keep related cuts together and reserve unseen products for validation.
+Frame numbers are inclusive, as astra_review.py reports them. Verify negatives
+by eye for the specific check. Keep related cuts together and reserve unseen products for validation.
 """
 
 import argparse
-from collections import Counter, defaultdict
 import json
-from pathlib import Path
 import random
 import re
 import time
+from collections import Counter, defaultdict
+from pathlib import Path
 
 from harness import gpu, qa, reviews
 from harness.instructions import vaultone_home

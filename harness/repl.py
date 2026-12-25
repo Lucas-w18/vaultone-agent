@@ -1,12 +1,7 @@
-"""Interactive REPL: `python -m harness [--model NAME] [--home DIR] [--workspace DIR] [--resume ID]`.
-
-Commands: /mode [chat|agent]  /model [name]  /skills  /delegation  /resume [id]  /help  /exit
-Anything else is a task for the agent.
-"""
+"""The terminal chat: `vaultone [folder]`. A line that starts with / is a command; anything else is a task."""
 from __future__ import annotations
 
-import argparse
-import json
+import contextlib
 import os
 from dataclasses import dataclass
 
@@ -14,22 +9,25 @@ from rich.console import Console
 from rich.markup import escape
 
 from .app import Project
-from .instructions import vaultone_home
+from .checkpoints import Checkpoints, checkpoint
+from .gpu import LongTurn, in_use
+from .loop import MODES, RunResult
 from .models import ModelClient, ModelError, Registry
-from .loop import MODES
+from .screen import Screen
 from .sessions import Session
 from .skills import SkillSet
 
 HELP = """/mode [chat|agent]  show or switch: chat = no tools at all, agent = tools through the gate
-/model [name]   list models, or switch (unloads the current one first)
+/model [name]   list models, or switch
+/new            start a new chat
+/compact        summarize the chat so far to free context
 /skills         list discovered skills (trusted / untrusted) and skipped ones
 /delegation     show the active DELEGATION.md rules and the built-in Nevers
 /resume [id]    list saved sessions, or resume one
+/diff           what the last turn changed
+/undo           put the workspace back as it was before the last turn that changed it
 /help           this text
 /exit           quit"""
-
-COLORS = {"do": "green", "ask-approved": "yellow", "ask-denied": "red", "never": "bold red",
-          "error": "red", "simulated": "magenta"}
 
 
 @dataclass
@@ -39,97 +37,145 @@ class State:
     model: str
     client: ModelClient
     skills: SkillSet
-    session: Session
-    step_cap: int = 25
+    session: Session | None
+    step_cap: int = 100
     dispatcher: object = None
+    screen: Screen | None = None
+    last: RunResult | None = None
+    replaced: ModelClient | None = None         # the model /model switched away from, until the next turn unloads it
+
+
+def _new_session(st: State, mode: str) -> Session:
+    return Session.create(st.project.sessions_dir, st.model, st.project.system_prompt(st.skills, mode), mode,
+                          workspace=st.project.workspace)
+
+
+def _cmd_mode(st: State, arg: str) -> str:
+    if not arg:
+        return f"mode: {st.session.mode}  (chat = no tools at all; agent = every tool call through the gate)"
+    if arg not in MODES:
+        return f"unknown mode {arg!r}; use one of: {', '.join(MODES)}"
+    st.session.set_mode(arg, st.project.system_prompt(st.skills, arg))
+    return f"mode -> {arg}" + (" (no tools: nothing can run)" if arg == "chat" else " (tools pass the delegation gate)")
+
+
+def _cmd_model(st: State, arg: str) -> str:
+    if not arg:
+        return "\n".join(f"{'*' if n == st.model else ' '} {n:<22} {m.provider:<9} {m.model}"
+                         + ("" if m.enabled else "  (disabled)") for n, m in st.registry.models.items())
+    try:
+        new = st.registry.client(arg)
+    except (KeyError, ModelError) as e:
+        return f"cannot switch: {e}"
+    st.replaced = st.replaced or st.client          # another agent may be using it now: unloaded at the next turn
+    st.client, st.model = new, arg
+    st.session.set_model(arg)
+    return f"model -> {arg} ({new.cfg.model})"
+
+
+def _cmd_skills(st: State, _arg: str) -> str:
+    rows = [f"{s.name:<28} {'trusted  ' if s.trusted else 'untrusted'} {s.description[:70]}"
+            for s in sorted(st.skills.skills.values(), key=lambda s: s.name)]
+    if st.skills.warnings:
+        rows += ["", f"skipped ({len(st.skills.warnings)}):"] + [f"  {w}" for w in st.skills.warnings]
+    return "\n".join(rows) or "(no skills found)"
+
+
+def _cmd_delegation(st: State, _arg: str) -> str:
+    g = st.project.gate()
+    out = [f"rules: {g.rules_path}"]
+    for dec in ("do", "ask", "never"):
+        out.append(f"\n{dec.upper()}")
+        out += [f"  {r.tool}: {r.glob}" for r in g.rules() if r.decision == dec] or ["  (none)"]
+    out.append("\nBUILT-IN NEVER (not editable): writes to DELEGATION.md, SOUL.md, AGENTS.md anywhere, "
+               "writes outside the workspace, and writes to:")
+    out += [f"  {p}" for p in g._protected]
+    out.append(f"\nworkspace: {g.workspace}\nunmatched calls: ASK")
+    return "\n".join(out)
+
+
+def _cmd_resume(st: State, arg: str) -> str:
+    if not arg:
+        rows = Session.list(st.project.sessions_dir)
+        return "\n".join(f"{r['id']}  {r['model']:<20} {r['messages']:>4} msgs  {r['first']}" for r in rows[:20]) \
+            or "(no saved sessions)"
+    try:
+        st.session = Session.resume(st.project.sessions_dir, arg, "")
+    except FileNotFoundError as e:
+        return str(e)
+    st.session.messages[0]["content"] = st.project.system_prompt(st.skills, st.session.mode)
+    return f"resumed {arg} ({st.session.mode} mode): {len(st.session.messages) - 1} messages"
+
+
+def _cmd_new(st: State, _arg: str) -> str:
+    st.session.close(st.project.state_path, st.last)
+    st.session, st.last = _new_session(st, st.session.mode), None
+    return f"new chat {st.session.id}"
+
+
+def _cmd_compact(st: State, _arg: str) -> str:
+    with _model(st):
+        return st.session.maybe_compact(st.client, force=True)
+
+
+def _cmd_diff(st: State, _arg: str) -> str:
+    return Checkpoints(st.dispatcher.workspace, st.project.home).diff() or "nothing changed"
+
+
+def _cmd_undo(st: State, _arg: str) -> str:
+    return Checkpoints(st.dispatcher.workspace, st.project.home).undo()
+
+
+COMMANDS = {"/mode": _cmd_mode, "/model": _cmd_model, "/skills": _cmd_skills,
+            "/delegation": _cmd_delegation, "/resume": _cmd_resume, "/undo": _cmd_undo,
+            "/new": _cmd_new, "/compact": _cmd_compact, "/diff": _cmd_diff}
 
 
 def handle_command(st: State, line: str) -> str:
     """Slash commands. Returns text to print. Raises SystemExit on /exit."""
     cmd, _, arg = line.strip().partition(" ")
-    arg = arg.strip()
     if cmd in ("/exit", "/quit"):
         raise SystemExit(0)
     if cmd == "/help":
         return HELP
-    if cmd == "/mode":
-        if not arg:
-            return f"mode: {st.session.mode}  (chat = no tools at all; agent = every tool call through the gate)"
-        if arg not in MODES:
-            return f"unknown mode {arg!r}; use one of: {', '.join(MODES)}"
-        st.session.set_mode(arg, st.project.system_prompt(st.skills, arg))
-        return f"mode -> {arg}" + (" (no tools: nothing can run)" if arg == "chat" else " (tools pass the delegation gate)")
-    if cmd == "/model":
-        if not arg:
-            return "\n".join(f"{'*' if n == st.model else ' '} {n:<22} {m.provider:<9} {m.model}"
-                             + ("" if m.enabled else "  (disabled)") for n, m in st.registry.models.items())
+    run = COMMANDS.get(cmd)
+    return run(st, arg.strip()) if run else f"unknown command {cmd}; /help"
+
+
+def _turn(st: State, line: str):
+    """One turn: takes the model when it is free, shares it between steps, and stays usable after Ctrl-C."""
+    screen, project = st.screen, st.project
+    if st.session.mode != "chat":
+        checkpoint(st.dispatcher.workspace, project.home, line)
+    with _model(st) as turn:
+        screen.begin()
+        screen.turn = turn
+
+        def on_event(kind, data):
+            if kind == "thinking" and data["step"] > 1:
+                turn.next_step(st.client)
+            screen.on_event(kind, data)
         try:
-            new = st.registry.client(arg)
-        except (KeyError, ModelError) as e:
-            return f"cannot switch: {e}"
-        st.client.unload()
-        new.activate()
-        st.client, st.model, st.session.model = new, arg, arg
-        return f"model -> {arg} ({new.cfg.model})"
-    if cmd == "/skills":
-        rows = [f"{s.name:<28} {'trusted  ' if s.trusted else 'untrusted'} {s.description[:70]}"
-                for s in sorted(st.skills.skills.values(), key=lambda s: s.name)]
-        if st.skills.warnings:
-            rows += ["", f"skipped ({len(st.skills.warnings)}):"] + [f"  {w}" for w in st.skills.warnings]
-        return "\n".join(rows) or "(no skills found)"
-    if cmd == "/delegation":
-        g = st.project.gate()
-        out = [f"rules: {g.rules_path}"]
-        for dec in ("do", "ask", "never"):
-            out.append(f"\n{dec.upper()}")
-            out += [f"  {r.tool}: {r.glob}" for r in g.rules() if r.decision == dec] or ["  (none)"]
-        out.append("\nBUILT-IN NEVER (not editable): writes to DELEGATION.md, SOUL.md, AGENTS.md anywhere, "
-                   "writes outside the workspace, and writes to:")
-        out += [f"  {p}" for p in g._protected]
-        out.append(f"\nworkspace: {g.workspace}\nunmatched calls: ASK")
-        return "\n".join(out)
-    if cmd == "/resume":
-        if not arg:
-            rows = Session.list(st.project.sessions_dir)
-            return "\n".join(f"{r['id']}  {r['model']:<20} {r['messages']:>4} msgs  {r['first']}" for r in rows[:20]) \
-                or "(no saved sessions)"
-        try:
-            st.session = Session.resume(st.project.sessions_dir, arg, st.project.system_prompt(st.skills))
-        except FileNotFoundError as e:
-            return str(e)
-        st.session.messages[0]["content"] = st.project.system_prompt(st.skills, st.session.mode)
-        return f"resumed {arg} ({st.session.mode} mode): {len(st.session.messages) - 1} messages"
-    return f"unknown command {cmd}; /help"
+            return st.session.run_turn(st.client, st.dispatcher, line, step_cap=st.step_cap, on_event=on_event,
+                                       handoff_path=project.handoff_path, stream=True)
+        finally:
+            screen.turn = None
+            screen.end(st.client.cfg.context_length)
 
 
-def render_event(con: Console):
-    def on(kind, data):
-        if kind == "assistant":
-            if data["text"] and data["calls"]:
-                con.print(f"[dim]{escape(data['text'])}[/]")
-        elif kind == "tool":
-            c = data["call"]
-            args = json.dumps(c["arguments"], ensure_ascii=False)
-            con.print(f"[{COLORS.get(data['decision'], 'white')}]{data['decision']:>12}[/] "
-                      f"[bold]{c['name']}[/] {escape(args[:160])}")
-            if data["is_error"] or c["name"] == "bash":
-                con.print(f"[dim]{escape(data['content'][:600])}[/]")
-        elif kind == "error":
-            con.print(f"[red]error:[/] {escape(data['error'])}")
-    return on
+@contextlib.contextmanager
+def _model(st: State):
+    """The model lock, with this chat's model loaded."""
+    with LongTurn(st.project.home, who="The terminal chat", owner=True, on_wait=lambda: st.screen.busy(in_use(st.project.home))) as turn:
+        if st.replaced is not None:
+            st.replaced.unload()
+            st.replaced = None
+        st.client.activate()
+        yield turn
 
 
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="vaultone")
-    ap.add_argument("--model")
-    ap.add_argument("--home", help="private home (default: VAULTONE_HOME or ~/.vaultone)")
-    ap.add_argument("--workspace")
-    ap.add_argument("--models")
-    ap.add_argument("--resume")
-    ap.add_argument("--mode", choices=MODES, default="agent")
-    ap.add_argument("--step-cap", type=int, default=25)
-    args, _ = ap.parse_known_args(argv)
-
+def main(args) -> int:
+    """The chat, with the options cli.py parsed."""
     from prompt_toolkit import PromptSession
     from prompt_toolkit.history import FileHistory
 
@@ -137,47 +183,42 @@ def main(argv=None) -> int:
     project = Project.at(args.home, args.workspace, args.models)
     registry = Registry.load(project.models_path)
     model = args.model or registry.default
-    client = registry.client(model)
-    skills = project.skills()
-    if args.resume:
-        session = Session.resume(project.sessions_dir, args.resume, project.system_prompt(skills))
-        session.messages[0]["content"] = project.system_prompt(skills, session.mode)
-    else:
-        session = Session.create(project.sessions_dir, model, project.system_prompt(skills, args.mode), args.mode)
-    st = State(project, registry, model, client, skills, session, args.step_cap, project.dispatcher(skills))
-    con.print(f"[bold]vaultone-harness[/] model={model} mode={session.mode} workspace={project.workspace}\n"
-              f"skills: {len(skills.skills)} loaded, {len(skills.warnings)} skipped · session {session.id} · /help")
-    client.activate()
-    os.makedirs(vaultone_home(), exist_ok=True)
+    skills, screen = project.skills(), Screen(con)
+    st = State(project, registry, model, registry.client(model), skills, None, args.step_cap,
+               project.dispatcher(skills, approve=screen.approve, as_owner=True), screen)
+    resume = args.resume or (Session.latest(project.sessions_dir, project.workspace) if args.last else None)
+    st.session = None if resume else _new_session(st, args.mode)
+    if resume:
+        con.print(_cmd_resume(st, resume), markup=False, highlight=False)
+        if st.session is None:
+            return 2
+    con.print(f"[bold]VaultOne[/] {escape(model)} · {st.session.mode} · {escape(project.workspace)}\n"
+              f"[dim]session {st.session.id} · /help · Ctrl-C stops a turn[/]")
     try:
-        ask = PromptSession(history=FileHistory(os.path.join(vaultone_home(), "repl_history"))).prompt
+        ask = PromptSession(history=FileHistory(os.path.join(project.home, "repl_history"))).prompt
     except Exception:   # no real console (Git Bash/mintty, a pipe): plain input still works
         ask = input
-    last = None
     while True:
         try:
             line = ask(f"{st.session.mode}› ").strip()
-        except (EOFError, KeyboardInterrupt):
+        except KeyboardInterrupt:
+            continue
+        except EOFError:
             break
         if not line:
             continue
-        if line.startswith("/"):
-            try:
-                con.print(handle_command(st, line), markup=False, highlight=False)
-            except SystemExit:
-                break
-            continue
         try:
-            res = st.session.run_turn(st.client, st.dispatcher, line, step_cap=st.step_cap,
-                                      on_event=render_event(con), handoff_path=project.handoff_path)
+            if line.startswith("/"):
+                con.print(handle_command(st, line), markup=False, highlight=False)
+                continue
+            st.last = _turn(st, line)
+        except SystemExit:
+            break
         except KeyboardInterrupt:
-            con.print("[yellow]interrupted[/]")
+            con.print("[yellow]stopped[/] [dim]what was done so far is kept; /undo puts the files back[/]")
             continue
-        if res.text:
-            con.print(res.text, markup=False, highlight=False)
-        if res.stop_reason != "done":
-            con.print(f"[yellow]stopped: {res.stop_reason}[/] {escape(res.reason)}")
-        last = res
-    st.session.close(project.state_path, last)
-    con.print(f"[dim]state.md updated · session {st.session.id} saved[/]")
+        if st.last.stop_reason not in ("done", "error"):
+            con.print(f"[yellow]stopped: {st.last.stop_reason}[/] {escape(st.last.reason)}")
+    st.session.close(project.state_path, st.last)
+    con.print(f"[dim]session {st.session.id} saved · go on with: vaultone --resume {st.session.id}[/]")
     return 0

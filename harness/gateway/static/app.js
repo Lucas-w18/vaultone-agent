@@ -53,7 +53,8 @@ function stats(u) {
   if (u.input_tokens) parts.push(n(u.input_tokens) + " in");
   parts.push(n(u.output_tokens) + " out");
   if (gen) parts.push((u.output_tokens / gen).toFixed(1) + " tok/s");
-  if (u.seconds) parts.push(u.seconds.toFixed(1) + " s");
+  const loading = u.seconds && u.gen_seconds && u.read_seconds !== undefined ? u.seconds - u.gen_seconds - u.read_seconds : 0;
+  if (u.seconds) parts.push(u.seconds.toFixed(1) + " s" + (loading > 2 ? ` (${Math.round(loading)} s loading the model)` : ""));
   add(el("div", "stats", parts.join(" · ")));
 }
 
@@ -144,7 +145,11 @@ function onEvent(e) {
       if (nearBottom()) logEl.scrollTop = logEl.scrollHeight;
       break;
     case "assistant":
-      if (streamEl) { streamEl.textContent = d.text; streamEl = null; }
+      if (streamEl) {
+        streamEl.textContent = d.text;
+        streamEl.classList.toggle("dim", !!(d.calls && d.calls.length));
+        streamEl = null;
+      }
       else if (d.text) add(el("div", "msg assistant" + (d.calls && d.calls.length ? " dim" : ""), d.text));
       stats(d.usage);
       break;
@@ -251,7 +256,7 @@ async function init() {
   const known = st.sessions.map((s) => s.id);
   if (last && known.includes(last)) await openSession(last);
   else if (known.length) await openSession(known[0]);
-  else { setMode("chat"); await newSession(); }
+  else { setMode("agent"); await newSession(); }
 
   $("composer").addEventListener("submit", send);
   $("photo").addEventListener("change", pickPhotos);
@@ -287,6 +292,10 @@ function when(ts) {
   return d.toDateString() === now.toDateString() ? "Today " + t : d.toLocaleDateString([], { month: "short", day: "numeric" }) + " " + t;
 }
 function whenIso(s) { return s ? when(Date.parse(s.replace(" ", "T")) / 1000) : "—"; }
+function agoText(ts) {
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  return s < 60 ? "just started" : s < 5400 ? `for ${Math.round(s / 60)} min` : `for ${(s / 3600).toFixed(1)} h`;
+}
 function untilText(ts) {
   if (!ts) return "";
   const s = ts - Date.now() / 1000;
@@ -513,11 +522,107 @@ async function loadDashboard() {
   $("agents-title").textContent = "Agents";
   if (!d.agents.length) list.appendChild(el("p", "muted", "No agents yet. Make one: describe it in a few sentences and tap ✨."));
   for (const ag of d.agents) list.appendChild(agentCard(ag, d.scheduler));
+  loadDigest().catch(() => {});
+  loadMessages().catch(() => {});
+  loadBoard().catch(() => {});
   clearTimeout(dashTimer);
   if (d.agents.some((a) => a.running))
     dashTimer = setTimeout(() => { if (currentTab === "agents" && !openAgent) loadDashboard().catch(() => {}); }, 10000);
   $("agent-warn").textContent = d.warnings.length ? "Skipped: " + d.warnings.join("; ") : "";
 }
+
+// a text box with Send, for a new message to an agent or an answer to one
+function messageBox(path, placeholder, done) {
+  const box = el("div", "editor"), ta = el("textarea");
+  ta.rows = 2; ta.placeholder = placeholder; ta.setAttribute("aria-label", placeholder);
+  const post = (wake) => async (b) => {
+    if (!ta.value.trim()) return;
+    b.disabled = true;
+    try { toast((await api("POST", path, { text: ta.value, wake })).text); ta.value = ""; done(); }
+    finally { b.disabled = false; }
+  };
+  const row = el("div", "btns");
+  row.appendChild(btn("Send", "primary", post(false)));
+  row.appendChild(btn("Send and run now", null, post(true)));
+  box.append(ta, row);
+  return box;
+}
+
+// the last 24 hours in one line; tap it for what failed and what got done
+async function loadDigest() {
+  const d = await api("GET", "/api/digest"), box = $("dash-digest"), open = !!box.querySelector("details[open]");
+  box.textContent = "";
+  const waiting = d.waiting.length + d.approvals.length, good = d.done.reduce((n, j) => n + j.runs - j.failures, 0);
+  if (!waiting && !d.failed.length && !good) return;
+  const c = el("details", "card digest"), row = (text, cls) => c.appendChild(el("p", cls || "post-text", text));
+  c.open = open;
+  c.appendChild(el("summary", null, `Last 24 hours: ${waiting} waiting for you · ${d.failed.length} failed · ${good} runs done`));
+  for (const a of d.approvals)
+    c.appendChild(btn(`Approve ${a.tool}? Open the chat`, "primary", async () => { showTab("chat"); await openSession(a.session); }));
+  for (const j of d.failed) row(`✗ ${j.job}, ${j.failures} of ${j.runs} runs${j.ok ? ", working again" : ""}: ${j.why}`, "bad");
+  for (const j of d.done) row(`✓ ${j.job}: ${j.said || "nothing to report"}`);
+  box.appendChild(c);
+}
+
+// what agents sent or asked you; an answer goes to the agent's inbox
+async function loadMessages() {
+  const { messages } = await api("GET", "/api/messages"), box = $("dash-messages");
+  if (box.contains(document.activeElement) && document.activeElement.value) return;      // don't wipe a half-written answer
+  box.textContent = "";
+  const again = () => loadMessages().catch(() => {});
+  for (const m of messages) {
+    const c = el("div", "card post"), path = `/api/messages/${encodeURIComponent(m.id)}`;
+    const agent = agentData.agents.some((a) => a.name === m.from);
+    c.appendChild(el("div", "muted small", `${m.question ? "Question" : "Message"} from ${agent ? "@" : ""}${m.from} · ${when(m.ts)}`));
+    if (m.quote) c.appendChild(el("p", "muted small", "You wrote: " + m.quote));
+    c.appendChild(el("p", "post-text", m.text));
+    const act = (body) => async () => { try { toast((await api("POST", path, body)).text); } finally { again(); } };
+    if (m.options) {
+      const row = el("div", "options");
+      m.options.forEach((o, i) => row.appendChild(btn(o, "primary", act({ option: i }))));
+      c.appendChild(row);
+    }
+    if (agent) c.appendChild(messageBox(path, m.options ? "Or answer in your own words" : "Reply", again));
+    c.appendChild(btn("Dismiss", "link", act({ dismiss: true })));
+    box.appendChild(c);
+  }
+}
+
+// the tasks agents and you share; reopening one takes it from whoever has it
+async function loadBoard() {
+  const { tasks } = await api("GET", "/api/board"), box = $("dash-board"), open = !!box.querySelector("details[open]");
+  if ([...box.querySelectorAll("textarea")].some((t) => t.value)) return;      // don't wipe what you are typing
+  box.textContent = "";
+  const again = () => loadBoard().catch(() => {});
+  const by = (n) => (n.includes(" ") || n === "you" ? n : "@" + n);
+  const field = (path, placeholder, label, needed) => {
+    const row = el("div", "editor"), ta = el("textarea");
+    ta.rows = 2; ta.placeholder = placeholder; ta.setAttribute("aria-label", placeholder);
+    row.append(ta, btn(label, "primary", async (b) => {
+      if (needed && !ta.value.trim()) return;
+      b.disabled = true;
+      try { toast((await api("POST", path, { text: ta.value })).text); ta.value = ""; again(); } finally { b.disabled = false; }
+    }));
+    return row;
+  };
+  const c = el("details", "card digest"), n = (s) => tasks.filter((t) => t.status === s).length;
+  c.open = open;
+  c.appendChild(el("summary", null, tasks.length ? `Board: ${n("open")} open · ${n("doing")} in progress · ${n("waiting")} waiting for you` : "Board: no tasks yet"));
+  c.appendChild(field("/api/board", "A task for any agent", "Add task", true));
+  const done = tasks.filter((t) => t.status === "done").sort((a, b) => b.ts.localeCompare(a.ts)).slice(0, 10);
+  for (const t of [...["waiting", "doing", "open"].flatMap((s) => tasks.filter((x) => x.status === s)), ...done]) {
+    const row = el("div", "task"), who = t.who ? ` · ${by(t.who)} ${t.ts}` : "";
+    row.appendChild(el("div", "muted small", `${t.id} · ${t.status}${who}${t.author === "you" ? "" : ` · from ${by(t.author)}`}`));
+    row.appendChild(el("p", "post-text", t.text));
+    for (const x of t.notes) row.appendChild(el("p", "muted small", x));
+    const path = `/api/board/${encodeURIComponent(t.id)}`;
+    if (t.status === "waiting") row.appendChild(field(path, "Your answer, for the next agent", "Open it again", false));
+    else if (t.status !== "open") row.appendChild(btn(t.status === "doing" ? "Take it back" : "Open it again", "link", async () => { toast((await api("POST", path, {})).text); again(); }));
+    c.appendChild(row);
+  }
+  box.appendChild(c);
+}
+
 
 let dashTimer = null, liveTimer = null;
 function hms(ts) { return new Date(ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }); }
@@ -618,6 +723,12 @@ async function showAgent(name) {
   head.appendChild(btns);
   head.appendChild(el("p", "muted small", "Folder: " + a.workspace_path));
   page.appendChild(head);
+
+  if (!a.isolated && (a.can_act || a.every_raw)) {
+    const write = section(page, "Leave a message", false);
+    write.appendChild(el("p", "muted small", a.every_raw ? "It reads this when its next run starts." : "It starts on this as soon as the model is free."));
+    write.appendChild(messageBox(`/api/agents/${encodeURIComponent(a.name)}/message`, `Message for @${a.name}`, () => {}));
+  }
 
   const liveSec = section(page, a.running ? "● Live now" : "Last run, step by step", a.running);
   const liveBox = el("div");
@@ -776,6 +887,15 @@ async function studioDraft(b) {
   } finally { b.disabled = false; b.textContent = "✨ Write it for me"; }
 }
 const KINDS = {
+  reel: ["🎞️ Copy a reel", "Send a video you like. Your PC takes it apart: style, hook, story, turn, cuts, beat. Then it writes a new story of your own in that style, filmed or animated, for you to change before anything is made.",
+         "What should yours be about? (optional)", "a woman and her guitar, just before the biggest show of her life", "🎞️ Take it apart",
+         "Queued. The breakdown and the plan show below in a few minutes."],
+  film: ["🎥 Film", "Tell the idea in your own words. The crew plans the cast, light, lens, shots and sound; you change what you like, see a still of every shot, touch it up, then film it.",
+         "Your idea", "a tired waitress and a truck driver, late at night, something small and kind happens", "🖼️ Make the stills",
+         "Queued. The stills show below first, so you can change them before filming."],
+  animation: ["✏️ Animation", "A complete animated video drawn in code by your own model: explainers, stick figures, loops, tiny worlds. 15-40 min.",
+         "Your idea", "an octopus has three hearts, and one stops when it swims", "✏️ Animate it",
+         "Queued. The coding agent draws it; it shows below when it's done."],
   ad: ["🎬 Ad", "Your product photo or store link → a finished short ad: scenes, camera moves, voice, music. 15-30 min."],
   photo: ["Product photo", "Use one product per photo. Describe its new setting and check the result before animating.",
           "Describe the new setting", "On a cafe table by a rainy window, cool morning light", "Make product photo",
@@ -798,7 +918,43 @@ const KINDS = {
          "Describe the game", "tap to jump between lanes and dodge falling rose petals; score goes up each second", "🎮 Make game",
          "Queued. The coding agent is on it; it shows below when it's playable."],
 };
-let studioRef = "";
+let studioRef = "", studioReel = null;
+const fileBase64 = (file) => new Promise((ok, no) => {
+  const r = new FileReader();
+  r.onload = () => ok(r.result.slice(r.result.indexOf(",") + 1)); r.onerror = () => no(new Error("The video could not be read."));
+  r.readAsDataURL(file);
+});
+async function sendReel(b) {
+  const link = $("s-reel-link").value.trim();
+  if (!studioReel && !link) throw new Error("Paste the link or choose the video first.");
+  b.disabled = true;
+  const said = b.textContent;
+  b.textContent = "Sending…";
+  try {
+    await api("POST", "/api/studio/reel", { ...(link ? { link } : { video: await fileBase64(studioReel) }), idea: $("s-prompt").value.trim(), product: $("s-placed").value, to: $("s-to").value });
+    studioReel = null; $("s-reel-pick").value = ""; $("s-reel-link").value = ""; $("s-reel-name").textContent = "Sent.";
+    $("studio").open = false;
+    toast(KINDS.reel[5]);
+    await loadStudio();
+  } finally { b.disabled = false; b.textContent = said; }
+}
+function useReelPlan(j) {                // its plan opens in the Film room, where everything can be changed
+  filmBrief = j.brief;
+  if (j.bpm >= 50 && j.bpm <= 200) $("s-bpm").value = j.bpm;
+  setKind("film");
+  $("studio").open = true;
+  $("s-brief").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function useReelStory(j) {               // the story opens in the Animation room: every line can be changed before it is drawn
+  setKind("animation");
+  $("s-prompt").value = j.story.order;
+  $("s-code-style").value = j.story.style;
+  const lengths = [...$("s-anim-seconds").options].map((o) => +o.value);
+  $("s-anim-seconds").value = lengths.reduce((a, b) => Math.abs(b - j.story.seconds) < Math.abs(a - j.story.seconds) ? b : a);
+  $("s-narrator").checked = true;
+  $("studio").open = true;
+  $("s-prompt").scrollIntoView({ behavior: "smooth", block: "center" });
+}
 async function studioReference(file) {
   studioRef = await shrink(file, 2048);
   const image = el("img");
@@ -809,7 +965,34 @@ async function studioReference(file) {
   clear.append(image, el("span", "cap", "Remove"));
   $("s-ref").replaceChildren(clear);
 }
-let studioKind = "ad";
+let studioKind = "ad", studioShots = {};
+const studioShot = { photo: {}, clip: {} };
+function showShots() {                    // one row per control; tap to choose, tap again to clear
+  const box = $("s-shot"), chosen = studioShot[studioKind];
+  box.textContent = "";
+  let tile = 0;
+  for (const [group, names] of Object.entries(chosen ? studioShots[studioKind] || {} : {})) {
+    const row = el("div", "shot-row");
+    row.setAttribute("role", "group");
+    row.setAttribute("aria-label", group);
+    for (const name of names) {
+      const b = btn("", "shot", () => {
+        chosen[group] = chosen[group] === name ? "" : name;
+        for (const x of row.children) x.setAttribute("aria-pressed", String(x.dataset.name === chosen[group]));
+      });
+      b.dataset.name = name;
+      b.setAttribute("aria-pressed", String(chosen[group] === name));
+      if (studioKind === "photo") {
+        const pic = el("span", "shot-pic");
+        pic.style.backgroundPositionX = -78 * tile++ + "px";
+        b.append(pic);
+      }
+      b.append(el("span", null, name));
+      row.append(b);
+    }
+    box.append(el("div", "shot-name", group[0].toUpperCase() + group.slice(1)), row);
+  }
+}
 const studioPrompts = new Map();
 function setKind(k) {
   studioPrompts.set(studioKind, $("s-prompt").value);
@@ -820,8 +1003,127 @@ function setKind(k) {
   const d = KINDS[k];
   $("s-kind-note").textContent = d[1];
   if (d[2]) { $("s-prompt-label").textContent = d[2]; $("s-prompt").placeholder = d[3]; $("s-go").textContent = d[4]; }
+  showShots();
+  showBrief();
+}
+// ── the film crew: a plan to read and change before anything is made ──
+let filmBrief = null, filmMoves = [];
+function showBrief() {
+  const box = $("s-brief");
+  box.textContent = "";
+  $("s-go").disabled = studioKind === "film" && !filmBrief;
+  if (!filmBrief) return;
+  const b = filmBrief;
+  const edit = (label, holder, key, rows = 2) => {
+    const f = el("label", "field"); f.appendChild(el("span", null, label));
+    const t = el("textarea"); t.rows = rows; t.value = holder[key] || ""; t.oninput = () => { holder[key] = t.value; };
+    f.appendChild(t); return f;
+  };
+  box.append(el("h3", null, b.title || "Your film"), el("p", null, b.logline || ""), el("p", "muted small", "Medium: " + b.medium));
+  box.appendChild(btn("✋ Open the plan in 3D", "wide", () => openIn3d({ brief: b, tall: $("s-film-shape").value !== "wide", done: (kept) => { filmBrief = kept; showBrief(); toast("The plan is saved."); } })));
+  const look = el("details"); look.appendChild(el("summary", null, "Cast, place and look"));
+  for (const c of b.cast) look.appendChild(edit(c.id, c, "look"));
+  look.append(edit("Place", b.place, "look"), edit("Light", b.place, "light"), edit("Lens", b.camera, "lens", 1), edit("Film and colour", b.camera, "palette", 1));
+  box.appendChild(look);
+  b.shots.forEach((s, i) => {
+    const c = el("div", "shot-card");
+    const head = el("div", "row"); head.appendChild(el("b", null, `${i + 1}. ${s.size}`));
+    const pick = el("select"); pick.setAttribute("aria-label", "Camera move");
+    for (const m of filmMoves) { const o = el("option", null, m); o.selected = m === s.move; pick.appendChild(o); }
+    pick.onchange = () => { s.move = pick.value; if (s.camera) delete s.camera.to; };
+    head.appendChild(pick); c.appendChild(head);
+    c.append(edit("What happens", s, "action", 3), edit("Spoken words", s, "line", 1));
+    if (b.shots.length > 1) c.appendChild(btn("Remove this shot", "link", () => { b.shots.splice(i, 1); showBrief(); }));
+    box.appendChild(c);
+  });
+}
+async function openIn3d(plan) {           // the 3D code is large, so it is fetched when somebody wants it
+  (await import("/plan.js")).openPlan(plan);
+}
+async function planFilm(b) {
+  const idea = $("s-prompt").value.trim();
+  if (!idea) throw new Error("Tell the idea first.");
+  b.disabled = true;
+  const said = b.textContent;
+  b.textContent = "The crew is planning… about a minute";
+  try {
+    const r = await api("POST", "/api/studio/brief", { idea, medium: $("s-medium").value, shots: +$("s-count").value, product: $("s-placed").value });
+    filmBrief = r.brief;
+    showBrief();
+    $("s-brief").scrollIntoView({ behavior: "smooth", block: "start" });
+  } finally { b.disabled = false; b.textContent = said; }
+}
+async function filmStep(j, what) {
+  await api("POST", "/api/studio/film", { job: j.id, ...what });
+  toast(what.step === "touch" ? "Queued: about a minute." : "Queued. It shows here while it's being made.");
+  await loadStudio();
+}
+function filmCard(j) {                   // the stills to look at and change, then the film
+  const box = el("div");
+  if (j.opts && j.opts.filmed) {
+    const g = el("div", "grid");
+    for (const v of j.videos) g.appendChild(thumb(j.to, { file: v.file, poster: v.poster, kind: "video", meta: { title: v.hook || j.title }, size: 0, ts: j.finished }));
+    box.appendChild(g);
+    if (j.videos.length > 1) box.appendChild(el("p", "muted small", "To use a known song, post the version without music and add the song inside Instagram, TikTok or Facebook. Posts that sell something need music cleared for business."));
+    return box;
+  }
+  const old = j.videos.filter((v) => v.redraw).map((v) => v.shot + 1);
+  if (!j.videos.length) {                // only the plan is there: it was changed before anything was drawn
+    box.append(el("p", "muted small", "The new plan is built. Watch it, change it again, or go on."), btn("🖼️ Draw the stills", "wide primary", () => filmStep(j, { step: "stills" }).catch((e) => toast(e.message))));
+    return box;
+  }
+  box.appendChild(el("p", "muted small", "The first frame of every shot. Change what you don't like, then film it."));
+  if (old.length) box.appendChild(btn(old.length > 1 ? `🖼️ Draw ${old.length} stills again` : `🖼️ Draw shot ${old[0]} again`, "wide primary", () => filmStep(j, { step: "stills" }).catch((e) => toast(e.message))));
+  for (const v of j.videos) {
+    const s = el("div", "still-card"), pic = el("img");
+    pic.src = mediaUrl(j.to, v.file); pic.loading = "lazy"; pic.alt = `Shot ${v.shot + 1}`;
+    pic.onclick = () => openMedia(j.to, { file: v.file, kind: "image", meta: { title: `${j.title}, shot ${v.shot + 1}` }, size: 0, ts: j.finished });
+    s.append(pic, el("p", "small", `${v.shot + 1}. ${v.hook}`));
+    if (v.redraw) s.appendChild(el("p", "bad small", "The plan of this shot changed. This is the old picture."));
+    if (v.review) s.appendChild(el("p", "bad small", "Look closely: " + v.review));
+    if (v.mock) s.appendChild(btn("▶ Camera and moves", "", () => openMedia(j.to, { file: v.mock, kind: "video", meta: { title: `Shot ${v.shot + 1}: the 3D plan` }, size: 0, ts: j.finished })));
+    const row = el("div", "touch"), t = el("input");
+    t.placeholder = "Change something: make her smile"; t.setAttribute("aria-label", `Change shot ${v.shot + 1}`);
+    row.append(t, btn("Touch up", "", () => filmStep(j, { step: "touch", shot: v.shot, note: t.value }).catch((e) => toast(e.message))));
+    if (!v.redraw) s.appendChild(row);
+    box.appendChild(s);
+  }
+  if (!old.length) box.appendChild(btn("🎬 Film it", "wide primary", () => filmStep(j, { step: "shoot" }).catch((e) => toast(e.message))));
+  return box;
+}
+// ── what's the word for …: pictures and terms instead of remembering names ──
+let wordTimer = null, wordShelf = "";
+const SHELVES = { light: "Light", colour: "Colour", texture: "Film look", size: "Shot size", angle: "Angle", lens: "Lens", composition: "Framing" };
+function pickShelf(k) {                  // tap a shelf to look through it, tap it again to close it
+  wordShelf = wordShelf === k ? "" : k;
+  if (wordShelf) $("s-word").value = "";
+  for (const c of $("s-shelves").children) c.setAttribute("aria-pressed", String(c.dataset.k === wordShelf)), c.classList.toggle("on", c.dataset.k === wordShelf);
+  findWords().catch((e) => toast(e.message));
+}
+const wordQuestion = () => wordShelf ? "#" + wordShelf : $("s-word").value.trim();
+async function findWords() {
+  const q = wordQuestion(), box = $("s-words");
+  box.classList.toggle("pictures", !!wordShelf);
+  if (q.length < 3) { box.textContent = ""; return; }
+  const r = await api("GET", "/api/words?q=" + encodeURIComponent(q));
+  if (q !== wordQuestion()) return;                 // a newer question is on its way
+  box.textContent = "";
+  if (!r.words.length) box.appendChild(el("p", "muted small", "Nothing fits. Try other words: scary, expensive, old film, goes around."));
+  for (const w of r.words) {
+    const b = btn("", "word", () => {
+      const t = $("s-prompt");
+      t.value = t.value.replace(/[\s,]*$/, "") + (t.value.trim() ? ", " : "") + w.name;
+      b.setAttribute("aria-pressed", "true");
+      toast("Added: " + w.name);
+    });
+    if (w.pic) { const i = el("img"); i.src = "/book/" + w.pic; i.alt = ""; i.loading = "lazy"; b.appendChild(i); }
+    const text = el("span", "word-text");
+    text.append(el("b", null, w.name), el("small", null, w.see), el("small", "muted", "for " + w.use));
+    b.appendChild(text); box.appendChild(b);
+  }
 }
 async function studioQuick(b) {
+  if (studioKind === "reel") return sendReel(b);
   b.disabled = true;
   try {
     const kind = studioKind;
@@ -829,9 +1131,12 @@ async function studioQuick(b) {
     if (kind === "image") Object.assign(payload, { product: $("s-product").value, shape: $("s-shape").value });
     if (kind === "music") Object.assign(payload, { lyrics: $("s-lyrics").value, seconds: +$("s-seconds").value });
     if (kind === "voice") payload.speaker = $("s-speaker").value;
+    if (kind === "film") Object.assign(payload, { brief: filmBrief, shape: $("s-film-shape").value, music: $("s-film-music").value, bpm: +$("s-bpm").value || 0, prompt: (filmBrief && filmBrief.title) || payload.prompt });
+    if (kind === "animation") Object.assign(payload, { style: $("s-code-style").value, seconds: +$("s-anim-seconds").value, narrator: $("s-narrator").checked, shape: $("s-film-shape").value });
     if (kind === "photo" || kind === "clip") {
       if (!studioRef) throw new Error("Choose one photo.");
       payload.images = [studioRef];
+      payload.shot = Object.fromEntries(Object.entries(studioShot[kind]).filter(([, name]) => name));
       if (kind === "photo") payload.photo_model = $("s-photo-model").value;
     }
     await api("POST", "/api/studio/quick", payload);
@@ -902,7 +1207,7 @@ function videoKit(job, v, text) {
   posted.appendChild(plat); posted.appendChild(url);
   posted.appendChild(btn("Log", "", async () => {
     await api("POST", "/api/studio/posted", { job: job.id, file: v.file, platform: plat.value, url: url.value.trim() });
-    toast("Logged: the income agent tracks its views from here"); await loadStudio();
+    toast("Logged"); await loadStudio();
   }));
   side.appendChild(posted);
   box.appendChild(side);
@@ -928,7 +1233,7 @@ function studioHistory(list, jobs) {
   }
   toggle.setAttribute("aria-controls", history.id);
   for (const job of jobs) {
-    if (job.status !== "done" || job.kind === "game") continue;
+    if (job.status !== "done" || job.kind === "game" || job.kind === "tool") continue;
     for (const v of job.videos || []) {
       if (preview.childElementCount === 2) break;
       const kind = studioMediaKind(job.kind);
@@ -949,6 +1254,10 @@ function studioHistory(list, jobs) {
 async function loadStudio() {
   const s = await api("GET", "/api/studio");
   studioWhere = s.where;
+  filmMoves = s.moves || [];
+  for (const [id, names] of [["s-medium", s.media], ["s-code-style", s.styles], ["s-placed", s.placed || []]])
+    if ($(id).options.length === 1) for (const n of names || []) $(id).appendChild(el("option", null, n));
+  if (JSON.stringify(s.shots || {}) !== JSON.stringify(studioShots)) { studioShots = s.shots || {}; showShots(); }
   const engines = s.photo_models || [];
   const picker = $("s-photo-model");
   for (const option of picker.options)
@@ -979,13 +1288,21 @@ async function loadStudio() {
   for (const j of s.jobs) {
     const c = el("div", "card sjob " + j.status);
     const head = el("div", "row");
-    head.appendChild(el("h3", null, ({ "3d": "🧊 ", train: "🎓 ", image: "🖼️ ", music: "🎵 ", game: "🎮 " }[j.kind] || "🎬 ") + (j.title || j.lines[0] || "Ad")));
+    head.appendChild(el("h3", null, ({ "3d": "🧊 ", train: "🎓 ", image: "🖼️ ", music: "🎵 ", game: "🎮 ", tool: "🧰 " }[j.kind] || "🎬 ") + (j.title || j.lines[0] || "Ad")));
     const mins = Math.round(((j.finished || Date.now() / 1000) - (j.started || j.created)) / 60);
     const label = { queued: "waiting", running: `making… ${mins} min`, done: `done in ${mins} min`, error: "failed" }[j.status];
     head.appendChild(el("span", "badge" + (j.status === "running" ? " hot" : ""), label));
     c.appendChild(head);
     if (j.status === "error") c.appendChild(el("p", "bad small", j.error));
+    if (j.status === "error" && j.kind === "film") {      // what is finished stays, so this goes on where it stopped
+      const step = ["shoot", "plan"].includes(j.opts && j.opts.step) ? j.opts.step : "stills";
+      c.appendChild(btn("Go on from here", "wide", () => filmStep(j, { step }).catch((e) => toast(e.message))));
+    }
     if (j.status === "running") c.appendChild(el("p", "muted small", (j.stage ? "Now: " + j.stage + ". " : "") + "You can close the app."));
+    if (j.kind === "film" && j.opts && j.opts.brief && j.opts.brief.set && !j.opts.filmed && j.status !== "running")
+      c.appendChild(btn("✋ Change the plan in 3D", "wide", () => openIn3d({ brief: j.opts.brief, tall: j.opts.tall, job: j.id, done: () => { toast("Saved. The plan is built again now."); return loadStudio(); } })));
+    if (j.set) c.appendChild(btn("🎥 Watch the camera on the set", "wide", () => openMedia(j.to, { file: j.set, kind: "video", meta: { title: `${j.title}: the set from outside` }, size: 0, ts: j.created })));
+    if (j.plan) c.appendChild(btn("▶ Watch the 3D plan", "wide", () => openMedia(j.to, { file: j.plan, kind: "video", meta: { title: `${j.title}: the 3D plan` }, size: 0, ts: j.created })));
     if (j.status === "done") {
       const text = [j.caption, (j.hashtags || []).map((t) => t.startsWith("#") ? t : "#" + t).join(" ")].filter(Boolean).join("\n\n");
       if (text) {                          // one caption for the ad, then a row per hook version
@@ -998,11 +1315,20 @@ async function loadStudio() {
           () => openMedia(j.to, { file: v.file, poster: v.poster, kind: "model", meta: { title: j.title }, size: 0, ts: j.finished })));
         c.appendChild(r);
         c.appendChild(el("p", "muted small", "A .glb file: open it in Blender, a game engine, or Shopify's 3D product view."));
-      } else if (["image", "music", "clip", "photo", "voice"].includes(j.kind)) {
+      } else if (["image", "music", "clip", "photo", "voice", "animation"].includes(j.kind)) {
         const r = el("div", "grid");
         for (const v of j.videos) r.appendChild(thumb(j.to, { file: v.file, kind: studioMediaKind(j.kind),
           meta: { title: j.title }, size: 0, ts: j.finished }));
         c.appendChild(r);
+      } else if (j.kind === "film") {
+        c.appendChild(filmCard(j));
+      } else if (j.kind === "reel") {
+        if (j.story) {                        // drawn, not filmed: the story to read, and one tap to the animation room
+          c.append(el("p", "pre small", j.study || ""), el("h3", null, "Ours: " + j.story.title), el("p", null, j.story.logline),
+            el("p", "pre small", j.story.lines.map((x, i) => `${i + 1}. ${x.say || "(silence)"}`).join("\n")),
+            el("p", "small", "Other hooks: " + (j.story.hooks || []).slice(1).join(" / ")), btn("✏️ Make this animation", "wide primary", () => useReelStory(j)));
+        } else c.append(el("p", "pre small", j.study || ""), el("h3", null, "Ours: " + ((j.brief && j.brief.title) || "")), el("p", null, (j.brief && j.brief.logline) || ""),
+          btn("🎬 Open this plan", "wide primary", () => useReelPlan(j)));
       } else if (j.kind === "game") {
         if (j.videos[0] && j.videos[0].hook) c.appendChild(el("p", "pre small", j.videos[0].hook));
         const r = el("div", "btns");
@@ -1025,6 +1351,11 @@ async function loadStudio() {
     studioTimer = setTimeout(() => { if (currentTab === "media") loadStudio().catch(() => {}); }, 20000);
 }
 function initStudio() {
+  $("s-reel-pick").onchange = (e) => {
+    const f = e.target.files[0];
+    studioReel = f && f.size <= 80e6 ? f : null;
+    $("s-reel-name").textContent = !f ? "No video chosen." : studioReel ? `${f.name} (${Math.max(1, Math.round(f.size / 1e6))} MB)` : "That video is over 80 MB. Trim it or send a smaller copy.";
+  };
   for (const c of CAMS) {
     const b = el("button", "chip", c);
     b.type = "button";
@@ -1062,6 +1393,11 @@ function initStudio() {
   }
   setKind("ad");
   $("s-go").onclick = (e) => { e.preventDefault(); studioQuick(e.target).catch((err) => toast(err.message)); };
+  $("s-plan").onclick = (e) => { e.preventDefault(); planFilm(e.target).catch((err) => toast(err.message)); };
+  for (const [k, name] of Object.entries(SHELVES)) {
+    const c = btn(name, "chip", () => pickShelf(k)); c.dataset.k = k; c.setAttribute("aria-pressed", "false"); $("s-shelves").appendChild(c);
+  }
+  $("s-word").oninput = () => { if (wordShelf) pickShelf(wordShelf); clearTimeout(wordTimer); wordTimer = setTimeout(() => findWords().catch(() => {}), 250); };
   $("s-3d").onclick = (e) => { e.preventDefault(); studioQueue(e.target, "/api/studio/make3d",
     "Queued. A 3D model takes about 3-5 minutes; it shows below.").catch((err) => toast(err.message)); };
   $("s-train").onclick = (e) => { e.preventDefault(); studioQueue(e.target, "/api/studio/train",
@@ -1071,6 +1407,85 @@ function initStudio() {
 }
 
 // ── System tab ───────────────────────────────────────────────────────────
+let systemTimer = null;
+function titled(id, title) { const c = el("div", "card"); c.id = id; c.appendChild(el("h3", null, title)); return c; }
+function gpuCard(s) {
+  const g = titled("gpu-card", "GPU");
+  if (s.gpu) {
+    const pct = Math.round(100 * s.gpu.vram_used_mb / s.gpu.vram_total_mb);
+    g.appendChild(el("p", null, `${s.gpu.name} · ${s.gpu.temp_c}°C · ${s.gpu.util_pct}% busy`));
+    const bar = el("div", "meter"); const fill = el("div"); fill.style.width = pct + "%"; bar.appendChild(fill); g.appendChild(bar);
+    g.appendChild(el("p", "muted small", `Memory ${(s.gpu.vram_used_mb / 1024).toFixed(1)} / ${(s.gpu.vram_total_mb / 1024).toFixed(1)} GB`));
+    if (s.paused) g.appendChild(el("p", "live-now", s.using && !s.using.owner
+      ? `Pausing. ${s.using.who} finishes its current step first.`
+      : `Paused ${agoText(s.paused)}. Agents wait where they stopped; your chats still work.`));
+    if (s.using && !(s.paused && !s.using.owner)) {
+      g.appendChild(el("p", "live-now", `${s.using.who} is using it (${agoText(s.using.since)})`));
+      if (s.using.doing) g.appendChild(el("p", "small", "• " + s.using.doing));
+    } else if (s.using === null && !s.paused) g.appendChild(el("p", "muted small", s.gpu.util_pct > 25
+      ? "Busy with something outside VaultOne, such as a game or another app."
+      : "Free: no agent, chat or render is using it."));
+  } else g.appendChild(el("p", "muted", "nvidia-smi not answering"));
+  if (s.spent && s.spent.span > 3600) {
+    const h = (sec) => sec < 3600 ? Math.round(sec / 60) + " min" : (sec / 3600).toFixed(1) + " h";
+    const d = el("details"); d.appendChild(el("summary", null, `Last ${h(s.spent.span)}: at work ${h(s.spent.used)}`));
+    for (const b of s.spent.by.slice(0, 12)) d.appendChild(el("p", "small", `${b.who}: ${h(b.seconds)}` + (b.busy === null ? "" : `, card ${b.busy}% busy`) + (b.waited > 60 ? `, waited ${h(b.waited)}` : "")));
+    g.appendChild(d);
+  }
+  if (s.paused !== undefined) g.appendChild(btn(s.paused ? "Resume agents" : "Pause agents", (s.paused ? "primary " : "") + "wide", async (b) => {
+    b.disabled = true;
+    try { await api("POST", "/api/gpu/pause", { on: !s.paused }); await loadSystem(); }
+    finally { b.disabled = false; }
+  }));
+  return g;
+}
+function modelsCard(s) {
+  const m = titled("models-card", "Models");
+  m.appendChild(el("p", null, s.loaded_models.length ? "Loaded: " + s.loaded_models.map((x) => x.name + (x.vram_gb ? ` (${x.vram_gb} GB on GPU)` : "")).join(", ")
+    : s.engine ? "None loaded. The next message loads one, which adds 5 to 30 seconds." : "No model server is answering."));
+  m.appendChild(el("p", null, "Image/video engine (ComfyUI): " + (s.comfyui ? "running" : "stopped (starts when needed)")));
+  m.appendChild(el("p", "muted small", `Disk: ${s.disk.free_gb} GB free of ${s.disk.total_gb} GB`));
+  return m;
+}
+const GATES = [["do", "On its own"], ["ask", "Ask me"], ["never", "Never"]];
+function showRules(card, r) {
+  const open = card.querySelector("details")?.open, box = el("details", "gates"), top = el("summary");
+  const count = (state) => r.things.filter((t) => t.state === state).length;
+  box.open = !!open;
+  top.append(el("h3", null, "Your rules"), el("p", "muted small",
+    `${count("do")} things on their own, ${count("ask") + count("mixed")} ask you, ${count("never")} never. Tap to change.`));
+  box.append(top, el("p", "muted small", "Only you can change this. It is enforced in code before every action."));
+  for (const t of r.things) {
+    const row = el("div", "gate"), pick = el("div", "seg");
+    pick.setAttribute("role", "radiogroup");
+    pick.setAttribute("aria-label", t.label);
+    for (const [state, name] of GATES) {
+      const b = btn(name, state === t.state ? "on is-" + state : "", async () => {
+        showRules(card, await api("POST", "/api/rules", { label: t.label, to: state }));
+        toast(`${t.label}: ${name.toLowerCase()}`);
+      });
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", String(state === t.state));
+      pick.append(b);
+    }
+    row.append(el("span", null, t.label + (t.state === "mixed" ? " (some of each)" : "")), pick);
+    box.append(row);
+  }
+  box.append(el("p", "muted small", "Agents set to “auto” work while you are away, so they take “Ask me” as yes. "
+    + `“Never” stops everyone. ${r.never} more things are always blocked, such as reading your keys and changing these rules.`));
+  card.replaceChildren(box);
+}
+async function refreshGpu() {             // only these two cards: the rest of the page may be in use
+  const s = await api("GET", "/api/system");
+  if ($("gpu-card")) { $("gpu-card").replaceWith(gpuCard(s)); $("models-card").replaceWith(modelsCard(s)); }
+}
+function watchGpu() {
+  clearTimeout(systemTimer);
+  systemTimer = setTimeout(() => {
+    if (currentTab === "system" && !document.hidden) refreshGpu().catch(() => {}).finally(watchGpu);
+    else if (currentTab === "system") watchGpu();
+  }, 5000);
+}
 async function loadSystem() {
   if (!$("system-page").firstChild) $("system-page").appendChild(el("p", "muted", "Checking this PC…"));
   const s = await api("GET", "/api/system");
@@ -1078,25 +1493,22 @@ async function loadSystem() {
   page.textContent = "";
   const card = (title) => { const c = el("div", "card"); c.appendChild(el("h3", null, title)); page.appendChild(c); return c; };
 
-  const g = card("GPU");
-  if (s.gpu) {
-    const pct = Math.round(100 * s.gpu.vram_used_mb / s.gpu.vram_total_mb);
-    g.appendChild(el("p", null, `${s.gpu.name} · ${s.gpu.temp_c}°C · ${s.gpu.util_pct}% busy`));
-    const bar = el("div", "meter"); const fill = el("div"); fill.style.width = pct + "%"; bar.appendChild(fill); g.appendChild(bar);
-    g.appendChild(el("p", "muted small", `VRAM ${(s.gpu.vram_used_mb / 1024).toFixed(1)} / ${(s.gpu.vram_total_mb / 1024).toFixed(1)} GB`));
-  } else g.appendChild(el("p", "muted", "nvidia-smi not answering"));
+  const shell = el("a", "button", "Open the PC's terminal");
+  shell.href = "/terminal";
+  page.appendChild(shell);
 
-  const m = card("Models");
-  m.appendChild(el("p", null, s.ollama ? (s.loaded_models.length ? "Loaded: " + s.loaded_models.map((x) => `${x.name} (${x.vram_gb} GB on GPU)`).join(", ") : "Nothing loaded (loads on the next message)") : "Ollama is not answering"));
-  m.appendChild(el("p", null, "Image/video engine (ComfyUI): " + (s.comfyui ? "running" : "stopped (starts when needed)")));
-  m.appendChild(el("p", "muted small", `Disk: ${s.disk.free_gb} GB free of ${s.disk.total_gb} GB`));
+  page.append(gpuCard(s), modelsCard(s));
+  watchGpu();
+
+  const w = card("Your rules");
+  api("GET", "/api/rules").then((r) => showRules(w, r)).catch(() => w.remove());
 
   const j = card("Schedule");
   if (!s.jobs.length) j.appendChild(el("p", "muted", "The scheduler is not running in this gateway."));
   for (const job of s.jobs) {
     const row = el("div", "job");
     row.appendChild(el("span", "grow", `${job.name} · every ${job.every >= 86400 ? job.every / 86400 + " d" : job.every / 3600 + " h"}`));
-    row.appendChild(el("span", "muted small", s.running === job.name ? "running now" : "next " + untilText(job.next)));
+    row.appendChild(el("span", "muted small", s.running === job.name ? (s.paused ? "paused" : "running now") : s.paused && job.gpu ? "after you resume" : "next " + untilText(job.next)));
     const name = job.name.replace(/^@/, "");
     row.appendChild(btn("Run", "small-btn", (b) => runNow(name, b)));
     j.appendChild(row);
@@ -1109,6 +1521,23 @@ async function loadSystem() {
     d.appendChild(el("p", "pre", String(x.result || x.error || "").replace(/^done:\s*/, "")));
     r.appendChild(d);
   }
+
+  const hf = card("Hugging Face");
+  hf.append(el("p", s.huggingface ? null : "muted small", s.huggingface ? "Connected. Models behind an “Agree” page can be downloaded."
+    : "Some free models ask you to agree to their terms first. On huggingface.co: Settings › Access Tokens › Create new token, type Read. Saved on this PC only; agents can't read it."));
+  if (!s.huggingface) {
+    const l = el("label", "field"), i = el("input");
+    i.type = "password"; i.autocomplete = "off"; i.spellcheck = false; i.placeholder = "hf_…";
+    l.append(el("span", null, "Token"), i);
+    hf.append(l, btn("Connect", "primary wide", async (b) => {
+      b.disabled = true;
+      try {
+        toast("Connected as " + (await api("POST", "/api/connect/huggingface", { token: i.value })).connected);
+        loadSystem().catch(() => {});
+      } finally { b.disabled = false; }
+    }));
+  }
+
 
   const out = btn("Log out of this device", "logout wide", async () => {
     if (!confirm("Log out of the gateway on this device?")) return;

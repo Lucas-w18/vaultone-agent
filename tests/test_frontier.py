@@ -1,15 +1,17 @@
 """Web, recall, checkpoints, MCP, notify, todo, delegate, heartbeat."""
 import json
 import os
+import re
 import shutil
 import sys
 import textwrap
 import time
+from pathlib import Path
 
 import httpx
 import pytest
 
-from harness import notify, recall, web
+from harness import checkpoints, notify, recall, tools, web
 from harness.checkpoints import Checkpoints
 from harness.mcp import Hub
 from harness.models.types import ToolCall
@@ -37,6 +39,21 @@ def test_web_redirect_to_private_is_refused():
             web.fetch("http://public.test/", client=c)
     finally:
         web._checked_ip = orig
+
+
+def test_web_sends_a_sites_cookie_back_after_a_redirect_and_to_no_other_site(monkeypatch):
+    monkeypatch.setattr(web, "_checked_ip", lambda u: "203.0.113.7")
+    seen = []
+
+    def handler(req):
+        seen.append((req.headers["host"], req.headers.get("cookie")))
+        if req.headers["host"] == "other.test":
+            return httpx.Response(200, text="done")
+        if req.headers.get("cookie") == "seen=1":
+            return httpx.Response(302, headers={"location": "https://other.test/"})
+        return httpx.Response(302, headers={"location": "/item", "set-cookie": "seen=1; Domain=.shop.test; Path=/"})
+    web.fetch("https://www.shop.test/item", client=httpx.Client(transport=httpx.MockTransport(handler)))
+    assert seen == [("www.shop.test", None), ("www.shop.test", "seen=1"), ("other.test", None)]
 
 
 def test_web_fetch_text_and_untrusted_marker(monkeypatch):
@@ -90,6 +107,21 @@ def test_checkpoint_undo(tmp_path):
     assert cp.undo() == "nothing to undo"
 
 
+@pytest.mark.skipif(not shutil.which("git"), reason="git not installed")
+def test_a_workspace_with_huge_files_is_not_copied(tmp_path, monkeypatch):
+    """A benchmark task's folder can hold gigabytes of video or model files, and the run waited for the copy."""
+    ws, home = tmp_path / "ws", tmp_path / "home"
+    ws.mkdir()
+    (ws / "a name with spaces.txt").write_text("small")
+    cp = Checkpoints(str(ws), str(home))
+    assert cp.snapshot("before turn: small") is not None
+    monkeypatch.setattr(checkpoints, "MAX_BYTES", 1000)
+    (ws / "video.bin").write_bytes(b"x" * 2000)
+    assert cp.snapshot("before turn: big") is None and len(cp.turns()) == 1
+    (ws / ".gitignore").write_text("*.bin\n")
+    assert cp.snapshot("before turn: ignored") is not None       # what git leaves out does not count
+
+
 # ── MCP ──────────────────────────────────────────────────────────────────────
 FAKE_SERVER = textwrap.dedent('''
     import json, sys
@@ -122,7 +154,8 @@ def test_mcp_tools_go_through_gate(tmp_path):
     try:
         rules = tmp_path / "DELEGATION.md"
         rules.write_text("## Do\n- mcp__calc__*: *\n")
-        d = Dispatcher(str(tmp_path / "ws"), Gate(rules_path=str(rules), workspace=str(tmp_path / "ws")), mcp=hub)
+        d = Dispatcher(str(tmp_path / "ws"), Gate(rules_path=str(rules), workspace=str(tmp_path / "ws")), mcp=hub,
+                       allowed_tools=("mcp__calc__add", "mcp__broken__x"))
         assert "mcp__calc__add" in [s["name"] for s in d.specs()]
         assert "broken" in " ".join(hub.warnings)
         r = d.execute(ToolCall("mcp__calc__add", {"a": 2, "b": 3}))
@@ -130,6 +163,62 @@ def test_mcp_tools_go_through_gate(tmp_path):
         assert d.execute(ToolCall("mcp__calc__add", {"a": 2})).is_error      # schema checked
     finally:
         hub.stop()
+
+
+
+def _remote_mcp(sse: bool):
+    """A Streamable HTTP MCP server: replies as JSON or as an event stream, and keeps a session id."""
+    seen = []
+
+    def handler(req):
+        if req.method == "DELETE":
+            seen.append(("DELETE", req.headers.get("mcp-session-id")))
+            return httpx.Response(200)
+        m = json.loads(req.content)
+        seen.append((m["method"], req.headers.get("mcp-session-id"), req.headers.get("authorization")))
+        if "id" not in m:
+            return httpx.Response(202)
+        r = {"initialize": {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}},
+             "tools/list": {"tools": [{"name": "find", "inputSchema": {"type": "object"}}]},
+             "tools/call": {"content": [{"type": "text", "text": "3 sellers"}]}}[m["method"]]
+        reply = {"jsonrpc": "2.0", "id": m["id"], "result": r}
+        headers = {"mcp-session-id": "s1"} if m["method"] == "initialize" else {}
+        if sse:
+            note = json.dumps({"jsonrpc": "2.0", "method": "notifications/progress", "params": {}})
+            body = f"event: message\ndata: {note}\n\nevent: message\ndata: {json.dumps(reply)}\n\n"
+            return httpx.Response(200, text=body, headers={**headers, "content-type": "text/event-stream"})
+        return httpx.Response(200, json=reply, headers=headers)
+    return httpx.Client(transport=httpx.MockTransport(handler)), seen
+
+
+@pytest.mark.parametrize("sse", [False, True])
+def test_remote_mcp_server_over_streamable_http(sse):
+    from harness.mcp import HttpServer
+    http, seen = _remote_mcp(sse)
+    s = HttpServer("market", "https://mcp.example/mcp", {"Authorization": "Bearer t"}, http=http)
+    s.start()
+    assert [t["name"] for t in s.tools] == ["find"]
+    assert s.call("find", {"brief": "logo"}) == "3 sellers"
+    s.stop()
+    assert seen[0] == ("initialize", None, "Bearer t")
+    assert all(sid == "s1" for _, sid, *_ in seen[1:])              # the session id rides on every later message
+    assert seen[-1][0] == "DELETE"
+
+
+def test_mcp_json_takes_claude_code_entries_and_expands_env(tmp_path, monkeypatch):
+    from harness.mcp import HttpServer, StdioServer
+    monkeypatch.setenv("MARKET_TOKEN", "abc")
+    (tmp_path / "mcp.json").write_text(json.dumps({"mcpServers": {
+        "market": {"type": "http", "url": "https://mcp.example/mcp",
+                   "headers": {"Authorization": "Bearer ${MARKET_TOKEN}"}},
+        "local": {"command": "${PYTHON:-python}", "args": ["srv.py"], "env": {"K": "${MISSING:-none}"}},
+        "old": {"type": "sse", "url": "https://mcp.example/sse"},
+        "off": {"command": "x", "disabled": True}}}))
+    hub = Hub(str(tmp_path / "mcp.json"))
+    market, local = hub.servers["market"], hub.servers["local"]
+    assert isinstance(market, HttpServer) and market.headers == {"Authorization": "Bearer abc"}
+    assert isinstance(local, StdioServer) and local.command == "python" and local.env == {"K": "none"}
+    assert set(hub.servers) == {"market", "local"} and "old" in " ".join(hub.warnings)
 
 
 # ── notify ───────────────────────────────────────────────────────────────────
@@ -145,6 +234,18 @@ def test_notify(tmp_path):
         return httpx.Response(200)
     assert notify.send(home, "income", "3 drafts ready", client=httpx.Client(transport=httpx.MockTransport(handler))) == 2
     assert seen[0] == ("ntfy.example", "3 drafts ready") and seen[1][0] == "api.telegram.org"
+
+
+def test_notify_without_detail_keeps_the_text_off_the_relay(tmp_path):
+    (tmp_path / "notify.json").write_text(json.dumps({"ntfy": "https://ntfy.example/topic", "detail": False}))
+    seen = []
+
+    def handler(req):
+        seen.append((req.headers["Title"], req.content.decode()))
+        return httpx.Response(200)
+    assert notify.send(str(tmp_path), "income asks", "the supplier price is 4.20",
+                       client=httpx.Client(transport=httpx.MockTransport(handler))) == 1
+    assert seen == [("income asks", "Open VaultOne to read it.")]
 
 
 # ── todo, delegate, tool offering ────────────────────────────────────────────
@@ -207,8 +308,8 @@ def test_agent_editor_web_checkbox(tmp_path):
 
 
 def test_heartbeat_template_is_off(tmp_path):
-    from harness.init import TEMPLATES_DIR
     from harness.app import Project
+    from harness.init import TEMPLATES_DIR
     home = tmp_path / "home"
     home.mkdir()
     shutil.copy(os.path.join(TEMPLATES_DIR, "HEARTBEAT.md"), home / "HEARTBEAT.md")
@@ -247,10 +348,10 @@ def test_learn_picks_working_sessions_once(tmp_path):
         with open(sd / f"{sid}.jsonl", "w", encoding="utf-8") as f:
             f.write(json.dumps({"type": "meta", "model": model}) + "\n")
             f.write(json.dumps({"type": "message", "message": {"role": "user", "content": "do it"}}) + "\n")
-            for i in range(tools):
+            for _ in range(tools):
                 f.write(json.dumps({"type": "message", "message": {"role": "tool", "name": "grep", "content": "x"}}) + "\n")
-    sess("a", "stack-agent", 3)
-    sess("b", "stack-agent", 1)          # too little work
+    sess("a", "build_model", 3)
+    sess("b", "build_model", 1)          # too little work
     sess("c", "@learn", 5)               # its own review sessions are never reviewed
     state = {}
     todo = learn.pending(home, state)
@@ -260,7 +361,28 @@ def test_learn_picks_working_sessions_once(tmp_path):
 
 
 # ── hooks ────────────────────────────────────────────────────────────────────
-def test_hooks_block_and_feed_back(tmp_path):
+@pytest.fixture(params=["as is"] + (["wsl launcher first", "git bash first", "no bash"] if os.name == "nt" else []))
+def shell(request, tmp_path, monkeypatch):
+    """Every shell a hook can meet. The launcher is a stand-in: choosing it fails to start."""
+    if request.param == "as is":
+        return ""
+    launcher = tmp_path / "Microsoft" / "WindowsApps"
+    launcher.mkdir(parents=True)
+    (launcher / "bash.exe").write_bytes(b"")
+    real = tools._windows_bash()
+    if request.param == "no bash":
+        monkeypatch.setattr(tools, "_windows_bash", lambda: None)
+        return "& "                                     # PowerShell needs it to run a quoted path
+    if not real:
+        pytest.skip("Git Bash is not installed")
+    order = [str(launcher), str(Path(real).parent)]
+    if request.param == "git bash first":
+        order.reverse()
+    monkeypatch.setenv("PATH", os.pathsep.join([*order, os.environ["PATH"]]))
+    return ""
+
+
+def test_hooks_block_and_feed_back(tmp_path, shell):
     ws = tmp_path / "ws"
     ws.mkdir()
     py = sys.executable.replace("\\", "/")
@@ -269,8 +391,8 @@ def test_hooks_block_and_feed_back(tmp_path):
                    "sys.exit(2 if 'secret' in d['tool_input'].get('path','') else 0) or None\n")
     post = tmp_path / "post.py"
     post.write_text("import json,sys\nd=json.load(sys.stdin)\nprint('tests: 1 failed after', d['tool_name'])\n")
-    hooks = {"PreToolUse": [{"matcher": "write_file", "hooks": [{"command": f'"{py}" "{pre}"'}]}],
-             "PostToolUse": [{"matcher": "write_file|edit_file", "hooks": [{"command": f'"{py}" "{post}"'}]}]}
+    hooks = {"PreToolUse": [{"matcher": "write_file", "hooks": [{"command": f'{shell}"{py}" "{pre}"'}]}],
+             "PostToolUse": [{"matcher": "write_file|edit_file", "hooks": [{"command": f'{shell}"{py}" "{post}"'}]}]}
     d = Dispatcher(str(ws), None, jail=str(ws), hooks=hooks)
     r = d.execute(ToolCall("write_file", {"path": "secret.txt", "content": "x"}))
     assert r.decision == "hook-blocked" and not (ws / "secret.txt").exists()
@@ -278,6 +400,58 @@ def test_hooks_block_and_feed_back(tmp_path):
     assert (ws / "a.txt").exists() and "[hook output]\ntests: 1 failed after write_file" in r.content
     r = d.execute(ToolCall("list_dir", {"path": "."}))
     assert "hook output" not in r.content
+
+
+def test_a_guard_that_cannot_start_blocks_the_call(tmp_path, shell):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    missing = [{"hooks": [{"command": "no-such-launcher check"}]}]
+    d = Dispatcher(str(ws), None, jail=str(ws), hooks={"PreToolUse": missing})
+    r = d.execute(ToolCall("write_file", {"path": "a.txt", "content": "x"}))
+    assert r.decision == "hook-blocked" and "could not start: no-such-launcher" in r.content
+    assert not (ws / "a.txt").exists()
+    d = Dispatcher(str(ws), None, jail=str(ws), hooks={"PostToolUse": missing})
+    r = d.execute(ToolCall("write_file", {"path": "a.txt", "content": "x"}))
+    assert (ws / "a.txt").exists() and not r.is_error and "could not start" in r.content
+
+
+
+def test_a_claude_code_hooks_file_works_unchanged(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    py = sys.executable.replace("\\", "/")
+    deny = tmp_path / "deny.py"
+    deny.write_text("import json,sys\nd=json.load(sys.stdin)\nif 'prod' in d['tool_input'].get('command',''):\n"
+                    "    print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse',"
+                    " 'permissionDecision': 'deny', 'permissionDecisionReason': 'no prod commands'}}))\n")
+    block = tmp_path / "block.py"
+    block.write_text("import json\nprint(json.dumps({'decision': 'block', 'reason': 'read-only today'}))\n")
+    allow = tmp_path / "allow.py"
+    allow.write_text("import json\nprint(json.dumps({'decision': 'approve'}))\n")
+    hooks = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": f'"{py}" "{deny}"'}]},
+                            {"matcher": "Edit|Write", "hooks": [{"type": "command", "command": f'"{py}" "{block}"'}]},
+                            {"matcher": "Read", "hooks": [{"type": "command", "command": f'"{py}" "{allow}"'}]}]}
+    d = Dispatcher(str(ws), None, jail=str(ws), hooks=hooks)
+    r = d.execute(ToolCall("bash", {"command": "echo deploy prod"}))
+    assert r.decision == "hook-blocked" and "no prod commands" in r.content
+    r = d.execute(ToolCall("write_file", {"path": "a.txt", "content": "x"}))
+    assert r.decision == "hook-blocked" and "read-only today" in r.content and not (ws / "a.txt").exists()
+    (ws / "b.txt").write_text("hi")
+    assert d.execute(ToolCall("read_file", {"path": "b.txt"})).decision != "hook-blocked"
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows shell lookup")
+def test_bash_is_found_beside_git_but_never_in_the_current_folder(tmp_path, monkeypatch):
+    for exe in ("Git/cmd/git.exe", "Git/bin/bash.exe", "repo/bash.exe", "WindowsApps/bash.exe"):
+        (tmp_path / exe).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / exe).write_bytes(b"")
+    monkeypatch.chdir(tmp_path / "repo")
+    for var in ("ProgramFiles", "LOCALAPPDATA"):
+        monkeypatch.delenv(var)
+    monkeypatch.setenv("PATH", os.pathsep.join([".", str(tmp_path / "WindowsApps"), str(tmp_path / "Git/cmd")]))
+    assert tools._windows_bash() == str(tmp_path / "Git/bin/bash.exe")
+    monkeypatch.setenv("PATH", os.pathsep.join([".", str(tmp_path / "WindowsApps")]))
+    assert tools._windows_bash() is None
+    assert tools.shell_command("ls")[0] == "powershell"
 
 
 def test_repo_map_ranks_used_code_first(tmp_path):
@@ -297,6 +471,7 @@ def test_repo_map_ranks_used_code_first(tmp_path):
 # ── telegram ─────────────────────────────────────────────────────────────────
 def test_telegram_bridge_turn_and_approval(tmp_path):
     import threading as th
+
     from harness.gateway.telegram import TelegramBridge
     sent = []
 
@@ -362,27 +537,23 @@ def test_sandbox_runs_over_ssh_and_fails_closed(tmp_path, monkeypatch):
     from harness import sandbox
     (tmp_path / "sandbox.json").write_text(json.dumps({"user": "vaultone-agent", "key": "C:/k/sandbox_key"}))
     cfg = sandbox.load(str(tmp_path))
-    seen = {}
+    seen, said = {}, []
 
-    class P:
-        def __init__(self, rc, out="", err=""):
-            self.returncode, self.stdout, self.stderr = rc, out, err
-
-    def fake(cmd, input=None, **kw):
-        seen["cmd"], seen["input"] = cmd, input
-        return P(0, "vaultone-agent\n")
-    monkeypatch.setattr(sandbox.subprocess, "run", fake)
+    def fake(argv, timeout, cwd=None, stdin=None, last=""):
+        seen["cmd"], seen["input"], mark = argv, stdin, re.search(r"__vaultone_[0-9a-f]{12}", stdin).group(0)
+        code, text = said.pop(0)
+        return code, text.replace("MARK", mark), str(tmp_path / "none")
+    monkeypatch.setattr(sandbox.shell, "execute", fake)
     d = Dispatcher(str(tmp_path / "ws"), None, jail=str(tmp_path), sandbox=cfg)
+    said += [(0, "vaultone-agent\n\nMARK 0 15 /tmp/x.log\n"), (1, "no such file\n\nMARK 3 13 /tmp/x.log\n")]
     r = d.execute(ToolCall("bash", {"command": "whoami"}))
     assert r.content == "[exit 0]\nvaultone-agent"
-    assert "vaultone-agent@127.0.0.1" in seen["cmd"] and seen["input"].endswith("whoami\n")
+    assert "vaultone-agent@127.0.0.1" in seen["cmd"] and "\nwhoami\n" in seen["input"]
     assert seen["input"].startswith("cd '") and "\\" not in seen["input"].splitlines()[0]
-    monkeypatch.setattr(sandbox.subprocess, "run", lambda *a, **k: P(255, err="Connection refused"))
+    assert d.execute(ToolCall("bash", {"command": "cat x"})).content == "[exit 3]\nno such file"     # not PowerShell's 1
+    said += [(255, "Connection refused"), (1, sandbox.NO_WS + "\n")]
     assert d.execute(ToolCall("bash", {"command": "rm -rf x"})).content.startswith("[sandbox unreachable: nothing ran]")
-    # PowerShell reports the failed cd as exit 1; the marker still says why
-    monkeypatch.setattr(sandbox.subprocess, "run", lambda *a, **k: P(1, sandbox.NO_WS + "\n", "cd: Permission denied"))
-    assert d.execute(ToolCall("bash", {"command": "ls"})).content.startswith("[sandbox cannot open the workspace")
-
+    assert d.execute(ToolCall("bash", {"command": "ls"})).content.startswith("[the sandbox account may not open")
 
 
 def test_sandbox_names_the_folders_it_cannot_open(tmp_path, monkeypatch):
@@ -407,7 +578,9 @@ def test_sandbox_names_the_folders_it_cannot_open(tmp_path, monkeypatch):
 
 # ── browser ─────────────────────────────────────────────────────────────────
 def _site(tmp_path):
-    import functools, http.server, threading
+    import functools
+    import http.server
+    import threading
     (tmp_path / "index.html").write_text(
         "<html><head><title>Shop</title></head><body><h1>Shop</h1>"
         "<div id=js></div><script>document.getElementById('js').innerText='made by javascript'</script>"
@@ -475,7 +648,8 @@ def test_browser_tools_offered_only_when_enabled(tmp_path):
     from harness.tools import Dispatcher
     names = lambda d: {s["name"] for s in d.specs()}
     assert "browse" not in names(Dispatcher(str(tmp_path), None, jail=str(tmp_path)))
-    assert {"browse", "browser_act"} <= names(Dispatcher(str(tmp_path), None, jail=str(tmp_path), browser=True))
+    use = ("browse", "browser_act")
+    assert set(use) == names(Dispatcher(str(tmp_path), None, jail=str(tmp_path), browser=True, allowed_tools=use))
 
 
 def test_media_generation_through_a_fake_comfyui(tmp_path):
@@ -520,8 +694,9 @@ def test_media_generation_through_a_fake_comfyui(tmp_path):
     assert (tmp_path / "ws" / out[0]).read_bytes() == b"PNGDATA" and sent == [g] and freed
 
     names = lambda d: {s["name"] for s in d.specs()}
-    assert "generate_image" not in names(Dispatcher(str(tmp_path), None, jail=str(tmp_path)))
-    assert {"generate_image", "generate_video"} <= names(Dispatcher(str(tmp_path), None, jail=str(tmp_path), media=cfg))
+    use = ("generate_image", "generate_video")
+    assert not names(Dispatcher(str(tmp_path), None, jail=str(tmp_path), allowed_tools=use))
+    assert set(use) == names(Dispatcher(str(tmp_path), None, jail=str(tmp_path), media=cfg, allowed_tools=use))
 
 
 def test_video_frames_and_size_fit_wan():
@@ -545,3 +720,60 @@ def test_non_global_addresses_are_refused():
     for url in ("http://198.18.0.1/", "http://192.0.0.8/", "http://[::1]/", "http://0.0.0.0/"):
         with pytest.raises(web.WebRefused):
             web.check_url(url)
+
+
+def test_comfyui_is_found_without_media_json(tmp_path, monkeypatch):
+    from harness import media
+    comfy = tmp_path / "somewhere" / "ComfyUI_windows_portable"
+    (comfy / "ComfyUI").mkdir(parents=True)
+    (comfy / "ComfyUI" / "main.py").write_text("")
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setattr(media, "DEFAULT_DIR", str(tmp_path / "missing"))
+    monkeypatch.setenv("VAULTONE_COMFY_DIR", str(tmp_path / "missing-too"))
+    monkeypatch.setattr(media, "comfy_dirs", lambda: [str(tmp_path / "missing-too"), str(comfy)])
+    assert media.config(str(home))["comfy_dir"] == str(comfy)
+    (home / "media.json").write_text(json.dumps({"comfy_dir": str(tmp_path / "missing")}))
+    assert media.config(str(home)) is None                    # a named folder is never second-guessed
+    monkeypatch.setattr(media, "comfy_dirs", list)
+    (home / "media.json").unlink()
+    assert media.config(str(home)) is None
+
+
+def test_comfy_dirs_start_with_the_environment(monkeypatch):
+    from harness import media
+    monkeypatch.setenv("VAULTONE_COMFY_DIR", "X:/comfy")
+    dirs = media.comfy_dirs()
+    assert dirs[0] == "X:/comfy" and dirs[1] == media.DEFAULT_DIR and len(dirs) == len(set(dirs))
+
+
+def test_a_connector_runs_only_for_the_agent_that_uses_it(tmp_path):
+    from delegation import Gate
+    (tmp_path / "srv.py").write_text(FAKE_SERVER)
+    (tmp_path / "mcp.json").write_text(json.dumps({"mcpServers": {
+        "calc": {"command": sys.executable, "args": [str(tmp_path / "srv.py")]}}}))
+    rules = tmp_path / "DELEGATION.md"
+    rules.write_text("## Do\n- find_tools: *\n")
+    hub = Hub(str(tmp_path / "mcp.json"))
+
+    def names(**kw):
+        d = Dispatcher(str(tmp_path / "ws"), Gate(rules_path=str(rules), workspace=str(tmp_path / "ws")), mcp=hub, **kw)
+        return d, [s["name"] for s in d.specs() if s["name"].startswith(("mcp__", "find"))]
+    try:
+        d, offered = names()
+        assert offered == ["find_tools"]
+        assert names(allowed_tools=("read_file",))[1] == [] and not hub._started
+        assert "mcp__calc__add" in d.execute(ToolCall("find_tools", {"from": "calc", "need": "add numbers"})).content
+        assert "mcp__calc__add" in [s["name"] for s in d.specs()]
+        assert d.execute(ToolCall("mcp__calc__add", {"a": 2, "b": 3})).decision == "ask-denied"   # loaded, not allowed
+        assert names()[1] == ["find_tools"]                                                       # not for the next chat
+        assert names(allowed_tools=("mcp__calc__add",))[1] == ["mcp__calc__add"]
+    finally:
+        hub.stop()
+
+
+def test_an_edit_matches_across_lines_in_a_windows_file(tmp_path):
+    d = Dispatcher(str(tmp_path), None, jail=str(tmp_path))
+    (tmp_path / "a.txt").write_bytes(b"one\r\ntwo\r\nthree\r\n")
+    r = d.execute(ToolCall("edit_file", {"path": "a.txt", "old_string": "one\ntwo", "new_string": "1\n2"}))
+    assert not r.is_error and (tmp_path / "a.txt").read_bytes() == b"1\r\n2\r\nthree\r\n"

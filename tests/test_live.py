@@ -17,7 +17,7 @@ def test_recorder_keeps_steps_compact_and_skips_tokens(tmp_path):
     ev = live.read(str(tmp_path), "@income")
     assert [e["kind"] for e in ev] == ["start", "assistant", "tool", "end"]
     assert ev[1]["calls"][0]["name"] == "browse" and len(ev[1]["thinking"]) < 700 and len(ev[2]["content"]) < 800
-    assert live.now(ev[:2], None) == "Using browse"
+    assert live.now(ev[:2], None) == "Reading a web page"
     assert live.Recorder(str(tmp_path), "@income") and len(live.read(str(tmp_path), "@income")) == 1   # a new run starts clean
 
 

@@ -52,7 +52,7 @@ def tailscale_info() -> tuple[str | None, str | None]:
     """(IPv4, MagicDNS name) of this machine on the tailnet, or (None, None)."""
     exe = shutil.which("tailscale")
     if not exe and os.name == "nt":              # the Windows installer does not always add it to PATH
-        guess = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Tailscale", "tailscale.exe")
+        guess = os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), "Tailscale", "tailscale.exe")
         exe = guess if os.path.isfile(guess) else None
     if exe:
         try:
@@ -93,7 +93,7 @@ def allowed_hosts(binds: list[str], port: int, extra_names: list[str] = ()) -> s
 def load_or_create_token(path: str) -> tuple[str, bool]:
     """(token, created). The file holds only the token; created 0600 where the OS honors it."""
     if os.path.isfile(path):
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             tok = f.read().strip()
         if len(tok) >= 32:
             return tok, False

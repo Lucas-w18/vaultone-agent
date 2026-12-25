@@ -99,9 +99,9 @@ models:
     notes: thinking is always on for this model (no temperature, no thinking param); disabled until a key is set
 
 # Aliases: a stable name -> a model entry above, so swapping the model behind
-# `stack-uncensored` is this one line (add the new entry under models: first).
+# `uncensored` is this one line (add the new entry under models: first).
 aliases:
-  stack-uncensored: test_model
+  uncensored: test_model
 
 roles:
   maker: build_model

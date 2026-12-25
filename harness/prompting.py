@@ -215,9 +215,9 @@ FLUIDS = re.compile(r"\b(steam|smoke|water|rain|snow|hair|fabric|fur|liquid)s?\b
 # with no character sheet), so breeds, kin, jobs and other animals are named too.
 PETS = ("dog|puppy|cat|kitten|dachshund|labrador|retriever|terrier|poodle|spaniel|beagle|corgi|pug|bulldog|"
         "husky|collie|shepherd|chihuahua|greyhound|whippet|schnauzer|rabbit|bunny|hamster|parrot|horse|pony")
-WHO = re.compile(r"\b(?:a|an|the|same)\s+(?:[\w'-]+\s+){0,4}?(woman|man|girl|boy|person|guy|lady|mom|dad|mother|"
-                 r"father|grandma|grandpa|grandmother|grandfather|teen|teenager|student|chef|nurse|worker|"
-                 r"mechanic|baker|runner|hiker|kid|child|toddler|baby|" + PETS + r")s?\b", re.I)
+LIVING = ("woman|man|girl|boy|person|guy|lady|mom|dad|mother|father|grandma|grandpa|grandmother|grandfather|teen|"
+          "teenager|student|chef|nurse|worker|mechanic|baker|runner|hiker|kid|child|toddler|baby|" + PETS)
+WHO = re.compile(rf"\b(?:a|an|the|same)\s+(?:[\w'-]+\s+){{0,4}}?({LIVING})s?\b", re.I)
 THING = re.compile(r"\b(?:a|an|the)\s+([a-z][\w'-]*(?:\s+[a-z][\w'-]*){0,3}?)\s+(?:pressed|standing|lying|resting|"
                    r"held|sits|stands|on|in|with|against|at|by|under|over|next)\b", re.I)
 PRONOUN = re.compile(r"^(he|she|it|they)\b", re.I)
@@ -225,9 +225,9 @@ SHE = {"woman", "girl", "lady", "mom", "mother", "grandma", "grandmother"}
 HE = {"man", "boy", "guy", "dad", "father", "grandpa", "grandfather"}
 
 
-# Realistic looks drawn as a caption of a real photo, not a list of rules (bench 2026-12-12: the rule-heavy prompt
-# through Ideogram's magic-prompt writer made posed, glossy stock photos; a plain caption with the writer off made
-# real snapshots: clutter, uneven light, ordinary faces). (opener, talking-shot opener, how the photo feels)
+# Realistic looks drawn as a caption of a real photo, not a list of rules (a rule-heavy prompt through Ideogram's
+# magic-prompt writer makes posed, glossy stock photos; a plain caption with the writer off makes real snapshots:
+# clutter, uneven light, ordinary faces). (opener, talking-shot opener, how the photo feels)
 CANDID = {
     "ugc": ("Phone photo, taken by a friend standing nearby:", "Front-camera selfie photo, the phone at arm's length:",
             "An ordinary snapshot: slightly uneven exposure, a little grain, everyday clutter, nobody posing."),
@@ -251,9 +251,9 @@ def candid(look: str, key: str, frame: str, show: str, product: str, talk: bool)
     if key in CANDID_CAMERA and look != "ugc" and not talk:
         head = CANDID_CAMERA[key].replace("Phone photo", "Photo").replace("phone photo", "photo")
     who = "looking into the lens mid-sentence, the product held loosely at chest height." if talk else (
-        # mouth closed: a face toward the lens with a moving mouth and no lip-sync was J2's shot 4
+        # mouth closed: a face toward the lens with a moving mouth and no lip-sync reads as broken lip-sync
         "They look at what they are doing, not at the camera, mouth closed." if subject(frame)[0] != "the subject" else
-        # a close-up of the product at work with nobody holding it: in J2 the video slid and lifted it on its own
+        # a close-up of the product at work with nobody holding it: the video model slides and lifts it on its own
         "The hand holding and moving the product is in the frame, gripping it." if key in ("macro", "static", "pov")
         and re.search(r"\b(held|holds?(?!er)|holding|push|presses|pressed|scrap|swipe|wipe|rub(?!ber)|brush(?!ed)|pull)", frame + " " + show,
                       re.I) else "")
@@ -284,7 +284,7 @@ def _sentences(text: str) -> str:
     return (t[0].upper() + t[1:]).rstrip(". ") + "." if t else ""
 
 
-# Any person in a real look: named skin beats the airbrushed default (research round 1), whatever the light.
+# Any person in a real look: naming skin texture beats the airbrushed default, whatever the light.
 SKIN = " Any person has real skin: visible pores, slight redness and uneven tone, fine lines, a few stray hairs."
 for _k in ("documentary", "cinematic", "film", "studio", "editorial"):
     if "pores" not in LOOKS[_k]["still"]:
@@ -331,10 +331,10 @@ def motion(frame: str, action: str, show: str, move: str, style: str = "ugc", so
     # LTX makes the sound with the picture: name real sources, and keep music and voices out (they come later)
     # physics said every time, positively (a distilled model ignores negatives): weight, contact, gravity
     if look(style)["real"] and subject(frame)[0] != "the subject" and not re.search(r"\b(says|speaks|talks|shouts|laughs)\b", act, re.I):
-        # the voice is laid over this shot later, unsynced: a mouth that moves reads as broken lip-sync (J2)
+        # the voice is laid over this shot later, unsynced: a mouth that moves reads as broken lip-sync
         gentle += f" {who.capitalize()} is not speaking: lips stay together, no mouth movement, eyes off the camera."
     if look(style)["real"] and move != "freeze":        # bullet time hangs things in the air on purpose
-        # the user saw ice streaming out of the scraper, floating things and cars losing parts
+        # without it: debris streaming out of the product, floating objects, cars losing parts
         gentle += (" Objects keep their weight and shape, stay in contact where they touch, and fall with gravity."
                    " Every car and object stays whole, every part in its place. The product only touches and"
                    " pushes; what it scrapes or wipes off falls straight down.")
@@ -344,8 +344,8 @@ def motion(frame: str, action: str, show: str, move: str, style: str = "ugc", so
 
 def settle(frame: str, style: str = "ugc", sound: str = "") -> str:
     """Image-to-video prompt for a short cutaway: the subject stays put with only small real movements, the phone
-    handheld. Bench 2026-12-13 (4 stills x 2 seeds, 2.2 s): all 8 read as phone footage by eye; the scripted
-    actions (a full-body shake, trotting up to the lens, a hand reaching in) broke in half of theirs."""
+    handheld. In testing (4 stills x 2 seeds, 2.2 s) all 8 read as phone footage; scripted actions (a full-body
+    shake, trotting up to the lens, a hand reaching in) broke in half the takes."""
     who = named(frame)
     hear = f" Sound: {(sound or SOUND).rstrip('. ')}, close and natural; no music, no voices."
     return (f"Real phone video. {who[0].upper() + who[1:]} stays where it is, with only small real movements: a "
@@ -355,8 +355,7 @@ def settle(frame: str, style: str = "ugc", sound: str = "") -> str:
 
 def beat(action: str, frame: str, style: str = "ugc", sound: str = "") -> str:
     """Image-to-video prompt for a short cutaway that does something: the first beat of its action, slowly and
-    calmly, the phone handheld. Bench 2026-12-14 (A/B 11's stills, 2 s, 2 seeds; by eye): calm first beats were
-    6 of 6 real footage; the same beat at full speed broke both times on a whole-body shake; settle() barely moved
+    calmly, the phone handheld. In testing (2 s, 2 seeds, human-rated) calm first beats were 6 of 6 real footage; the same beat at full speed broke both times on a whole-body shake; settle() barely moved
     (the mitt, 90th-percentile flow 1.4 px/frame against 1.9-4.6), and an ad of such shots read as photos."""
     first = re.split(r",? then |;|\. ", action.strip().rstrip("."), maxsplit=1)[0].strip()
     if not re.match(r"(a|an|the|she|he|it|they|her|his|its|one|two)\b", first, re.I):

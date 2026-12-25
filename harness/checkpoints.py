@@ -8,12 +8,14 @@ very large workspaces are skipped rather than slowed down.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import shutil
 import subprocess
 
 MAX_FILES = 20_000
+MAX_BYTES = 500_000_000         # copying a few videos or model files takes minutes, and a run waits for it
 TURN = "before turn: "
 
 
@@ -46,19 +48,35 @@ class Checkpoints:
             with open(os.path.join(self.store, "info", "exclude"), "a", encoding="utf-8") as f:
                 f.write(".git/\n")
 
+    def _bytes(self, files: list[str]) -> int:
+        total = 0
+        for f in files:
+            with contextlib.suppress(OSError):           # deleted since the last snapshot, or a broken link
+                total += os.lstat(os.path.join(self.ws, f)).st_size
+        return total
+
     def snapshot(self, label: str) -> str | None:
         """Commit the workspace if it changed. Returns the commit id, or None."""
         if not self.available:
             return None
         self._init()
-        listed = self._git("ls-files", "-co", "--exclude-standard")
-        if listed.count("\n") > MAX_FILES:
+        listed = [f for f in self._git("ls-files", "-coz", "--exclude-standard").split("\0") if f]
+        if len(listed) > MAX_FILES or self._bytes(listed) > MAX_BYTES:
             return None
         self._git("add", "-A")
-        if self._git("status", "--porcelain") == "" and self._git("rev-parse", "--verify", "-q", "HEAD", check=False):
-            return None
+        head = self._git("log", "-1", "--format=%s", check=False)
+        unchanged = self._git("status", "--porcelain") == ""
+        if unchanged and head and (head.startswith(TURN) or not label.startswith(TURN)):
+            return None                                # a turn always gets a commit /undo can find
         self._git("commit", "-q", "--allow-empty", "-m", label[:200])
         return self._git("rev-parse", "HEAD").strip()
+
+    def diff(self) -> str:
+        """What changed since the last snapshot, new files included."""
+        if not self.available or not os.path.isdir(self.store):
+            return ""
+        self._git("add", "-A")
+        return self._git("diff", "--cached", "HEAD")
 
     def turns(self) -> list[tuple[str, str]]:
         if not self.available or not os.path.isdir(self.store):
@@ -77,6 +95,32 @@ class Checkpoints:
                 self._git("reset", "-q", "--hard", sha)
                 return f"undone: the workspace is back to {msg[len(TURN):][:80]!r}"
         return "nothing to undo"
+
+
+REVIEW = """[harness] Before you finish, check your work once. This is everything you changed:
+
+```diff
+{diff}
+```
+
+1. Read the request again. Does the change do all of it, for every case it names or implies? Does other code
+   with the same flaw need the same change?
+2. If you have not since your last edit, run the case from the request and the tests closest to the change.
+3. Fix what is wrong, and remove leftovers such as debug output and scratch files.
+
+Then give your final answer in full: the user does not see this check or what you wrote before it."""
+REVIEW_CHARS = 12_000
+
+
+def review_request(workspace: str, home: str) -> str:
+    """The self-check for an agent that says it is done; empty when it changed nothing."""
+    try:
+        diff = Checkpoints(workspace, home).diff()
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        return ""
+    if len(diff) > REVIEW_CHARS:
+        diff = diff[:REVIEW_CHARS] + f"\n[... {len(diff) - REVIEW_CHARS} more characters]"
+    return REVIEW.format(diff=diff.rstrip()) if diff.strip() else ""
 
 
 def checkpoint(workspace: str, home: str, task: str) -> None:

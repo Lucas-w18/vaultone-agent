@@ -1,0 +1,1138 @@
+{
+ "cast": {
+  "me": {
+   "shirt": "#ffc928",
+   "legs": "#3d4a5c",
+   "hat": "#e2574c"
+  },
+  "friend": {
+   "shirt": "#5fb49c",
+   "hair": "#2b1d16",
+   "skin": "#c98d62"
+  },
+  "neighbour": {
+   "shirt": "#7a6ff0",
+   "hair": "#d8a45a",
+   "glasses": true
+  },
+  "bride": {
+   "shirt": "#ffffff",
+   "legs": "#ffffff",
+   "hair": "#7a4b2a",
+   "bun": true,
+   "skin": "#f2c49b"
+  },
+  "grandma": {
+   "shirt": "#ff9ec4",
+   "hair": "#e6e6ea",
+   "bun": true,
+   "glasses": true,
+   "tall": 1.5
+  },
+  "bot": {
+   "robot": true
+  },
+  "bot2": {
+   "robot": true,
+   "tall": 1.55
+  },
+  "bot3": {
+   "robot": true,
+   "tall": 1.8
+  }
+ },
+ "shots": [
+  {
+   "say": "In this town, everybody has a robot do everything.",
+   "place": "street",
+   "on": [
+    {
+     "who": "friend",
+     "at": [
+      -1.6,
+      0.2
+     ],
+     "do": "proud"
+    },
+    {
+     "who": "bot",
+     "at": [
+      -0.7,
+      0.1
+     ],
+     "do": "dance"
+    },
+    {
+     "who": "neighbour",
+     "at": [
+      0.6,
+      0.3
+     ],
+     "do": "proud"
+    },
+    {
+     "who": "bot2",
+     "at": [
+      1.5,
+      0.1
+     ],
+     "do": "dance"
+    }
+   ],
+   "cam": [
+    [
+     0,
+     1.0,
+     6.6
+    ],
+    [
+     0,
+     1.75,
+     0
+    ],
+    30,
+    "push"
+   ],
+   "sounds": [
+    [
+     "fx/birds.wav",
+     0,
+     0.25
+    ]
+   ]
+  },
+  {
+   "say": "Except me.",
+   "place": "street",
+   "on": [
+    {
+     "who": "me",
+     "at": [
+      0,
+      0.4
+     ],
+     "do": "idle"
+    }
+   ],
+   "cam": [
+    [
+     0,
+     1.35,
+     3.9
+    ],
+    [
+     0,
+     1.12,
+     0.4
+    ],
+    42,
+    "push"
+   ],
+   "sounds": [
+    [
+     "fx/pop.wav",
+     0.05,
+     0.5
+    ]
+   ]
+  },
+  {
+   "huss": 3,
+   "place": "street",
+   "follow": "me",
+   "on": [
+    {
+     "who": "me",
+     "at": [
+      -3,
+      0.4,
+      1.6,
+      0.4
+     ],
+     "face": 90,
+     "do": "run"
+    }
+   ],
+   "cam": [
+    [
+     1.9,
+     1.2,
+     4.2
+    ],
+    [
+     0.2,
+     0.95,
+     0
+    ],
+    34,
+    "hold"
+   ],
+   "shake": true
+  },
+  {
+   "say": "My best friend has a robot that chews for him.",
+   "place": "kitchen",
+   "on": [
+    {
+     "who": "friend",
+     "at": [
+      0.75,
+      -0.45
+     ],
+     "face": -25,
+     "do": "open"
+    },
+    {
+     "who": "bot",
+     "at": [
+      -0.75,
+      -0.45
+     ],
+     "face": 20,
+     "do": "chew"
+    }
+   ],
+   "cam": [
+    [
+     0,
+     1.5,
+     4.6
+    ],
+    [
+     0,
+     1.45,
+     -0.3
+    ],
+    34,
+    "push"
+   ],
+   "cut": [
+    {
+     "on": [
+      {
+       "who": "bot",
+       "at": [
+        0,
+        -0.45
+       ],
+       "face": 0,
+       "do": "chew"
+      }
+     ],
+     "cam": [
+      [
+       0.35,
+       1.25,
+       2.9
+      ],
+      [
+       0,
+       1.02,
+       -0.45
+      ],
+      44,
+      "push"
+     ],
+     "sounds": [
+      [
+       "fx/munch.wav",
+       0.25,
+       0.7
+      ],
+      [
+       "fx/munch.wav",
+       0.8,
+       0.6
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "say": "My neighbour sent a robot to his own wedding.",
+   "place": "chapel",
+   "crowd": {
+    "n": 12,
+    "at": [
+     0,
+     3.3
+    ],
+    "wide": 0.95,
+    "face": 180,
+    "do": "clap"
+   },
+   "on": [
+    {
+     "who": "bride",
+     "at": [
+      -0.55,
+      -0.7
+     ],
+     "face": 35,
+     "do": "idle"
+    },
+    {
+     "who": "bot3",
+     "at": [
+      0.55,
+      -0.7
+     ],
+     "face": -35,
+     "do": "idle"
+    }
+   ],
+   "cam": [
+    [
+     0,
+     2.3,
+     8.6
+    ],
+    [
+     0,
+     1.75,
+     -0.8
+    ],
+    38,
+    "push"
+   ],
+   "cut": [
+    {
+     "crowd": null,
+     "on": [
+      {
+       "who": "bride",
+       "at": [
+        -0.5,
+        -0.7
+       ],
+       "face": 60,
+       "do": "idle",
+       "then": "tired",
+       "when": 0.3
+      },
+      {
+       "who": "bot3",
+       "at": [
+        0.5,
+        -0.7
+       ],
+       "face": 0,
+       "do": "idle"
+      }
+     ],
+     "cam": [
+      [
+       0,
+       1.45,
+       3.7
+      ],
+      [
+       0,
+       1.15,
+       -0.7
+      ],
+      40,
+      "push"
+     ]
+    }
+   ],
+   "sounds": [
+    [
+     "fx/bell.wav",
+     0,
+     0.35,
+     1
+    ]
+   ]
+  },
+  {
+   "say": "Grandma's robot takes her naps.",
+   "place": "room",
+   "on": [
+    {
+     "who": "bot2",
+     "at": [
+      -1.2,
+      -1.75
+     ],
+     "do": "sit"
+    },
+    {
+     "who": "grandma",
+     "at": [
+      0.75,
+      -0.6
+     ],
+     "face": -10,
+     "do": "tired"
+    }
+   ],
+   "cam": [
+    [
+     0.1,
+     1.3,
+     4.3
+    ],
+    [
+     -0.15,
+     1.35,
+     -1.2
+    ],
+    33,
+    "push"
+   ],
+   "sounds": [
+    [
+     "fx/snore.wav",
+     0,
+     0.4
+    ]
+   ]
+  },
+  {
+   "say": "Grandma has not slept since March.",
+   "place": "room",
+   "on": [
+    {
+     "who": "grandma",
+     "at": [
+      0.75,
+      -0.6
+     ],
+     "do": "tired"
+    }
+   ],
+   "cam": [
+    [
+     0.85,
+     1.15,
+     2.0
+    ],
+    [
+     0.75,
+     0.95,
+     -0.6
+    ],
+    46,
+    "push"
+   ],
+   "after": 0.35
+  },
+  {
+   "say": "But not me. On Monday, I carry my own groceries.",
+   "place": "street",
+   "follow": "me",
+   "on": [
+    {
+     "who": "me",
+     "at": [
+      -2,
+      -0.2,
+      1.4,
+      -0.2
+     ],
+     "face": 75,
+     "do": "carry"
+    }
+   ],
+   "cam": [
+    [
+     1.2,
+     1.3,
+     4.6
+    ],
+    [
+     0,
+     0.85,
+     0
+    ],
+    34,
+    "hold"
+   ]
+  },
+  {
+   "huss": 2,
+   "place": "street",
+   "follow": "me",
+   "on": [
+    {
+     "who": "me",
+     "at": [
+      1.4,
+      -0.2,
+      2.4,
+      -0.2
+     ],
+     "face": 60,
+     "do": "carry"
+    }
+   ],
+   "cam": [
+    [
+     0.7,
+     1.2,
+     2.5
+    ],
+    [
+     0,
+     1.0,
+     0
+    ],
+    42,
+    "hold"
+   ],
+   "shake": true
+  },
+  {
+   "say": "On Tuesday, I use the stairs.",
+   "place": "stairs",
+   "on": [
+    {
+     "who": "me",
+     "at": [
+      -2.4,
+      -0.4,
+      1.2,
+      -0.4
+     ],
+     "up": [
+      0.6,
+      2.4
+     ],
+     "face": 90,
+     "do": "climb"
+    }
+   ],
+   "cam": [
+    [
+     0.2,
+     2.6,
+     6.4
+    ],
+    [
+     -0.5,
+     2.5,
+     -0.4
+    ],
+    38,
+    "slide"
+   ],
+   "floor": "fx/wood.wav"
+  },
+  {
+   "huss": 3,
+   "place": "stairs",
+   "follow": "me",
+   "on": [
+    {
+     "who": "me",
+     "at": [
+      1.2,
+      -0.4,
+      3.6,
+      -0.4
+     ],
+     "up": [
+      2.4,
+      3.6
+     ],
+     "face": 90,
+     "do": "climb"
+    }
+   ],
+   "cam": [
+    [
+     1.6,
+     4.0,
+     3.7
+    ],
+    [
+     0.1,
+     4.0,
+     0
+    ],
+    36,
+    "hold"
+   ],
+   "shake": true,
+   "floor": "fx/wood.wav"
+  },
+  {
+   "say": "On Wednesday, I chew.",
+   "place": "kitchen",
+   "on": [
+    {
+     "who": "me",
+     "at": [
+      0,
+      -0.45
+     ],
+     "do": "chew"
+    }
+   ],
+   "cam": [
+    [
+     0,
+     1.2,
+     3.0
+    ],
+    [
+     0,
+     0.95,
+     -0.45
+    ],
+    42,
+    "push"
+   ],
+   "after": 0.45,
+   "sounds": [
+    [
+     "fx/munch.wav",
+     0.75,
+     0.8
+    ]
+   ]
+  },
+  {
+   "say": "Then came the big race.",
+   "place": "race",
+   "on": [
+    {
+     "who": "bot",
+     "at": [
+      -6.2,
+      -1.5
+     ],
+     "face": 90,
+     "do": "idle"
+    },
+    {
+     "who": "bot2",
+     "at": [
+      -6.2,
+      -0.4
+     ],
+     "face": 90,
+     "do": "idle"
+    },
+    {
+     "who": "me",
+     "at": [
+      -6.2,
+      0.8
+     ],
+     "face": 90,
+     "do": "idle"
+    },
+    {
+     "who": "bot3",
+     "at": [
+      -6.2,
+      2.0
+     ],
+     "face": 90,
+     "do": "idle"
+    }
+   ],
+   "cam": [
+    [
+     -0.4,
+     1.6,
+     1.6
+    ],
+    [
+     -6.2,
+     1.35,
+     0.2
+    ],
+    38,
+    "push"
+   ]
+  },
+  {
+   "say": "Everybody laughed at me, because I brought legs.",
+   "place": "race",
+   "crowd": {
+    "n": 18,
+    "at": [
+     2,
+     -4.6
+    ],
+    "wide": 1.0,
+    "step": 0.5,
+    "do": "laugh"
+   },
+   "cam": [
+    [
+     2,
+     1.5,
+     2.2
+    ],
+    [
+     2,
+     1.9,
+     -5
+    ],
+    36,
+    "push"
+   ],
+   "cut": [
+    {
+     "crowd": null,
+     "on": [
+      {
+       "who": "me",
+       "at": [
+        -6.2,
+        0.8
+       ],
+       "face": 90,
+       "do": "idle"
+      },
+      {
+       "who": "bot3",
+       "at": [
+        -6.2,
+        -0.5
+       ],
+       "face": 90,
+       "do": "idle"
+      }
+     ],
+     "cam": [
+      [
+       -2.4,
+       1.1,
+       1.5
+      ],
+      [
+       -6.2,
+       0.85,
+       0.5
+      ],
+      40,
+      "push"
+     ]
+    }
+   ],
+   "sounds": [
+    [
+     "fx/laugh.wav",
+     0,
+     0.55,
+     1
+    ]
+   ]
+  },
+  {
+   "hold": 0.55,
+   "place": "race",
+   "quiet": true,
+   "dark": true,
+   "on": [
+    {
+     "who": "bot",
+     "at": [
+      -2,
+      -1.5
+     ],
+     "face": 90,
+     "do": "run",
+     "then": "off",
+     "when": 0.35
+    },
+    {
+     "who": "bot2",
+     "at": [
+      -2.6,
+      -0.4
+     ],
+     "face": 90,
+     "do": "run",
+     "then": "off",
+     "when": 0.35
+    },
+    {
+     "who": "bot3",
+     "at": [
+      -2.2,
+      2.0
+     ],
+     "face": 90,
+     "do": "run",
+     "then": "off",
+     "when": 0.35
+    }
+   ],
+   "cam": [
+    [
+     2.2,
+     1.6,
+     3.6
+    ],
+    [
+     -2.2,
+     0.8,
+     0
+    ],
+    34,
+    "hold"
+   ],
+   "sounds": [
+    [
+     "fx/shutdown.wav",
+     0.2,
+     0.8,
+     1
+    ]
+   ]
+  },
+  {
+   "say": "Then the power went out.",
+   "place": "race",
+   "quiet": true,
+   "dark": true,
+   "on": [
+    {
+     "who": "bot",
+     "at": [
+      -2,
+      -1.5
+     ],
+     "face": 90,
+     "do": "off"
+    },
+    {
+     "who": "bot2",
+     "at": [
+      -2.6,
+      -0.4
+     ],
+     "face": 90,
+     "do": "off"
+    },
+    {
+     "who": "me",
+     "at": [
+      -3.4,
+      0.8
+     ],
+     "face": 90,
+     "do": "idle"
+    },
+    {
+     "who": "bot3",
+     "at": [
+      -2.2,
+      2.0
+     ],
+     "face": 90,
+     "do": "off"
+    }
+   ],
+   "cam": [
+    [
+     1.6,
+     1.3,
+     3.0
+    ],
+    [
+     -2.3,
+     1.15,
+     0
+    ],
+    32,
+    "push"
+   ],
+   "after": 0.5,
+   "sounds": [
+    [
+     "fx/crickets.wav",
+     0,
+     0.3
+    ]
+   ]
+  },
+  {
+   "huss": 6,
+   "place": "race",
+   "quiet": true,
+   "dark": true,
+   "follow": "me",
+   "on": [
+    {
+     "who": "me",
+     "at": [
+      -3,
+      0.8,
+      14,
+      0.8
+     ],
+     "face": 90,
+     "do": "run"
+    }
+   ],
+   "cam": [
+    [
+     3.0,
+     1.0,
+     2.7
+    ],
+    [
+     0,
+     0.95,
+     0
+    ],
+    32,
+    "hold"
+   ],
+   "shake": true
+  },
+  {
+   "say": "I won.",
+   "place": "race",
+   "quiet": true,
+   "dark": true,
+   "on": [
+    {
+     "who": "me",
+     "at": [
+      15.4,
+      0.8
+     ],
+     "face": 60,
+     "do": "cheer"
+    }
+   ],
+   "cam": [
+    [
+     19.2,
+     1.2,
+     3.4
+    ],
+    [
+     15.4,
+     1.25,
+     0.6
+    ],
+    36,
+    "push"
+   ],
+   "after": 0.5
+  },
+  {
+   "say": "Nobody clapped. The clapping robot was off.",
+   "place": "race",
+   "quiet": true,
+   "dark": true,
+   "crowd": {
+    "n": 18,
+    "at": [
+     2,
+     -4.6
+    ],
+    "wide": 1.0,
+    "step": 0.5,
+    "do": "idle"
+   },
+   "cam": [
+    [
+     2,
+     1.5,
+     1.6
+    ],
+    [
+     2,
+     1.9,
+     -5
+    ],
+    36,
+    "push"
+   ],
+   "cut": [
+    {
+     "crowd": null,
+     "on": [
+      {
+       "who": "bot2",
+       "at": [
+        2,
+        -2.6
+       ],
+       "face": 0,
+       "do": "off"
+      }
+     ],
+     "cam": [
+      [
+       2.3,
+       0.9,
+       1.0
+      ],
+      [
+       2,
+       0.72,
+       -2.6
+      ],
+      42,
+      "push"
+     ],
+     "sounds": [
+      [
+       "fx/crickets.wav",
+       0,
+       0.35
+      ]
+     ]
+    }
+   ],
+   "after": 0.4,
+   "sounds": [
+    [
+     "fx/crickets.wav",
+     0,
+     0.35
+    ]
+   ]
+  },
+  {
+   "say": "Now, in this town, everybody does everything themselves.",
+   "place": "street",
+   "crowd": {
+    "n": 12,
+    "at": [
+     0,
+     0.6
+    ],
+    "wide": 1.1,
+    "do": "run"
+   },
+   "cam": [
+    [
+     0,
+     1.0,
+     6.4
+    ],
+    [
+     0,
+     1.7,
+     -0.4
+    ],
+    31,
+    "push"
+   ],
+   "shake": true
+  },
+  {
+   "say": "Except me.",
+   "place": "street",
+   "on": [
+    {
+     "who": "me",
+     "at": [
+      0,
+      0.4
+     ],
+     "do": "idle"
+    }
+   ],
+   "cam": [
+    [
+     0,
+     1.35,
+     3.9
+    ],
+    [
+     0,
+     1.12,
+     0.4
+    ],
+    42,
+    "push"
+   ],
+   "after": 0.3
+  },
+  {
+   "say": "I got a robot.",
+   "place": "room",
+   "on": [
+    {
+     "who": "me",
+     "at": [
+      -1.55,
+      -1.75
+     ],
+     "do": "sit"
+    }
+   ],
+   "cam": [
+    [
+     -0.6,
+     1.4,
+     3.6
+    ],
+    [
+     -1.3,
+     0.85,
+     -1.6
+    ],
+    38,
+    "push"
+   ],
+   "after": 0.2,
+   "sounds": [
+    [
+     "fx/pop.wav",
+     0.1,
+     0.4
+    ]
+   ]
+  },
+  {
+   "huss": 3,
+   "place": "room",
+   "on": [
+    {
+     "who": "me",
+     "at": [
+      -1.55,
+      -1.75
+     ],
+     "do": "sit"
+    },
+    {
+     "who": "bot",
+     "at": [
+      0.7,
+      -0.4
+     ],
+     "face": -10,
+     "do": "run"
+    }
+   ],
+   "cam": [
+    [
+     0,
+     1.3,
+     4.3
+    ],
+    [
+     -0.3,
+     1.25,
+     -1.1
+    ],
+    33,
+    "pull"
+   ],
+   "after": 0.35,
+   "sounds": [
+    [
+     "fx/beep.wav",
+     0.1,
+     0.4
+    ]
+   ]
+  }
+ ],
+ "steps": "fx/step.wav"
+}

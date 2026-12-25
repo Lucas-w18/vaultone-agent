@@ -75,5 +75,5 @@ def parse(text: str) -> list[Rule]:
 
 
 def parse_file(path: str) -> list[Rule]:
-    with open(path, "r", encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         return parse(f.read())

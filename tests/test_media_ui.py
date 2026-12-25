@@ -23,7 +23,8 @@ def test_phone_studio_history():
         page.add_style_tag(path=root / "app.css")
         page.add_script_tag(content=(root / "app.js").read_text(encoding="utf8").split("init().catch(")[0])
         page.evaluate("""([jobs, items]) => {
-          window.api = async (_, url) => url === "/api/studio" ? {jobs, targets: [], photo_models: ["qwen", "ideogram"]} : {items};
+          window.api = async (_, url) => url === "/api/studio" ? {jobs, targets: [], photo_models: ["qwen", "ideogram"],
+            shots: {photo: {angle: ["low", "high"], light: ["window"]}, clip: {move: ["orbit"]}}} : {items};
           showTab("media");
         }""", [jobs, items])
         page.locator("#media-grid .thumb").wait_for()
@@ -59,12 +60,15 @@ def test_phone_studio_history():
         assert page.locator("#s-prompt").input_value() == ""
         page.locator("#s-prompt").fill("Orbit left")
         page.locator("#s-go").click()
-        assert page.evaluate("sent[1]") == dict(kind="clip", prompt="Orbit left", images=["aW1hZ2U="], to="")
+        assert page.evaluate("sent[1]") == dict(kind="clip", prompt="Orbit left", images=["aW1hZ2U="], to="", shot={})
         page.locator("#studio summary").click()
         page.locator('[data-k="photo"]').click()
         assert page.locator("#s-photo-model").input_value() == "auto"
         page.locator("#s-photo-model").select_option("ideogram")
         page.locator("#s-prompt").fill("Close-up")
+        for name in ("low", "high", "window", "window"):          # one per row; a second tap clears it
+            page.locator("#s-shot").get_by_text(name, exact=True).click()
+        assert page.locator('#s-shot [aria-pressed="true"]').all_inner_texts() == ["high"]
         page.locator("#s-go").click()
-        assert page.evaluate("sent[2].photo_model") == "ideogram"
+        assert page.evaluate("sent[2].photo_model") == "ideogram" and page.evaluate("sent[2].shot") == {"angle": "high"}
         browser.close()

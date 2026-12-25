@@ -1,11 +1,15 @@
+import io
 import shutil
 from pathlib import Path
 
 import pytest
+from rich.console import Console
 
 from harness.app import Project
 from harness.models import Registry
+from harness.models.types import ToolCall
 from harness.repl import State, handle_command
+from harness.screen import Screen
 from harness.sessions import Session
 
 REPO = Path(__file__).resolve().parents[1]
@@ -52,7 +56,8 @@ def test_model_list_and_switch(st, monkeypatch):
     old = st.client
     monkeypatch.setattr("harness.models.client.ModelClient.activate", lambda self: None)
     assert "model -> test_model" in handle_command(st, "/model test_model")
-    assert old.unloaded and st.model == "test_model" and st.session.model == "test_model"
+    assert st.model == "test_model" and st.session.model == "test_model"
+    assert st.replaced is old and not old.unloaded      # another agent may be using it: the next turn unloads it
 
 
 def test_skills_and_delegation(st):
@@ -77,3 +82,80 @@ def test_models_command_reads_the_home_models_yaml(tmp_path, monkeypatch):
     monkeypatch.delenv("VAULTONE_MODELS", raising=False)
     assert models_path(None, str(home)) == str(home / "models.yaml")
     assert models_path(str(REPO / "models.yaml"), str(home)) == str(REPO / "models.yaml")   # explicit still wins
+
+
+def test_undo_puts_the_workspace_back(st, tmp_path):
+    from types import SimpleNamespace
+
+    from harness.checkpoints import checkpoint
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "a.txt").write_text("before")
+    st.dispatcher = SimpleNamespace(workspace=str(ws))
+    assert handle_command(st, "/undo") == "nothing to undo"
+    checkpoint(str(ws), st.project.home, "edit a")
+    (ws / "a.txt").write_text("after")
+    (ws / "new.txt").write_text("made by the turn")
+    assert handle_command(st, "/undo").startswith("undone")
+    assert (ws / "a.txt").read_text() == "before" and not (ws / "new.txt").exists()
+
+
+# ── the screen ───────────────────────────────────────────────────────────────
+def screen(answers=()):
+    con = Console(file=io.StringIO(), width=200)
+    answers = list(answers)
+    con.input = lambda *_: answers.pop(0)
+    return Screen(con), con.file
+
+
+def bash(command):
+    return ToolCall("bash", {"command": command})
+
+
+def test_always_covers_the_same_command_and_nothing_wider():
+    s, _ = screen(["a", "n", "n", "n"])
+    assert s.approve(bash("git commit -m one"), "ask")
+    assert s.approve(bash("git commit -m two"), "ask")              # not asked again
+    assert not s.approve(bash("git push"), "ask")
+    assert not s.approve(bash("git commit -m x; rm -rf ."), "ask")
+    assert not s.approve(ToolCall("write_file", {"path": "a", "content": ""}), "ask")
+
+
+def test_always_is_never_offered_for_connectors_and_posts():
+    s, out = screen(["a", "a"])
+    assert not s.approve(ToolCall("mcp__shop__create_checkout", {"total": 5}), "ask")
+    assert not s.approve(ToolCall("queue_post", {"text": "hi"}), "ask")
+    assert "always" not in out.getvalue() and not s.allowed
+
+
+def test_streamed_text_is_shown_once():
+    s, out = screen()
+    s.begin()
+    s.on_event("thinking", {"step": 1})
+    for t in ("Hel", "lo"):
+        s.on_event("delta", {"text": t})
+    s.on_event("assistant", {"text": "Hello", "calls": [], "usage": {"input_tokens": 900, "output_tokens": 100}})
+    s.end(4000)
+    assert out.getvalue().count("Hello") == 1 and "context 25%" in out.getvalue()
+
+
+def test_new_and_continue(st, tmp_path):
+    assert Session.latest(st.project.sessions_dir, st.project.workspace) is None      # another folder's chat
+    old = st.session.id
+    assert "new chat" in handle_command(st, "/new") and st.session.id != old
+    assert Session.latest(st.project.sessions_dir, st.project.workspace) == st.session.id
+
+
+def test_a_folder_starts_the_chat_there(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr("harness.repl.main", lambda args: seen.append(args) or 0)
+    from harness import cli
+    assert cli.main([str(tmp_path), "--mode", "chat", "--continue"]) == 0
+    assert seen[0].workspace == str(tmp_path) and seen[0].mode == "chat" and seen[0].last
+    assert cli.main(["--resume", "20261221-x"]) == 0 and seen[1].resume == "20261221-x"
+
+
+def test_the_chat_runs_commands_as_you_and_agents_stay_in_the_sandbox(st):
+    Path(st.project.home, "sandbox.json").write_text('{"user": "agent", "key": "k", "bash": "bash"}')
+    assert st.project.dispatcher(st.skills, as_owner=True).sandbox is None
+    assert st.project.dispatcher(st.skills).sandbox["user"] == "agent"

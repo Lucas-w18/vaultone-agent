@@ -12,6 +12,7 @@ scheduler per state file (an OS file lock), so two copies cannot double-run.
         every: 1d                      # s / m / h / d
         prompt: "Read state.md and list what is left to do."
         model: build_model             # optional, default model otherwise
+        push: now                      # optional: its answer skips the daily digest
 
 Agents with `every:` and `task:` (<home>/agents/*.md) are jobs too, named
 @agent. Jobs run unattended through the normal gate. Nobody is there to
@@ -20,17 +21,21 @@ unless the agent has `permissions: auto` (every Ask approved; Nevers still refus
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import threading
 import time
 import traceback
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Callable
+
+from . import inbox, notify
 
 _EVERY = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([smhd]?)\s*$")
-_UNIT = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
+DAY = 86400.0
+_UNIT = {"": 1, "s": 1, "m": 60, "h": 3600, "d": DAY}
 
 
 def parse_every(v) -> float:
@@ -42,12 +47,26 @@ def parse_every(v) -> float:
     return float(m.group(1)) * _UNIT[m.group(2)]
 
 
+def next_at(hhmm: str, after: float) -> float:
+    """The first time the local clock shows hhmm after `after`."""
+    day = time.localtime(after)
+    hour, minute = map(int, hhmm.split(":"))
+    today, tomorrow = (time.mktime((day.tm_year, day.tm_mon, day.tm_mday + d, hour, minute, 0, 0, 0, -1)) for d in (0, 1))
+    return today if today > after else tomorrow
+
+
 @dataclass
 class Job:
     name: str
     every: float                       # seconds between successful runs
     fn: Callable[[], object]           # its return value is logged (str() of it, clipped)
     backoff: float = 300.0             # first retry after a failure; doubles, capped at `every`
+    woken: Callable[[float], bool] | None = None   # (last start) -> was an early run asked for since then?
+    at: str = ""                       # HH:MM: after a success, run at that local time instead of after `every`
+    gpu: bool = False                  # needs the GPU: not started while the owner has paused it
+
+
+RESULT_CHARS = 1500                    # of each run's result, in the log that the app and the digest read
 
 
 class SchedulerBusy(RuntimeError):
@@ -81,12 +100,12 @@ class _Lock:
 class Scheduler:
     def __init__(self, jobs: list[Job], state_path: str, log_path: str | None = None, *,
                  clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep,
-                 reload: Callable[[], list[Job]] | None = None):
+                 reload: Callable[[], list[Job]] | None = None, paused: Callable[[], object] = lambda: False):
         names = [j.name for j in jobs]
         if len(set(names)) != len(names):
             raise ValueError("job names must be unique")
         self.jobs, self.state_path, self.log_path = jobs, state_path, log_path
-        self.clock, self.sleep, self.reload = clock, sleep, reload
+        self.clock, self.sleep, self.reload, self.paused = clock, sleep, reload, paused
         self.state = self._load()
         self.running: str | None = None                   # the job running right now (for the dashboard)
         self._wake = threading.Event()
@@ -97,6 +116,10 @@ class Scheduler:
             raise KeyError(name)
         self.state[name] = {**self.state.get(name, {}), "last": 0.0, "ok": True, "failures": 0}
         self._save()
+        self._wake.set()
+
+    def wake(self) -> None:
+        """Look at the schedule now instead of after the current sleep."""
         self._wake.set()
 
     def _nap(self, seconds: float) -> None:
@@ -122,17 +145,19 @@ class Scheduler:
 
     def next_run(self, job: Job) -> float:
         s = self.state.get(job.name)
-        if not s:
-            return 0.0                                    # never ran: due now
+        if not s or not s["last"]:
+            return 0.0                                    # never ran, or run_soon: due now
+        if job.woken and job.woken(s["last"]):
+            return 0.0
         if s.get("ok", True):
-            return s["last"] + job.every
+            return next_at(job.at, s["last"]) if job.at else s["last"] + job.every
         return s["last"] + min(job.backoff * 2 ** (s.get("failures", 1) - 1), job.every)
 
     def tick(self) -> list[dict]:
         """Run every due job once, in order. Returns one log record per run."""
         out = []
         for job in self.jobs:
-            if self.clock() < self.next_run(job):
+            if self.clock() < self.next_run(job) or job.gpu and self.paused():
                 continue
             t0 = self.clock()
             prev = self.state.get(job.name, {})
@@ -143,7 +168,7 @@ class Scheduler:
             self.running = job.name
             try:
                 result, ok = job.fn(), True
-                rec = {"result": str(result)[:500] if result is not None else ""}
+                rec = {"result": str(result)[:RESULT_CHARS] if result is not None else ""}
             except Exception as e:                        # a job never kills the loop
                 ok = False
                 rec = {"error": f"{type(e).__name__}: {e}", "trace": traceback.format_exc()[-1500:]}
@@ -165,62 +190,73 @@ class Scheduler:
         with _Lock(self.state_path + ".lock"):
             while not stop():
                 if self.reload:                           # pick up new/changed schedules without a restart
-                    try:
+                    with contextlib.suppress(Exception):  # a bad edit keeps the last good job list
                         self.jobs = self.reload()
-                    except Exception:                     # a bad edit keeps the last good job list
-                        pass
                 for rec in self.tick():
                     if on_run:
-                        try:
+                        with contextlib.suppress(Exception):  # showing a result must never stop the schedule
                             on_run(rec)
-                        except Exception:                 # showing a result must never stop the schedule
-                            pass
                 wait = min((self.next_run(j) for j in self.jobs), default=self.clock() + max_sleep)
                 self._nap(max(1.0, min(max_sleep, wait - self.clock())))
 
 
 # ── prompt jobs from <home>/schedule.yaml ───────────────────────────────────
 QUIET = "HEARTBEAT_OK"
+MAIL_TASK = "You have new messages. Handle them within your role."
+MAIL_RETRY = "1h"          # a run cut short before it read its messages starts again after this long
 SCHEDULED_STEPS = 60       # unattended shifts: research and builds take more steps than a chat turn
 SCHEDULED_NOTE = (f"\n\n(This is a scheduled run; nobody is watching. Your final answer is sent to the user's "
                   f"phone. If there is nothing worth telling them, reply exactly {QUIET}.)")
 
 
-def prompt_job(project, name: str, every, prompt, model: str | None = None, agent=None) -> Job:
-    """A job that runs one unattended agent turn in a fresh session. The final
-    answer is pushed to the phone (notify.json) unless it is HEARTBEAT_OK;
-    a failed run is pushed too. prompt may be a function (read at run time)."""
+def prompt_job(project, name: str, every, prompt, model: str | None = None, agent=None, urgent: bool = False) -> Job:
+    """A job that runs one unattended agent turn in a fresh session. Its final
+    answer (unless it is HEARTBEAT_OK) or its failure goes into the daily digest,
+    or to the phone at once if urgent. prompt may be a function (read at run time)."""
     from .sessions import Session
 
     def fn():
-        from . import notify
-        from .gpu import model_turn
+        from .gpu import LongTurn
+        tell = notify.send if urgent else notify.later
         try:
-            with model_turn(project.home):
-                out, text = run()
+            with LongTurn(project.home, who=name) as turn:
+                out, text = run(turn)
         except Exception as e:
-            notify.send(project.home, f"{name} failed", f"{type(e).__name__}: {e}")
+            tell(project.home, f"{name} failed", f"{type(e).__name__}: {e}")
             raise
-        if text and not text.strip().upper().startswith(QUIET):
-            notify.send(project.home, name, text)
+        if text and not text.upper().startswith(QUIET):
+            tell(project.home, name, text)
         return out
 
-    def run():
+    def run(turn):
         proj = project.for_agent(agent)
         skills = proj.skills()
         client = proj.client(model or (agent.model if agent else None))
         client.activate()
-        d = proj.dispatcher(skills, approve=lambda call, reason: False, agent=agent)   # Ask = no, unless auto
+        d = proj.dispatcher(skills, approve=lambda _call, _reason: False, agent=agent)   # Ask = no, unless auto
+        mail = d.mail
+        from .memory_files import condense_all
+        condensed = condense_all(d.workspace, agent.memory, client) if agent else []
         s = Session.create(proj.sessions_dir, f"@{agent.name}" if agent else client.cfg.name,
-                           proj.system_prompt(skills, "agent", agent))
+                           proj.system_prompt(skills, "agent", agent, client.cfg.context_length))
         task = prompt() if callable(prompt) else prompt
+        if mail:
+            mail.unattended = True
+            task += mail.load()
+        if d.offers("board_finish"):
+            task += d.board.held()
         from .checkpoints import checkpoint
         checkpoint(d.workspace, proj.home, f"{name}: {task[:200]}")
         from . import live
         rec = live.Recorder(project.home, name)          # the phone's Live view of this run
+
+        def on_event(kind, data):
+            rec(kind, data)
+            if kind == "thinking" and data.get("step", 1) > 1:
+                turn.next_step(client)                   # a phone message waits for one step, not for the shift
         try:
             res = s.run_turn(client, d, task + SCHEDULED_NOTE, step_cap=SCHEDULED_STEPS,
-                             handoff_path=proj.handoff_path, on_event=rec)
+                             handoff_path=proj.handoff_path, on_event=on_event)
         except Exception as e:
             rec.end("error", f"{type(e).__name__}: {e}")
             raise
@@ -228,8 +264,19 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
         s.close(proj.state_path, res)
         if res.stop_reason == "error":
             raise RuntimeError(res.reason or "model error")
-        return f"{res.stop_reason}: {res.text.strip()[:300]}", res.text
-    return Job(name, parse_every(every), fn)
+        if mail:
+            mail.done()                                  # a failed run leaves its messages for the retry
+        text = res.text.strip() or res.reason            # a run cut short has no answer, only a reason
+        kept = f" [memory: {'; '.join(condensed)}]" if condensed else ""
+        return f"{res.stop_reason}: {text}{kept}", text
+    woken = (lambda last: inbox.wake_asked(project.home, agent.name, last)) if agent else None
+    return Job(name, parse_every(every), fn, woken=woken, gpu=True)
+
+
+def mail_jobs(project, agents) -> list[Job]:
+    """One run for each agent without a schedule that has a message from you."""
+    return [prompt_job(project, "@" + a.name, MAIL_RETRY, MAIL_TASK, agent=a) for a in agents.values()
+            if not a.every and inbox.can_receive(a) and inbox.unread(project.home, a.name)]
 
 
 def load_prompt_jobs(project, path: str | None = None) -> list[Job]:
@@ -243,15 +290,23 @@ def load_prompt_jobs(project, path: str | None = None) -> list[Job]:
     agents, _ = project.agents()
     from .learn import recap_prompt
     jobs = [prompt_job(project, "@" + a.name, a.every, recap_prompt(project.for_agent(a) if a.isolated else project, a) if a.memory else a.task, agent=a)
-            for a in agents.values() if a.every]
+            for a in agents.values() if a.every] + mail_jobs(project, agents)
     for j in data.get("jobs") or []:
         if not isinstance(j, dict) or not j.get("name") or not j.get("prompt") or not j.get("every"):
             raise ValueError(f"{path}: each job needs name, every and prompt: {j!r}")
-        jobs.append(prompt_job(project, j["name"], j["every"], j["prompt"], j.get("model")))
+        if j.get("push", "digest") not in ("now", "digest"):
+            raise ValueError(f"{path}: push is now or digest: {j!r}")
+        jobs.append(prompt_job(project, j["name"], j["every"], j["prompt"], j.get("model"), urgent=j.get("push") == "now"))
     hb = heartbeat_job(project)
     if data.get("learn", True) is not False:
         from .learn import learn_job
         jobs.append(learn_job(project))
+    if data.get("scout") is not False and data.get("scout"):
+        from . import scout
+        jobs.append(scout.job(project, data["scout"] if isinstance(data["scout"], str) else "1d"))
+    if at := notify.digest_at(project.home):
+        from . import digest
+        jobs.insert(0, digest.job(project, at))          # first, so it waits for one running job at most
     return jobs + ([hb] if hb else [])
 
 
@@ -289,4 +344,4 @@ def heartbeat_job(project):
         _, now = _heartbeat(path)
         return ("Heartbeat check. Go through this checklist, using your tools to look where needed. "
                 "Do not start new work; report only what needs the user's attention.\n\n" + now)
-    return prompt_job(project, "heartbeat", every, prompt)
+    return prompt_job(project, "heartbeat", every, prompt, urgent=True)

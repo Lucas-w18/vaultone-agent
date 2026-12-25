@@ -16,7 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from harness.instructions import vaultone_home  # noqa: E402
-from harness.reviews import best_score  # noqa: E402
+from harness.reviews import best_score, cloud_off  # noqa: E402
 
 REVIEW = os.path.join(ROOT, "harness", "builtin_skills", "ad-review", "scripts", "astra_review.py")
 
@@ -32,6 +32,9 @@ def main() -> int:
     a.add_argument("--max", type=int, default=6)
     a.add_argument("--dir", default=os.path.join(home, "workspace", "media"))
     args = a.parse_args()
+    if cloud_off(home):
+        print("Cloud reviews paused. Unscored videos stay in the queue.")
+        return 0
     out = os.path.join(os.path.expanduser("~"), "vaultone-ab", "auto-reviews")
     os.makedirs(out, exist_ok=True)
     for v in todo(home, args.dir)[:args.max]:

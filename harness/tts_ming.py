@@ -12,6 +12,8 @@ import json
 import os
 import re
 import sys
+from itertools import pairwise
+from pathlib import Path
 
 import numpy as np
 import soundfile as sf
@@ -20,7 +22,7 @@ import soundfile as sf
 def script(lines: list[str]) -> str:
     """One take; a breath before a line that follows a long one, as people do."""
     out = [lines[0]]
-    for prev, line in zip(lines, lines[1:]):
+    for prev, line in pairwise(lines):
         out.append(("[Breathing] " if len(prev.split()) >= 9 else "") + line)
     return " ".join(out)
 
@@ -54,7 +56,7 @@ def spans_for(words: list[tuple], lines: list[str], total: float) -> list[list[f
 
 
 def main() -> None:
-    job = json.load(open(sys.argv[1], encoding="utf-8"))
+    job = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     sys.path.insert(0, job["code"])
     os.chdir(job["code"])
     import torch

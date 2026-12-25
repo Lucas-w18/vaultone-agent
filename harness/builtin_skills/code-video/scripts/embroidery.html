@@ -1,0 +1,57 @@
+<!doctype html><meta charset="utf-8"><style>body{margin:0;overflow:hidden;background:#222}canvas{display:block}</style>
+<!-- Embroidery that moves. The scene is drawn flat on a small hidden canvas: colour is the thread, and a second canvas says which way the thread lies. Every
+     stitch is then a real raised strand of thread over linen, and the whole piece is stitched again 8 times a second, so it lives like stop motion. -->
+<body><script>
+const W=innerWidth,H=innerHeight,DW=W<H?1080:1920,DH=W<H?1920:1080,mk=()=>Object.assign(document.createElement("canvas"),{width:DW,height:DH}),art=mk(),way=mk(),A=art.getContext("2d",{willReadFrequently:true}),D=way.getContext("2d",{willReadFrequently:true}),out=Object.assign(document.createElement("canvas"),{width:W,height:H});document.body.append(out);
+const gl=out.getContext("webgl2",{preserveDrawingBuffer:true,antialias:false}),{sin,cos,PI,abs,floor,min,max}=Math,cl=(x,a=0,b=1)=>min(b,max(a,x)),mix=(a,b,k)=>a+(b-a)*k,ease=x=>x<.5?2*x*x:1-(-2*x+2)**2/2;
+const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(o));return o},P=gl.createProgram();
+gl.attachShader(P,sh(gl.VERTEX_SHADER,`#version 300 es
+in vec2 p;out vec2 u;void main(){u=vec2(p.x*.5+.5,.5-p.y*.5);gl_Position=vec4(p,0,1);}`));
+gl.attachShader(P,sh(gl.FRAGMENT_SHADER,`#version 300 es
+precision highp float;in vec2 u;out vec4 o;uniform sampler2D a,d;uniform vec2 R;uniform float S,seed;
+float h(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
+vec3 linen(vec2 p){vec2 q=p/(S*.42);float w=sin(q.x*3.1416)*sin(q.y*3.1416);float c=step(0.,w);float f=mix(abs(sin(q.x*3.1416)),abs(sin(q.y*3.1416)),c);float n=h(floor(q)+3.);return mix(vec3(.80,.74,.63),vec3(.94,.90,.81),f*.8+n*.2)*(.93+.07*h(floor(p*.7)));}
+// one strand: candidates from the rows around this spot, in the direction the design asks for here
+void main(){vec2 px=u*R;vec3 col=linen(px);float best=-1.,sh=0.;
+ for(int pass=0;pass<2;pass++){vec2 at=px+(pass==0?vec2(-.22,-.34)*S:vec2(0.));
+  vec4 dir=texture(d,at/R);float an=dir.r*3.14159;vec2 e=vec2(cos(an),sin(an)),n=vec2(-e.y,e.x);float Lg=mix(3.2,8.5,dir.g)*S*.55,wd=S*.36;
+  float row=floor(dot(at,n)/wd);
+  for(int j=-1;j<=1;j++){float r=row+float(j);float off=h(vec2(r,seed))*Lg;float s=floor((dot(at,e)+off)/Lg);
+   for(int k=-1;k<=1;k++){float c=s+float(k);vec2 id=vec2(r,c);float jit=(h(id+seed)-.5);vec2 m=n*(r+.5+jit*.35)*wd+e*((c+.5)*Lg-off);vec4 t=texture(a,m/R);if(t.a<.5)continue;
+     float tw=(h(id*1.7+seed)-.5)*.16;vec2 q=at-m;float x=dot(q,e)*cos(tw)+dot(q,n)*sin(tw),y=dot(q,n)*cos(tw)-dot(q,e)*sin(tw);float hl=Lg*.54,hw=wd*.62;float v=x/hl;if(abs(v)>1.)continue;float ww=hw*sqrt(max(0.,1.-pow(abs(v),6.)));if(abs(y)>ww)continue;
+     float z=sqrt(max(0.,1.-(y/ww)*(y/ww)))*(1.-.45*v*v)+h(id+9.)*.12;
+     if(pass==0){sh=max(sh,.55*t.a);continue;}
+     if(z>best){best=z;float ply=.5+.5*sin((x*1.15+y*2.3)/(S*.075));vec3 N=normalize(vec3(n*(y/ww)*1.15-e*v*.35,.75));float lit=max(0.,dot(N,normalize(vec3(-.45,-.65,.62))));float spec=pow(max(0.,dot(reflect(vec3(0.,0.,-1.),N),normalize(vec3(-.45,-.65,.45)))),9.);
+       float shine=.5+.5*abs(dot(e,normalize(vec2(.7,-.7))));vec3 c3=t.rgb*(.93+.14*h(id+5.));col=c3*(.34+.86*lit)*(.80+.2*ply)*mix(.86,1.12,shine)+spec*.20*shine;}
+   }}
+  if(pass==0)col*=1.-sh*.55;}
+ vec2 hc=vec2(.5*R.x,(.5+20./1920.)*R.y);float hr=.463*R.x,rd=length(px-hc),wd2=.019*R.x,q=(rd-hr)/wd2;float shd=smoothstep(2.6,.6,abs((length(px-hc-vec2(.008,.012)*R.x)-hr)/wd2));col*=1.-.42*shd;
+ if(abs(q)<1.){float an=atan(px.y-hc.y,px.x-hc.x);float g=sin(rd*1.1/S*11.5+sin(an*6.)*3.+h(vec2(floor(an*160.),floor(q*5.)))*1.6);vec3 wood=mix(vec3(.66,.43,.24),vec3(.80,.57,.34),.5+.5*g*.5);float z2=sqrt(max(0.,1.-q*q));vec3 N=normalize(vec3((px-hc)/rd*q,z2*.9));col=wood*(.35+.8*max(0.,dot(N,normalize(vec3(-.45,-.65,.62)))))+pow(max(0.,dot(reflect(vec3(0.,0.,-1.),N),normalize(vec3(-.45,-.65,.45)))),14.)*.25;}
+ vec2 v=u-.5;col*=1.-dot(v,v)*.55;o=vec4(col,1.);}`));gl.linkProgram(P);gl.useProgram(P);gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);gl.enableVertexAttribArray(0);gl.bindAttribLocation(P,0,"p");gl.linkProgram(P);gl.useProgram(P);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+const tex=i=>{const t=gl.createTexture();gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,t);for(const[k,v]of[[gl.TEXTURE_MIN_FILTER,gl.NEAREST],[gl.TEXTURE_MAG_FILTER,gl.NEAREST],[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE]])gl.texParameteri(gl.TEXTURE_2D,k,v);return t};tex(0);tex(1);const U=n=>gl.getUniformLocation(P,n);
+// draw a shape in a thread colour, with the angle its thread lies in (degrees) and how long the stitches are (0..1)
+function thread(c,ang,len,path){for(const[x,f]of[[A,c],[D,`rgb(${Math.round(((ang%180+180)%180)/180*255)},${Math.round(len*255)},0)`]]){x.fillStyle=f;x.beginPath();path(x);x.fill()}}
+const blob=(x,y,rx,ry=rx,a=0)=>g=>g.ellipse(x,y,rx,ry,a,0,7),poly=(...p)=>g=>{p.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath()},rnd=(x,y=0)=>{const s=sin(x*127.1+y*311.7)*43758.5453;return s-floor(s)};
+const stroke=(c,ang,len,w,path)=>{for(const[x,f]of[[A,c],[D,`rgb(${Math.round(((ang%180+180)%180)/180*255)},${Math.round(len*255)},0)`]]){x.strokeStyle=f;x.lineWidth=w;x.lineCap="round";x.lineJoin="round";x.beginPath();path(x);x.stroke()}};
+window.DURATION=10;
+window.seek=t=>{const q=floor(t*8)/8,C=DW/2;for(const x of[A,D]){x.setTransform(1,0,0,1,0,0);x.clearRect(0,0,DW,DH)}
+  const z=1+.07*ease(cl(t/10)),cx=C,cy=DH*.52;for(const x of[A,D])x.setTransform(z,0,0,z,cx-cx*z,cy-cy*z);
+  const night=ease(cl((q-5.2)/2.2)),lerp=(a,b,m)=>{const p=s=>[1,3,5].map(i=>parseInt(s.slice(i,i+2),16));const n=p(a),y=p(b),d=p(m||mid(a,b)),k=night*2;return"#"+n.map((v,i)=>Math.round(k<1?mix(v,d[i],k):mix(d[i],y[i],k-1)).toString(16).padStart(2,"0")).join("")},mid=(a,b)=>{const p=s=>[1,3,5].map(i=>parseInt(s.slice(i,i+2),16)),x=p(a),y=p(b);return"#"+x.map((v,i)=>Math.round((v+y[i])/2).toString(16).padStart(2,"0")).join("")};
+  // sky in bands, a sun that becomes the moon
+  const sky=[["#f9cf7d","#1b2750","#e9739a"],["#f6b06e","#22346a","#c95f9c"],["#ee8a6c","#2c4680","#9a58a4"],["#df6c7c","#3a588f","#6d55a0"]];for(let i=3;i>=0;i--)thread(lerp(...sky[i]),4+i*7+sin(q+i)*2,.95,blob(C,mix(690,880,ease(cl(q/6))),190+i*125,150+i*118));
+  const sy=mix(640,1190,ease(cl(q/6.4))),my=mix(1000,690,ease(cl((q-5.6)/2.6)));for(let r=0;r<18;r++){const a=r/18*PI*2+q*.12;stroke("#ffe39a",a*180/PI,.7,11,g=>{g.moveTo(C+cos(a)*(128+(r%2)*6),sy+sin(a)*(128+(r%2)*6));g.lineTo(C+cos(a)*(176+(r%2)*34),sy+sin(a)*(176+(r%2)*34))})}thread("#ffd257",38,.6,blob(C,sy,112));if(night>.02){thread("#f6efd8",70,.6,blob(C+120,my,82));thread(lerp(...sky[0]),4,.95,blob(C+158,my-22,72))}
+  for(let i=0;i<26;i++){if(night*1.15<rnd(i,3)+.12)continue;const a=rnd(i)*PI*2,r=sqrt(rnd(i,1))*560,x=C+cos(a)*r,y=700+sin(a)*r;if(y>980)continue;const s=9+rnd(i,2)*12+sin(q*5+i)*3;for(const k of[0,90])stroke("#fff4c9",k,.3,5,g=>{g.moveTo(x-s*cos(k*PI/180),y-s*sin(k*PI/180));g.lineTo(x+s*cos(k*PI/180),y+s*sin(k*PI/180))})}
+  // hills and a sea
+  thread(lerp("#5f8f84","#22405a"),14,.9,poly([90,1040],[250,900],[430,1000],[620,850],[830,985],[990,905],[990,1120],[90,1120]));thread(lerp("#3f7a74","#1c3550"),158,.9,poly([90,1100],[300,985],[520,1085],[760,970],[990,1070],[990,1180],[90,1180]));
+  for(let r=0;r<12;r++){const y=1130+r*42;thread([["#3b8ea5","#1a3a63"],["#4fa3b5","#214775"],["#357f99","#173358"]].map(v=>lerp(...v))[r%3],sin(q*1.6+r)*9,.8,g=>{g.moveTo(90,y+60);for(let x=90;x<=990;x+=30)g.lineTo(x,y+sin(x*.012+q*2.2+r*1.3)*15);g.lineTo(990,y+60);g.closePath()})}
+  const lx=mix(C,C+120,night),ly=0;for(let i=0;i<9;i++){const w=130-i*9+sin(q*4+i*2)*34;stroke(night>.5?"#e9e6d2":"#ffd98a",0,.8,9,g=>{g.moveTo(lx-w/2+sin(q*3+i)*14,1160+i*46);g.lineTo(lx+w/2+sin(q*3+i)*14,1160+i*46)})}
+  // the little boat with one light, and a whale who has been there all along
+  const bx=mix(330,600,ease(cl(q/8))),by=1218+sin(q*2.1)*13,ro=sin(q*2.1+.8)*.07,put=(x,y)=>[bx+x*cos(ro)-y*sin(ro),by+x*sin(ro)+y*cos(ro)],pl=(...p)=>poly(...p.map(v=>put(...v)));
+  const wy=ease(cl((q-6.2)/1.7)),wx=bx-20;if(wy>0){const Y=1500-wy*128+sin(q*1.9)*8;for(const x of[A,D]){x.save();x.translate(wx,Y);x.scale(.66,.66);x.translate(-wx,-Y)}thread(lerp("#5a6fa8","#7f93cf"),12,.95,g=>{g.moveTo(wx-330,Y+90);g.bezierCurveTo(wx-300,Y-120,wx+60,Y-170,wx+250,Y+10);g.bezierCurveTo(wx+280,Y+60,wx+330,Y+40,wx+372,Y-50);g.bezierCurveTo(wx+400,Y+40,wx+350,Y+130,wx+230,Y+130);g.lineTo(wx-330,Y+130);g.closePath()});thread("#dfe5f5",4,.95,g=>{g.moveTo(wx-326,Y+70);g.bezierCurveTo(wx-200,Y+20,wx+20,Y+60,wx+120,Y+130);g.lineTo(wx-320,Y+130);g.closePath()});const bl=(q%2.6)<.2;thread("#1b2238",0,.2,blob(wx-212,Y+14,19,bl?5:21));if(!bl)thread("#ffffff",0,.1,blob(wx-206,Y+6,8));for(const s of[-1,1])if(wy>.9)stroke("#cfe8f5",90+s*24,.5,9,g=>{g.moveTo(wx-60,Y-112);g.quadraticCurveTo(wx-60+s*20,Y-190-sin(q*7)*12,wx-60+s*66,Y-164)});for(const x of[A,D])x.restore()}
+  thread("#fdf3dd",82,.8,pl([8,-210],[8,-30],[128,-30]));thread("#e2574c",98,.8,pl([-8,-190],[-8,-30],[-94,-30]));stroke("#6b4128",90,.5,10,g=>{g.moveTo(...put(0,-222));g.lineTo(...put(0,0))});thread("#a5562f",6,.7,pl([-122,-18],[128,-18],[86,44],[-84,44]));thread("#f0c15a",2,.6,pl([-122,-20],[128,-20],[122,-4],[-116,-4]));const lp=put(112,-52);thread(mixc(night),0,.2,blob(lp[0],lp[1],15+night*5+sin(q*9)*2));
+  // the hoop: everything outside the circle is bare linen
+  for(const x of[A,D]){x.globalCompositeOperation="destination-in";x.setTransform(1,0,0,1,0,0);x.beginPath();x.arc(C,DH/2+20,DW*.445,0,7);x.fill();x.globalCompositeOperation="source-over"}
+  stroke("#c98f56",0,.2,0.01,g=>g.arc(C,DH/2,1,0,1));
+  gl.viewport(0,0,W,H);for(const[i,c]of[[0,art],[1,way]]){gl.activeTexture(gl.TEXTURE0+i);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,c)}gl.uniform1i(U("a"),0);gl.uniform1i(U("d"),1);gl.uniform2f(U("R"),W,H);gl.uniform1f(U("S"),W/1080*11.5);gl.uniform1f(U("seed"),floor(t*8)%3);gl.drawArrays(gl.TRIANGLES,0,3)};
+const sqrt=Math.sqrt,mixc=n=>n>.3?"#ffe07a":"#e8b04a";window.seek(0);
+</script>

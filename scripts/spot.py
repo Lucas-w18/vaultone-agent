@@ -14,12 +14,13 @@ import filecmp
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from itertools import pairwise
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from harness import ads, gpu  # noqa: E402
@@ -44,7 +45,7 @@ def allocate(shots, counts, total=TOTAL):
         limit = shot.get("limit", count - start)
         n = shot.get("frames", limit)
         if not all(type(v) is int for v in (start, limit, n)) or not (
-                0 <= start and 0 < n <= limit <= count - start):
+                start >= 0 and 0 < n <= limit <= count - start):
             raise ValueError(f"invalid frame range for shot {i + 1}")
         if "frames" in shot:
             remaining -= n
@@ -87,7 +88,7 @@ def timeline(plan, counts):
         boundaries.append((i, frame))
     boundaries.append((len(shots), TOTAL))
     lengths = []
-    for (i, start), (j, end) in zip(boundaries, boundaries[1:]):
+    for (i, start), (j, end) in pairwise(boundaries):
         try:
             lengths.extend(allocate(shots[i:j], counts[i:j], end - start))
         except ValueError as exc:

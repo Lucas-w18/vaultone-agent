@@ -1,8 +1,8 @@
 """Run with python -m unittest tests.test_interpolate in the OpenCV environment."""
 import importlib.util
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 from harness.gpu import model_turn
 

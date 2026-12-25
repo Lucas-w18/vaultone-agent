@@ -1,0 +1,76 @@
+<!doctype html><meta charset="utf-8"><title>The Moon is leaving</title>
+<!-- Paper collage, 15 s, at 12 poses a second: real old pictures (CC0: Moon 1865 and Sun 1870 by L. Rutherfurd, hand after Van Bree, Rijksmuseum) cut out with scissors. Moon, distance, fingernails, eclipse. -->
+<script src="motion.js"></script>
+<style>
+  #fibre { position:absolute; inset:0; background:url(film-moon.paper.webp) 0 0/100% 100%; mix-blend-mode:multiply; z-index:50 }
+  img { position:absolute; display:block } .cut { filter:brightness(var(--dim, 1)) drop-shadow(5px 9px 4px rgba(20,12,10,.42)) drop-shadow(1px 2px 1px rgba(20,12,10,.4)) }
+  .serif { font-size:176px; line-height:.92; font-weight:480 } .say { position:absolute; left:80px; top:176px; z-index:5 }
+  #away { background:#e3a72f } #far { background:#23425c; color:#f6efdf } #nails { background:#c9d3c3 } #sky { background:#1d2033; color:#f6efdf }
+</style>
+<div id="fibre"></div>
+<section id="away">
+  <div class="serif say" id="a1">The Moon<br>is leaving.</div>
+  <img id="m1" class="cut" data-boil src="film-moon.moon.webp" style="left:60px;top:760px;width:960px">
+</section>
+<section id="far">
+  <img id="m2" class="cut" data-boil src="film-moon.moon.webp" style="left:380px;top:640px;width:320px">
+  <svg width="1080" height="1920" style="position:absolute;filter:drop-shadow(3px 6px 3px rgba(10,14,22,.45))"><g id="tape"></g></svg>
+  <img id="e2" class="cut" data-boil=".6" src="film-moon.earth.webp" style="left:-60px;top:1370px;width:1200px">
+  <div class="serif say" id="b1" style="font-size:250px">3.8 cm</div><div class="serif say" id="b2" style="top:410px;font-size:120px">further every year.</div>
+</section>
+<section id="nails">
+  <img id="hand" class="cut" src="film-moon.hand.webp" style="left:92px;top:850px;width:960px">
+  <svg id="paint" width="1080" height="1920" style="position:absolute;filter:drop-shadow(3px 5px 2px rgba(20,12,10,.4))"></svg>
+  <div class="serif say" id="c1" style="font-size:148px">As fast as your<br>fingernails grow.</div>
+</section>
+<section id="sky">
+  <svg width="1080" height="1920" style="position:absolute;filter:drop-shadow(3px 6px 4px rgba(4,4,10,.5))"><g id="rays"></g></svg>
+  <img id="sun" class="cut" data-boil=".4" src="film-moon.sun.webp" style="left:220px;top:860px;width:640px">
+  <img id="m4" class="cut" src="film-moon.moon.webp" style="left:216px;top:856px;width:648px">
+  <div class="serif say" id="d1" style="font-size:158px">Today it can<br>hide the Sun.</div>
+  <div class="serif say" id="d2" style="font-size:200px">One day,<br>it can’t.</div>
+</section>
+<script>
+film(15, { accent:"#d9402a", paper:"#f6efdf", ink:"#23202c", steps:12, grain:.6 });
+const Q = s => document.querySelector(s), snip = (pts, r, j) => pts.map(([x, y]) => `${(x + (r() - .5) * j).toFixed(1)} ${(y + (r() - .5) * j).toFixed(1)}`).join("L");
+
+words("#a1", -1, { out: 2.5 });
+move("#m1", 0, { y: [120, -40], scale: [1.14, .9], turn: [-9, 0], for: 2.5, ease: "linear", stay: true });
+cut(3.1, "#far", { match: ["#m1", "#m2"] });
+
+// A paper tape between the Earth and the Moon; it gets longer as the Moon goes up.
+words("#b1", 3.5, { how: "cut" }); words("#b2", 4.0, { how: "cut", every: .17 });
+move("#m2", 3.9, { y: -46, turn: 9, for: 2.6, ease: "linear" });
+
+cut(6.6, "#nails", { push: "up" });
+words("#c1", 6.9, { how: "cut", every: .17 });
+move("#hand", 6.5, { y: [120, 0], for: .7 });
+
+cut(9.8, "#sky", {});
+words("#d1", 9.9, { how: "cut", every: .13, out: 12.5 });
+move("#m4", 9.8, { x: [-900, 0], y: [-260, 0], turn: [-30, 0], for: 1.5, ease: "settle", stay: true });
+words("#d2", 13.1, { how: "cut", every: .2 });
+move("#m4", 10.6, { "--dim": [1, .34], for: .7, stay: true });
+move("#m4", 12.7, { scale: .84, for: 1.4, ease: "glide" });
+
+// Nails: where each one sits on the drawing (thousandths of its width), which way the finger points, how wide it is.
+const NAILS = [[82, 492, -46, 31], [198, 240, -28, 39], [268, 152, -32, 42], [542, 80, -11, 42]];
+each(t => {
+  const r = rnd(.3), my = 800 + now("#m2", "y", t), top = my + 150, low = 1420, n = Math.floor((low - top) / 46);
+  let s = `<path d="M${snip([[500, top], [580, top], [580, low], [500, low]], r, 7)}Z" fill="#f6efdf"/>`;
+  for (let i = 0; i < n + 1; i++) s += `<path d="M500 ${low - 30 - i * 46}h${i % 5 ? 26 : 48}" stroke="#23202c" stroke-width="${i % 5 ? 4 : 7}"/>`;
+  Q("#tape").innerHTML = s;
+  const g = ease(P(t, 7.5, 9.5), "glide"), u = 960 / 1065;
+  Q("#paint").innerHTML = NAILS.map(([x, y, a, w], i) => { const q = rnd(.1 + i / 9), len = 26 + g * 190, X = 92 + x * u, Y = 850 + now("#hand", "y", t) + y * u;
+    const nail = [[-w * .55, 30], [0, 38], [w * .55, 30], [w * .86, 8], [w * .84, -len * .45], [w * .6, -len * .86], [w * .2, -len], [-w * .2, -len], [-w * .6, -len * .86], [-w * .84, -len * .45], [-w * .86, 8]];
+    return `<g transform="translate(${X} ${Y}) rotate(${a}) scale(.9)"><path d="M${snip(nail, q, 3)}Z" fill="#d9402a"/><path d="M${snip([[-w * .5, 10], [-w * .22, 14], [-w * .2, -len * .7], [-w * .42, -len * .62]], q, 3)}Z" fill="#f0826b"/></g>`; }).join("");
+  const k = ease(P(t, 10.9, 11.4)), ring = ease(P(t, 12.9, 14), "glide"), q = rnd(.7);
+  Q("#rays").innerHTML = Array.from({ length: 24 }, (_, i) => { const a = (i + (Math.floor(t * 4) % 2) * .12) * Math.PI / 12, l = 330 + k * (i % 2 ? 120 : 210) - ring * 60 + q() * 26, w = .085, p = (d, r) => [540 + Math.cos(a + d) * r, 1180 + Math.sin(a + d) * r];
+    return `<path d="M${snip([p(-w, 300), p(0, l), p(w, 300)], q, 6)}Z" fill="${i % 2 ? "#e3a72f" : "#f6efdf"}"/>`; }).join("");
+});
+
+sound("swipe/paper", .05, .4); sound("whoosh_big/reverse", 3.0, .4); sound("tap/table", 3.55, .7);
+[4.0, 4.17, 4.34].forEach(a => sound("tap/finger", a, .45)); for (let i = 0; i < 5; i++) sound("tick", 4.7 + i * .38, .35);
+sound("swipe/paper", 6.55, .6); [6.95, 7.12, 7.29, 7.46, 7.63, 7.8].forEach(a => sound("tap/finger", a, .35)); sound("pro_zip/up", 8.6, .22); sound("click/snap", 9.45, .4);
+sound("swipe/paper", 9.85, .6); sound("tap/table", 11.3, .8); sound("impact/deep", 11.35, .3); sound("swell", 12.8, .35); sound("note:G5", 13.1, .5); sound("note:D5", 13.5, .45); sound("mallet/celesta", 14.0, .3);
+</script>

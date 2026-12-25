@@ -98,6 +98,15 @@ def latest_stage(workspace: str, within: float = 4 * 3600) -> dict | None:
         return None
 
 
+PLAIN = {"generate_image": "Making a picture", "generate_video": "Making a video", "generate_music": "Making music",
+         "generate_3d": "Making a 3D model", "make_ad": "Making a video ad", "film_from_3d": "Turning a 3D scene into film", "film_brief": "Planning a film", "generate_voice": "Recording a voice", "generate_sound": "Making sound effects",
+         "train_product": "Learning a product",
+         "bash": "Running a command", "read_file": "Reading a file", "write_file": "Writing a file",
+         "edit_file": "Editing a file", "web_search": "Searching the web", "web_fetch": "Reading a web page",
+         "browse": "Reading a web page", "browser_act": "Using a web page", "view_image": "Looking at a picture",
+         "delegate": "Working through another agent", "send": "Messaging another agent"}
+
+
 def now(events: list[dict], stage_: dict | None) -> str:
     """One line for a dashboard card: what it is doing at this moment."""
     last = next((e for e in reversed(events) if e.get("kind") in ("assistant", "tool", "thinking")), None)
@@ -105,7 +114,7 @@ def now(events: list[dict], stage_: dict | None) -> str:
         name = last["calls"][-1]["name"]
         if name == "make_ad" and stage_:
             return "Making a video: " + stage_["stage"]
-        return f"Using {name}"
+        return PLAIN.get(name, f"Using {name}")
     if last and last["kind"] == "tool":
-        return f"Read the result of {last.get('name')}, thinking"
-    return "Thinking" if events else "Starting"
+        return "Deciding what to do next"
+    return "Deciding what to do next" if events else "Starting"

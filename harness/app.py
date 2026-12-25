@@ -13,18 +13,24 @@ from dataclasses import dataclass
 from delegation import DEFAULT_READONLY, Gate
 
 from . import DEFAULTS_DIR, HARNESS_DIR
+from .ads import setup as ads_setup
 from .agents import load_agents, role_block
+from .board import FILE as BOARD_FILE
+from .board import Board
+from .browser import available as browser_available
+from .hooks import load as load_hooks
+from .inbox import DIR as INBOX_DIR
+from .inbox import Mailbox
 from .instructions import Loaded, find_repo_root, load_identity, load_instructions, vaultone_home
+from .media import config as media_config
 from .models import ModelClient, Registry
-from .prompt import build_chat_prompt, build_system_prompt
+from .notes import DIR as NOTES_DIR
+from .notes import index as notes_index
+from .prompt import build_chat_prompt, build_system_prompt, listing
+from .sandbox import load as load_sandbox
 from .skills import SkillSet, discover, search_dirs
 from .state import prompt_block
-from .hooks import load as load_hooks
-from .sandbox import load as load_sandbox
-from .browser import available as browser_available
-from .ads import setup as ads_setup
-from .media import config as media_config
-from .tools import Dispatcher, terminal_approve
+from .tools import Dispatcher
 
 _HUBS: dict = {}
 PATH_TOOLS = ("read_file", "write_file", "edit_file", "list_dir", "glob", "grep", "view_image")
@@ -51,7 +57,7 @@ def auto_approver(workspace: str, full: bool = False):
     on, commands are confined by Windows instead. permissions: full approves all."""
     from delegation import paths as P
 
-    def approve(call, reason) -> bool:
+    def approve(call, _reason) -> bool:
         if full or call.name not in PATH_TOOLS:
             return True
         p = (call.arguments or {}).get("path") or "."
@@ -78,10 +84,10 @@ class Project:
 
     @classmethod
     def at(cls, home: str | None = None, workspace: str | None = None,
-           models_path: str | None = None) -> "Project":
+           models_path: str | None = None) -> Project:
         home = os.path.realpath(os.path.expanduser(home or vaultone_home()))
         os.makedirs(home, exist_ok=True)
-        from .setup import load_keys, workspace_for   # noqa: PLC0415
+        from .setup import load_keys, workspace_for  # noqa: PLC0415
         load_keys(home)                                # <home>/.env from `harness setup`
         ws = os.path.realpath(os.path.expanduser(workspace or workspace_for(home) or os.path.join(home, "workspace")))
         os.makedirs(ws, exist_ok=True)
@@ -110,12 +116,15 @@ class Project:
         Nevers in the gate; USER.md / MEMORY.md / state.md change only through
         their gated tools."""
         return (HARNESS_DIR, self.models_path, self.handoff_path, self.sessions_dir, self.state_path,
-                self._h("USER.md"), self._h("MEMORY.md"), self._h("check_patterns.txt"),
+                self._h("USER.md"), self._h("MEMORY.md"), self._h(NOTES_DIR), self._h("check_patterns.txt"),
                 self.gateway_token_path, self._h("schedule.yaml"), self._h("schedule_state.json"),
-                self._h("agents"), self._h("mcp.json"), self._h("notify.json"), self._h("HEARTBEAT.md"),
-                self._h("sessions.db"), self._h("checkpoints"), self._h("model.lock"),
+                self._h("agents"), self._h("mcp.json"), self._h("notify.json"), self._h("digest.json"),
+                self._h("posting.json"), self._h("posts"),
+                self._h("HEARTBEAT.md"), self._h("sessions.db"), self._h("checkpoints"), self._h("model.lock"),
+                self._h("model.lock.waiting"),
                 self._h("learned-skills"), self._h("learn_state.json"), self._h("hooks.json"),
-                self._h("sandbox.json"), self._h("ops"))
+                self._h("sandbox.json"), self._h("terminal.json"), self._h("ops"), self._h(INBOX_DIR),
+                self._h(BOARD_FILE), self._h(BOARD_FILE + ".lock"), self._h(BOARD_FILE + ".tmp"))
 
     def private_paths(self) -> tuple[str, ...]:
         """No tool here may touch these, reads included: isolated agents' homes."""
@@ -124,7 +133,8 @@ class Project:
     def gate(self) -> Gate:
         return Gate(rules_path=self.rules_path, workspace=self.workspace, protected=self.protected_paths(),
                     private=self.private_paths(),
-                    readonly_tools=DEFAULT_READONLY | {"memory_read", "search_sessions", "todo_write", "repo_map"})
+                    readonly_tools=DEFAULT_READONLY | {"memory_read", "search_sessions", "todo_write", "repo_map",
+                                                    "find_tools", "take_role", "studio_jobs"})
 
     def _repo_root(self) -> str | None:
         """The code repo the workspace sits in, if any — for AGENTS.md walks and
@@ -137,7 +147,7 @@ class Project:
         dirs = search_dirs(root or self.workspace, self.home)
         if root is None:                         # no project: personal + user-level dirs only
             dirs = dirs[3:]
-        from .learn import learned_dir                # self-written skills: last, and never trusted
+        from .learn import learned_dir  # self-written skills: last, and never trusted
         return discover(dirs + [(learned_dir(self.home), False)])
 
     def instructions(self) -> Loaded:
@@ -146,39 +156,84 @@ class Project:
     def identity(self) -> Loaded:
         return load_identity(self.home)
 
-    def system_prompt(self, skills: SkillSet, mode: str = "agent", agent=None) -> str:
-        role = role_block(agent, self.workspace) if agent else ""
+    def system_prompt(self, skills: SkillSet, mode: str = "agent", agent=None,
+                      context_tokens: int | None = None) -> str:
+        role = role_block(agent, self.workspace, context_tokens) if agent else ""
         if mode == "chat":                   # identity + role + state; no tool rules, no skill index
             return build_chat_prompt("\n\n".join(x for x in (self.identity().text, role,
                                                                prompt_block(self.state_path)) if x))
         instr = "\n\n".join(x for x in (self.identity().text, role, prompt_block(self.state_path),
                                          self.instructions().text, self._agent_index(agent)) if x)
-        return build_system_prompt(self.workspace, instr, skills.index(), mind=bool(agent and agent.isolated))
+        if agent is None or agent.tools is None or "memory_read" in agent.tools:
+            instr = "\n\n".join(x for x in (instr, notes_index(self.home)) if x)
+        # the list is only for who can open a skill: six agents without load_skill read it at every start
+        listed = skills.index() if agent is None or agent.tools is None or "load_skill" in agent.tools else ""
+        return build_system_prompt(self.workspace, instr, listed, mind=bool(agent and agent.isolated))
 
     def _agent_index(self, agent=None) -> str:
-        """Lists the other agents, for the delegate tool."""
-        if agent is not None and agent.tools is not None and "delegate" not in agent.tools:
+        """Lists the other agents, for the delegate and send tools."""
+        if agent is not None and agent.tools is not None and not {"delegate", "send"} & set(agent.tools):
             return ""
         agents, _ = self.agents()
-        lines = [f"- @{a.name}: {(a.role.strip().splitlines() or [a.model or ''])[0][:160]}"
-                 for a in agents.values() if (agent is None or a.name != agent.name) and not a.isolated]
-        return ("## Agents you can delegate to (delegate tool)\n\n" + "\n".join(lines)) if lines else ""
+        lines = []
+        for a in agents.values():
+            if a.isolated or (agent is not None and a.name == agent.name):
+                continue
+            about = (a.role.strip().splitlines() or [a.model or ""])[0][:160]
+            lines.append(f"- @{a.name}{f' (runs every {a.every})' if a.every else ''}: {about}")
+        if not lines:
+            return ""
+        if agent is None:
+            return ("## Roles (take_role: work as this one yourself, here, or see what it knows, found and did; delegate: it works on its own and only its answer comes back; "
+                    "send: a message for its next run)\n\n" + "\n".join(lines))
+        return ("## Other agents (delegate: an answer now; send: a message for a scheduled one)\n\n"
+                + "\n".join(lines))
 
-    def dispatcher(self, skills: SkillSet, approve=terminal_approve, agent=None, cls=Dispatcher,
-                   depth: int = 0) -> Dispatcher:
+    def dispatcher(self, skills: SkillSet, approve=lambda _call, _reason: False, agent=None, cls=Dispatcher,
+                   depth: int = 0, as_owner: bool = False) -> Dispatcher:
         """agent: its tool list limits what is offered; permissions: auto approves
         every Ask (Nevers, the built-in ones included, still refuse). A delegated
-        agent (depth 1) cannot delegate again."""
+        agent (depth 1) cannot delegate again, send messages or use the board: its answer goes to its caller.
+        as_owner: commands run as you and not as the sandbox account: for a chat you sit at."""
         if agent is not None and agent.auto:
             approve = auto_approver(self.workspace, full=agent.permissions == "full")
         return cls(self.workspace, self.gate(), approve=approve, skills=skills,
                    memory_dir=self.home, state_path=self.state_path,
                    allowed_tools=agent.tools if agent is not None else None,
                    web=True, sessions_home=self.home, mcp=mcp_hub(self.home), skill_home=self.home,
+                   posts_home=None if agent is not None and agent.isolated else self.home,
                    agent_name=agent.name if agent is not None else "",
-                   hooks=load_hooks(self.home), sandbox=load_sandbox(self.home), browser=browser_available(),
+                   hooks=load_hooks(self.home), sandbox=None if as_owner else load_sandbox(self.home), browser=browser_available(),
                    media=(m := media_config(self.home)), ads=ads_setup(m),
-                   delegate_fn=self._delegate(approve) if depth == 0 else None)
+                   delegate_fn=self._delegate(approve) if depth == 0 else None,
+                   role_fn=self.role if depth == 0 and agent is None else None,
+                   mail=self._mailbox(agent) if depth == 0 else None,
+                   board=self._board(agent) if depth == 0 else None)
+
+    def _board(self, agent=None) -> Board | None:
+        if agent is not None and agent.isolated:
+            return None
+        return Board(self.home, agent.name if agent is not None else "")
+
+    def _mailbox(self, agent=None) -> Mailbox | None:
+        if agent is not None and agent.isolated:
+            return None
+        return Mailbox(self.home, agent.name if agent is not None else "", lambda: self.agents()[0])
+
+    def role(self, name: str) -> str:
+        """An agent's instructions and notes for the session that asks: one conversation in many roles. It gets no tools and no
+        permissions with it, and a sealed agent can't be played."""
+        agents, _ = self.agents()
+        open_to = [n for n, a in agents.items() if not a.isolated]
+        if name not in open_to:
+            raise LookupError(f"no role {name!r}; there are: {', '.join(open_to) or 'none'}")
+        a = agents[name]
+        proj = self.for_agent(a)
+        out = [f"You now work as {name}, in this conversation and with your own permissions. What it says about a schedule or a run of its own is not for you.",
+               role_block(a, proj.workspace) or "(it has no instructions of its own)"]
+        if a.workspace:
+            out.append(f"## Its files\n\n{proj.workspace}: {listing(proj.workspace)}\nOpen what this job needs, by full path.")
+        return "\n\n".join(out)
 
     def _delegate(self, approve):
         """delegate(agent, task): run @agent on the task in a fresh session and
@@ -198,9 +253,14 @@ class Project:
             if hasattr(client, "activate"):
                 client.activate()
             d = None if a.mode == "chat" else proj.dispatcher(skills, approve=approve, agent=a, depth=1)
-            s = Session.create(proj.sessions_dir, f"@{a.name}", proj.system_prompt(skills, a.mode, a),
-                               mode=a.mode)
-            res = s.run_turn(client, d, task)
+            s = Session.create(proj.sessions_dir, f"@{a.name}",
+                               proj.system_prompt(skills, a.mode, a, client.cfg.context_length), mode=a.mode)
+            from .gpu import between_steps
+
+            def on_event(kind, data):
+                if kind == "thinking" and data.get("step", 1) > 1:
+                    between_steps(client)
+            res = s.run_turn(client, d, task, on_event=on_event)
             return f"@{a.name} finished ({res.stop_reason}):\n{res.text.strip()}"
         return run
 
@@ -208,7 +268,7 @@ class Project:
     def agents(self):
         return load_agents(self.home)
 
-    def for_agent(self, agent) -> "Project":
+    def for_agent(self, agent) -> Project:
         """The same home with the agent's own workspace, if it names one."""
         if agent is None or not agent.workspace:
             return self

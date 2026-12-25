@@ -16,10 +16,17 @@ the sandbox does not answer, commands fail closed: nothing runs as you.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import secrets
 import shutil
 import subprocess
+import time
+
+from . import shell
+
+GRACE = 20             # seconds the connection may take on top of the command's own limit
 
 
 def load(home: str) -> dict | None:
@@ -60,18 +67,21 @@ def closed(cfg: dict, folders: list[str]) -> list[str]:
 
 
 def run(cfg: dict, workspace: str, command: str, timeout: int) -> str:
-    """Run one command as the sandbox account. The script goes on stdin, so no
-    quoting survives two shells badly."""
-    script = f"cd '{workspace.replace(chr(92), '/')}' || {{ echo {NO_WS}; exit 97; }}\n{command}\n"
+    """Run one command as the sandbox account. The script goes on stdin, so no quoting survives two shells badly; the
+    exit code comes back in the text, because the PowerShell in between reports every failure as 1."""
+    started, mark = time.monotonic(), f"__vaultone_{secrets.token_hex(6)}"
+    script = f"cd '{workspace.replace(chr(92), '/')}' || {{ echo {NO_WS}; exit 97; }}\n{shell.wrapped(command, timeout, mark)}"
     remote = f"& '{cfg['bash']}' -s"                 # the account's login shell is PowerShell
-    try:
-        p = subprocess.run(_ssh(cfg) + [remote], input=script, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=timeout)
-    except subprocess.TimeoutExpired as e:
-        return f"[timed out after {timeout}s]\n{(e.stdout or '')}{(e.stderr or '')}"
-    if p.returncode == 255:
-        return f"[sandbox unreachable: nothing ran]\n{(p.stderr or '').strip()[:500]}"
-    if p.returncode == 97 or NO_WS in (p.stdout or ""):  # PowerShell turns 97 into 1
-        return f"[sandbox cannot open the workspace {workspace}: run scripts/sandbox-setup.ps1 again]"
-    out = (p.stdout or "") + (("\n[stderr]\n" + p.stderr) if p.stderr else "")
-    return f"[exit {p.returncode}]\n{out}".rstrip()
+    code, text, path = shell.execute(_ssh(cfg) + [remote], timeout + GRACE, stdin=script, last=mark)
+    with contextlib.suppress(OSError):
+        os.unlink(path)
+    if got := shell.unwrap(text, mark):
+        code, out, there = got
+        return shell.report(None if code in (124, 137) and time.monotonic() - started >= timeout else code, out, there, timeout,
+                            time.monotonic() - started)
+    if NO_WS in text or code == 97:
+        return (f"[the sandbox account may not open {workspace}. It works in agent folders (`workspace:` in an agent "
+                "file, opened by scripts/sandbox-setup.ps1), not in code folders the owner closed. Nothing ran.]")
+    if code == 255:
+        return f"[sandbox unreachable: nothing ran]\n{text.strip()[:500]}"
+    return shell.report(code, text, path, timeout)

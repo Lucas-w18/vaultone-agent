@@ -25,6 +25,7 @@ action is queued to it. The browser closes itself after IDLE seconds unused.
 """
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
 import urllib.parse
@@ -93,10 +94,8 @@ class Browser:
         return self._submit(self._act, action, ref, text, key, submit)
 
     def close(self) -> None:
-        try:
+        with contextlib.suppress(Exception):
             self._pool.submit(self._close).result(timeout=30)
-        except Exception:
-            pass
 
     # ── worker thread ────────────────────────────────────────────────────────
     def _submit(self, fn, *args) -> str:
@@ -202,10 +201,8 @@ class Browser:
 
     @staticmethod
     def _settle(page):
-        try:
+        with contextlib.suppress(Exception):
             page.wait_for_load_state("networkidle", timeout=4000)
-        except Exception:
-            pass
 
     def _snapshot(self, page) -> str:
         d = page.evaluate(_SNAPSHOT_JS, MAX_ELEMENTS)

@@ -1,0 +1,9 @@
+html, body { margin: 0; height: 100%; background: #0b0d10; overflow: hidden; }
+body { display: flex; flex-direction: column; box-sizing: border-box;
+       padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+#screen { flex: 1; min-height: 0; padding: 6px; }
+#keys { display: flex; gap: 6px; padding: 6px; overflow-x: auto; background: #14181d; }
+#keys > * { flex: none; min-width: 40px; padding: 9px 11px; box-sizing: border-box; border: 1px solid #2a313a;
+            border-radius: 8px; background: #1c222a; color: #dfe6ee; font: 14px system-ui, sans-serif;
+            text-align: center; text-decoration: none; touch-action: manipulation; }
+#keys > .on { background: #3b82f6; border-color: #3b82f6; color: #fff; }

@@ -1,18 +1,23 @@
-"""Second opinion on a finished ad from GPT-6.3 Astra through the owner's Codex login (codex exec).
+"""Second opinion on a finished ad from GPT-6.3 Astra through your Codex login (codex exec).
 
     python astra_review.py VIDEO.mp4 [OUT.md] [--fps 3] [--no-record]
 
 Sends every frame at --fps (360 px wide, in order) and asks for each AI tell with its frame numbers and a 1-10
-realism score. Calibrated 2026-12-14: the live paw balm ad (a fused paw-hand, a changed dog, 12 of 18 s frozen)
-scored 2/10 with every flaw the owner saw; the best A/B ad so far (round 11 raincoat) had no frozen shot and was
-faulted on a repeated presenter take, the coat changing design and the house changing. About 20k tokens an ad,
-out of the owner's ChatGPT plan allowance: use it on finished A/B ads, not on every take."""
+realism score. On a calibration ad with a fused hand, a changed animal and 12 of 18 s frozen it scored 2/10 and
+named every flaw a person had found. About 20k tokens an ad from your ChatGPT plan allowance: use it on finished
+ads, not on every take."""
 import glob
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
+from harness import reviews  # noqa: E402
+from harness.instructions import vaultone_home  # noqa: E402
+from harness.paths import find_ffmpeg  # noqa: E402
 
 ASK = ("These are all the frames of a vertical TikTok product ad, {fps} frames per second, in order. Judge it as "
        "a viewer scrolling TikTok would. List every moment that gives away that it is AI-made or not real footage: "
@@ -24,11 +29,6 @@ ASK = ("These are all the frames of a vertical TikTok product ad, {fps} frames p
 
 def _record(video: str, text: str, frames_dir: str, fps: float) -> None:
     """Keep the review, with the frames its numbers refer to, in the home's reviews/ (the judge's training set)."""
-    try:
-        from harness import reviews
-        from harness.instructions import vaultone_home
-    except ImportError:
-        return
     row = reviews.record(vaultone_home(), video, "astra", text, frames_dir=frames_dir, fps=fps, source="astra_review.py")
     print(f"[kept as review data: reviews/{row['ad']}.jsonl, score {row['score']}, {len(row['tells'])} tells]",
           file=sys.stderr)
@@ -40,8 +40,11 @@ def main() -> int:
     if not args:
         print(__doc__)
         return 2
+    if reviews.cloud_off(vaultone_home()):
+        print("Cloud reviews paused. No verdict issued.", file=sys.stderr)
+        return 1
     video, out = args[0], (args[1] if len(args) > 1 and not args[1].replace(".", "").isdigit() else None)
-    ffmpeg = shutil.which("ffmpeg") or next(iter(glob.glob(os.path.join(os.environ.get("VAULTONE_AI_DIR", "C:/ai"), "ffmpeg", "*", "bin", "ffmpeg*"))), "ffmpeg")
+    ffmpeg = find_ffmpeg() or "ffmpeg"
     codex = shutil.which("codex") or shutil.which("codex.cmd")
     if not codex:
         print("codex is not installed (npm install -g @openai/codex, then codex login)")
@@ -50,16 +53,23 @@ def main() -> int:
         subprocess.run([ffmpeg, "-v", "error", "-y", "-i", video, "-vf", f"fps={fps:g},scale=360:-2",
                         os.path.join(d, "f%03d.jpg")], check=True)
         frames = sorted(glob.glob(os.path.join(d, "f*.jpg")))
+        if not frames or reviews.cloud_off(vaultone_home()):
+            print("No frames or cloud reviews paused. No verdict issued.", file=sys.stderr)
+            return 1
         cmd = [codex, "exec", "--skip-git-repo-check", "-s", "read-only", "-m", "gpt-6.3-astra"]
         for f in frames:
             cmd += ["-i", f]
         p = subprocess.run(cmd + ["--", ASK.format(fps=f"{fps:g}")], capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=900)
-        text = p.stdout.split("\ncodex\n", 1)[-1].split("\ntokens used", 1)[0].strip() or p.stderr[-800:]
-        if p.returncode == 0 and "--no-record" not in sys.argv:
+        text = p.stdout.split("\ncodex\n", 1)[-1].split("\ntokens used", 1)[0].strip()
+        if p.returncode or not text:
+            reason = "usage limit" if "limit" in (p.stdout + p.stderr).lower() else "no verdict"
+            print(f"Review failed ({reason}).", file=sys.stderr)
+            return p.returncode or 1
+        if "--no-record" not in sys.argv:
             _record(video, text, d, fps)
     if out:
-        open(out, "w", encoding="utf-8").write(text + "\n")
+        Path(out).write_text(text + "\n", encoding="utf-8")
     print(text)
     return p.returncode
 

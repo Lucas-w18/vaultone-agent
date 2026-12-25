@@ -154,3 +154,48 @@ def test_stream_http_error_is_a_clean_error():
     c = ModelClient(_cfg(), http=httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500, text="x"))))
     r = c.stream([{"role": "user", "content": "hi"}], lambda t: None)
     assert r.error and "500" in r.error
+
+
+TOOL = {"name": "read_file", "parameters": {"type": "object", "properties": {"path": {"type": "string"}},
+                                            "required": ["path"]}}
+
+
+def _sse(*chunks, done=True):
+    return "\n\n".join("data: " + json.dumps(x) for x in chunks) + ("\n\ndata: [DONE]\n\n" if done else "\n\n")
+
+
+def _piece(**delta):
+    return {"choices": [{"delta": delta}]}
+
+
+def test_openai_stream_puts_a_tool_call_back_together():
+    body = _sse(_piece(content="Reading."),
+                _piece(tool_calls=[{"index": 0, "id": "c1", "function": {"name": "read_file", "arguments": ""}}]),
+                _piece(tool_calls=[{"index": 0, "function": {"arguments": '{"path": '}}]),
+                _piece(tool_calls=[{"index": 0, "function": {"arguments": '"a.py"}'}}]),
+                _piece(tool_calls=[{"index": 1, "id": "c2", "function": {"name": "read_file",
+                                                                        "arguments": '{"path": "b.py"}'}}]),
+                {"choices": [], "usage": {"prompt_tokens": 7, "completion_tokens": 3},
+                 "timings": {"prompt_ms": 500, "predicted_ms": 60}})
+    sent, deltas = [], []
+    c = ModelClient(_cfg(provider="llamacpp", base_url="http://h/v1"), http=_http(body, sent))
+    r = c.complete([{"role": "user", "content": "hi"}], [TOOL], on_delta=deltas.append)
+    assert not r.error and deltas == ["Reading."] and sent[0]["tools"]
+    assert [(t.id, t.arguments) for t in r.tool_calls] == [("c1", {"path": "a.py"}), ("c2", {"path": "b.py"})]
+    assert r.usage["input_tokens"] == 7 and r.usage["output_tokens"] == 3
+    assert r.usage["gen_seconds"] == 0.06 and r.usage["read_seconds"] == 0.5     # the speed shown is the writing alone
+
+
+def test_ollama_stream_returns_tool_calls():
+    lines = [{"message": {"tool_calls": [{"function": {"name": "read_file", "arguments": {"path": "a"}}}]}},
+             {"done": True}]
+    c = ModelClient(_cfg(), http=_http("\n".join(json.dumps(x) for x in lines), []))
+    r = c.complete([{"role": "user", "content": "hi"}], [TOOL], on_delta=lambda t: None)
+    assert [t.arguments for t in r.tool_calls] == [{"path": "a"}]
+
+
+@pytest.mark.parametrize("body", [_sse(_piece(content="half"), done=False),
+                                  _sse(_piece(content="half"), {"error": {"message": "out of memory"}})])
+def test_a_stream_that_breaks_off_is_an_error_and_not_an_answer(body):
+    c = ModelClient(_cfg(provider="openai", base_url="http://h/v1"), http=_http(body, []))
+    assert c.complete([{"role": "user", "content": "hi"}], on_delta=lambda t: None).error

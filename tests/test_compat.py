@@ -6,9 +6,9 @@ import pytest
 
 from delegation import Gate
 from harness.instructions import load_identity, load_instructions
+from harness.models.types import ToolCall
 from harness.skills import discover, parse_allowed_tools, search_dirs
 from harness.tools import Dispatcher
-from harness.models.types import ToolCall
 
 FIX = Path(__file__).resolve().parent / "fixtures"
 REPO = FIX.parents[1]
@@ -26,6 +26,14 @@ def test_nested_agents_md_closest_last(tmp_path):
     assert t.index("GLOBAL rules") < t.index("root rules") < t.index("app rules") < t.index("sub has only a CLAUDE.md")
     assert "later" in t and "user's own request overrides" in t
 
+
+def test_codex_override_wins_over_agents_md_in_its_folder(tmp_path):
+    (tmp_path / "AGENTS.md").write_text("team rules")
+    (tmp_path / "AGENTS.override.md").write_text("my local override")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "AGENTS.md").write_text("sub rules")
+    t = load_instructions(str(tmp_path / "sub"), repo_root=str(tmp_path), home=str(tmp_path / "nohome")).text
+    assert "team rules" not in t and t.index("my local override") < t.index("sub rules")
 
 def test_cwd_above_nested_files_does_not_see_them():
     root = FIX / "instructions" / "nested"
@@ -136,8 +144,7 @@ def gated(tmp_path):
     ws = tmp_path / "workspace"
     ws.mkdir()
     gate = Gate(str(tmp_path / "DELEGATION.md"), str(ws))
-    d = Dispatcher(str(ws), gate, approve=lambda c, r: False, skills=local_skillset())
-    return d
+    return Dispatcher(str(ws), gate, approve=lambda c, r: False, skills=local_skillset())
 
 
 def test_ad_edit_and_companion_skills_load_without_extra_permissions(gated):

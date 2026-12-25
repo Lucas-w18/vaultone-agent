@@ -246,6 +246,30 @@ even though the motion check passed.
 
 ## The product reference (2026-12-14)
 
+- **Trace the input after a failed cutout (2026-12-20).** In 27 archived jobs
+  with cutout checks, the saved product image matched the current pixels of
+  the primary file named in 79 of 114 scene workflows. All 35 differences
+  came from eight jobs where every cutout failed. Seventeen scenes used the
+  base photo and 18 used the first cutout. One rejected repair put boots on
+  the dog's front paws. The input to all five scenes showed bare paws.
+  Check the file named by the scene before blaming a repair for a new detail.
+
+- **Check the silhouette and both members of a set (2026-12-20).** A thumb
+  covering a balm stick left a 23-pixel notch in the side of the tube on
+  a 1024-pixel cutout. A local comparison caught it after a contact-sheet
+  review missed it. On a pair of rose bears, the smaller bear lost its
+  black bow in the text cleanup, before the mask. The large bow survived.
+  Check the raw photo at full size wherever a hand touches the product
+  and inspect each bow even when both bears are present.
+
+- **Check the source before calling a substitution (2026-12-20).** The dog toy advertised as a
+  ball already had a cup-shaped body, clear lid and rope loop in the supplier photo. It showed
+  both orange and blue versions and a running dog. All three survived the first cutout.
+  The dog's pose repeated in all three stills, with 81, 76 and 73 matching SIFT points
+  from the source dog. On a second job the checker flagged the dog and extra toy, then
+  accepted a repair that kept both and added a blue glove. The gloved arm appeared in
+  both demo stills. Check each repair against the original fault before using it as a reference.
+
 - **Separate lighting from contact (2026-12-17).** With the same cutout
   and cup mask, matching the room tint reduced lower petal color error
   against the generated bear from 23.92 to 6.97 bedside and 22.24 to
@@ -347,6 +371,22 @@ presenter. Neither showed contact in any of the 65 frames. The cast,
 scene stills and audio changed too. Hold both. Recheck the action after
 any presenter substitution, even when the new take passes lip sync.
 
+## Rose bear opening trims (2026-12-19)
+
+Check how much of a take every possible trim must include. Across ten
+moving openings, 692 of 733 frames were unavoidable at the original
+cut lengths. Seven had only four to seven spare frames, two had one,
+and the picnic edit needed the rest of its take later.
+
+Both visual selection and local tracking kept frame zero in all ten.
+After removing translation, scale and rotation, all 41 later windows
+lost petal correlation with the still and increased muzzle landmark
+drift. A turn can lower both measures of fidelity even on a rigid toy.
+Inspect the angle before calling a morph. In the bedroom arc the far
+ear disappears into profile. In the overhead move the muzzle projects
+over the bow. Neither change can be cut out by sliding the window.
+When the unwanted turn lies inside every window, try another take.
+
 ## Rose bear camera moves (2026-12-18)
 
 Of 38 scored 15-second edits, 30 scored at least seven for phone
@@ -419,3 +459,55 @@ would change voice. One seed moved the camera despite a steady-shot prompt, and 
 looked away or ended looking down. Its faces were calmer than LTX, which grimaced on some
 words. Keep LTX for talking shots. All nine takes passed the sync gate, so it does not catch
 grimaces, wandering eyes or a moving camera. Check those by eye.
+
+Blinded follow-up (2026-12-19). Astra saw 20 frames per clip at 4 fps,
+without audio. Scores in seed order, out of 10, for the same presenter and line.
+
+| Model and speech | Take 1 | Take 2 | Take 3 | Mean |
+| --- | ---: | ---: | ---: | ---: |
+| LTX, supplied | 7 | 8 | 8 | 7.67 |
+| Lite, supplied | 7 | 8 | 8.5 | 7.83 |
+| Lite, generated | 8 | 8.5 | 8 | 8.17 |
+
+The supplied-voice advantage was 1/6 point, entirely from take 3.
+It missed the one-point threshold for a second presenter. Keep LTX.
+The native speech score measures pictures only and cannot establish voice continuity.
+
+Check headroom even on a high score. Both first Lite takes pulled back
+and pushed in. The generated-speech take scored 8 yet cropped the hair.
+At 360x640, headroom varied by 156 pixels there and 84 with supplied
+speech, versus 7-13 in the other seven clips. On this dark-haired
+presenter against a pale wall, measure down to the first row with at
+least 12 gray values below 75 in the center third. Changing the cutoff
+to 55 or 95 kept the same two outliers. This checks framing only.
+
+## Rose bear speech cues (2026-12-19)
+
+Check the frame at the spoken noun. A moving, sharp close-up of the face
+scored 7.5 for realism but hid the paws at 4.83 seconds. Another cut
+showed the bow at 7.73 seconds while the voice named the ears. Inspect
+both outlines when the line gives a count. In five matched edits per
+method, per-take local tags and Codex shot selection both averaged
+6.8 versus 4.9 originally. Only one local and three Codex-selected
+edits improved to 7+ with all details on cue and no visual hold.
+
+## Muse must be allowed to think
+
+With thinking off Muse reasons inside its answer until the tokens run out. The live clip check came back unreadable
+29 times in 29 and unreadable counts as a pass. With low reasoning all 29 were readable in 19 s instead of 44.
+For scripts, examples from other occasions worked better than rule lists, and one long list of drafts fell into a
+single sentence shape. The lines became specific to the occasion, but some still invented facts. Read every line
+for claims before spending a voice or a render on it.
+
+## Writing to the picture
+
+Listen to the middle lines without the hooks. Could you tell which gift
+occasion each one belongs to? In five rose bear edits, reserving separate
+views for the red curls and black bow before writing put both details on
+cue and the whole bear at the finish in 5/5, up from 2/5 together. But
+four scripts repeated “makes him look so ready” and three shared both
+sentences. Speech fell from 6.9 to 6.4/10. None reached 8 for both speech
+and realism. In the same comparison a long-distance version suggested
+writing down the first thing the pair would do together. It scored 8.5
+for speech and 8 for realism. Check the spoken idea as well as the object
+in frame before spending another render on the same lines.

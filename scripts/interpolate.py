@@ -4,8 +4,8 @@ Requires opencv-python-headless and numpy. Writes lossless FFV1 video only, disc
 """
 import argparse
 import os
-from pathlib import Path
 import tempfile
+from pathlib import Path
 
 import cv2
 import numpy as np

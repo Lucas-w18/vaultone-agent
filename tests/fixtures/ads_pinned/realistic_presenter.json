@@ -1,0 +1,3366 @@
+{
+ "asked": [
+  {
+   "images": 2,
+   "prompt": "The first image is the real product from the supplier; the second is it cut out onto white. Is the product itself the same: same shape, proportions, colours, materials and parts? Judge only the product: an animal or person wearing it may be a different one, and lighting and background may differ.\nEnd with one line of JSON: {\"ok\": true or false, \"problem\": \"what differs in the product, or empty\"}"
+  },
+  {
+   "images": 1,
+   "prompt": "This should be a catalogue photo of one product on a white background.\n1. List every separate thing in it: each animal, person, hand, object and graphic.\n2. Is there anything besides the product itself and, only if the product is worn, the one hand or body wearing it? Only a glove or mitt is worn on a hand: one hand and forearm inside it belong. Hands holding or carrying any other product are extra, and so is an animal or person standing next to the product without wearing it.\nEnd with one line of JSON: {\"ok\": true or false (false if 2 found anything extra), \"problem\": \"what is extra, named plainly (a cat, a second glove, text), or empty\", \"fix\": \"if not ok: the photo as it should be, in one positive sentence\"}"
+  },
+  {
+   "images": 1,
+   "prompt": "This is an AI-generated photo for a product ad. It should show: The product alone on a plain white background, with no hands or person holding it; only clothing stays on whoever wears it (a glove or mitt on one hand and forearm, with no other animal or person), and that is one ordinary real animal or person, one breed and colour all over, every leg and paw its own.\nInspect it the way a sharp-eyed viewer would:\n1. For each animal or person, list each visible leg, paw, arm and hand and say where it joins the body.\n2. Count them: a person has two arms and two legs, an animal its usual number of legs; each joins on its own side and bends the way a real joint bends; hands have five fingers. Is any limb, paw or hand extra, missing, on the wrong side, bent backwards, disconnected, floating, duplicated, growing out of clothing or an object, or in a physically impossible place?\n   Is any hand or arm reaching in from an edge of the picture without the person it belongs to? Only one hand of whoever holds the camera (a first-person shot) is allowed, and never next to a person who could be holding the thing instead.\n   Is it one single continuous scene? Panels, a grid, a collage, inset pictures, a reference-sheet layout or the same person or animal shown twice is a problem.\n   Count the people and the animals the description names, then count them in the photo. Any extra one is a problem, above all a look-alike: two people with the same face, hair or clothes side by side.\n   Is each animal one animal, one breed and one coat pattern from nose to tail? A head of one breed or colour on a body of another (a yellow head, a black-and-tan body) is a problem.\n3. Is any face, body or the product distorted, merged or impossible? Any leftover text, logo, watermark, border or phone frame? Read every license plate, sign, label and screen: any made-up or garbled letters (a real plate or sign reads cleanly or is too far away to read)?\n4. List each object the person holds or touches and what it is attached to or resting on. Is any of them where it could not be in real life: a part of a car, house or furniture detached and lying loose, a second copy of a tool, a thing floating, half-drawn or fused into another?\n5. Check the buildings, cars and rooms as an architect and a mechanic would: is any window, door, panel, mirror, sign or screen floating, duplicated, hovering in front of or detached from its wall or car, set at an impossible angle, or bent? Do the car's doors, wheels, pillars and mirrors line up? Do lines that should be straight (roof edges, window frames, road markings) stay straight? Any repeated or melted texture in the background?\nAlso fail it if it looks AI-made at a glance: waxy or poreless skin, painted rosy cheeks, glossy plastic surfaces, a too-perfect studio look, garbled lettering.\nIt must pass as a real customer's photo. Nothing is excused as staging, a prop or artistic choice: if it could not happen in real life, it is a problem. Small imperfections that also happen in real photos are fine.\nEnd with one line of JSON: {\"ok\": true or false, \"problem\": \"what is wrong and where, or empty\", \"fix\": \"if not ok: one instruction for the redraw saying what the picture must show instead, in positive words, without naming the mistake\"}"
+  },
+  {
+   "images": 2,
+   "prompt": "This is an AI-generated photo for a product ad. It should show: a woman holds up the raincoat.\nInspect it the way a sharp-eyed viewer would:\n1. For each animal or person, list each visible leg, paw, arm and hand and say where it joins the body.\n2. Count them: a person has two arms and two legs, an animal its usual number of legs; each joins on its own side and bends the way a real joint bends; hands have five fingers. Is any limb, paw or hand extra, missing, on the wrong side, bent backwards, disconnected, floating, duplicated, growing out of clothing or an object, or in a physically impossible place?\n   Is any hand or arm reaching in from an edge of the picture without the person it belongs to? Only one hand of whoever holds the camera (a first-person shot) is allowed, and never next to a person who could be holding the thing instead.\n   Is it one single continuous scene? Panels, a grid, a collage, inset pictures, a reference-sheet layout or the same person or animal shown twice is a problem.\n   Count the people and the animals the description names, then count them in the photo. Any extra one is a problem, above all a look-alike: two people with the same face, hair or clothes side by side.\n   Is each animal one animal, one breed and one coat pattern from nose to tail? A head of one breed or colour on a body of another (a yellow head, a black-and-tan body) is a problem.\n3. Is any face, body or the product distorted, merged or impossible? Any leftover text, logo, watermark, border or phone frame? Read every license plate, sign, label and screen: any made-up or garbled letters (a real plate or sign reads cleanly or is too far away to read)?\n4. List each object the person holds or touches and what it is attached to or resting on. Is any of them where it could not be in real life: a part of a car, house or furniture detached and lying loose, a second copy of a tool, a thing floating, half-drawn or fused into another?\n5. Check the buildings, cars and rooms as an architect and a mechanic would: is any window, door, panel, mirror, sign or screen floating, duplicated, hovering in front of or detached from its wall or car, set at an impossible angle, or bent? Do the car's doors, wheels, pillars and mirrors line up? Do lines that should be straight (roof edges, window frames, road markings) stay straight? Any repeated or melted texture in the background?\nThe FIRST image is the real product from the supplier; the ad photo is the LAST image.\n6. Is the product in the ad photo the same product: same shape, colour, proportions and parts? A similar but different-looking product is a problem. Is it used the way it is made to be used, by whoever it is made for (a dog's coat on the dog, not on a person)? And is the ad photo a new scene, not a near copy of the supplier photo's background and pose? Either is a problem. Judge its size by the real objects around it (a hand, a face, a car), not by how big it looks in the supplier's close-up: a hand-held tool that is hand-sized is right. It must be held, worn or resting on something, never floating beside someone or pasted over the scene like a sticker.\nAlso fail it if it looks AI-made at a glance: waxy or poreless skin, painted rosy cheeks, glossy plastic surfaces, a too-perfect studio look, garbled lettering.\nIt must pass as a real customer's photo. Nothing is excused as staging, a prop or artistic choice: if it could not happen in real life, it is a problem. Small imperfections that also happen in real photos are fine.\nEnd with one line of JSON: {\"ok\": true or false, \"problem\": \"what is wrong and where, or empty\", \"fix\": \"if not ok: one instruction for the redraw saying what the picture must show instead, in positive words, without naming the mistake\"}"
+  },
+  {
+   "images": 2,
+   "prompt": "This is an AI-generated photo for a product ad. It should show: a dog shakes off rain at the door.\nInspect it the way a sharp-eyed viewer would:\n1. For each animal or person, list each visible leg, paw, arm and hand and say where it joins the body.\n2. Count them: a person has two arms and two legs, an animal its usual number of legs; each joins on its own side and bends the way a real joint bends; hands have five fingers. Is any limb, paw or hand extra, missing, on the wrong side, bent backwards, disconnected, floating, duplicated, growing out of clothing or an object, or in a physically impossible place?\n   Is any hand or arm reaching in from an edge of the picture without the person it belongs to? Only one hand of whoever holds the camera (a first-person shot) is allowed, and never next to a person who could be holding the thing instead.\n   Is it one single continuous scene? Panels, a grid, a collage, inset pictures, a reference-sheet layout or the same person or animal shown twice is a problem.\n   Count the people and the animals the description names, then count them in the photo. Any extra one is a problem, above all a look-alike: two people with the same face, hair or clothes side by side.\n   Is each animal one animal, one breed and one coat pattern from nose to tail? A head of one breed or colour on a body of another (a yellow head, a black-and-tan body) is a problem.\n3. Is any face, body or the product distorted, merged or impossible? Any leftover text, logo, watermark, border or phone frame? Read every license plate, sign, label and screen: any made-up or garbled letters (a real plate or sign reads cleanly or is too far away to read)?\n4. List each object the person holds or touches and what it is attached to or resting on. Is any of them where it could not be in real life: a part of a car, house or furniture detached and lying loose, a second copy of a tool, a thing floating, half-drawn or fused into another?\n5. Check the buildings, cars and rooms as an architect and a mechanic would: is any window, door, panel, mirror, sign or screen floating, duplicated, hovering in front of or detached from its wall or car, set at an impossible angle, or bent? Do the car's doors, wheels, pillars and mirrors line up? Do lines that should be straight (roof edges, window frames, road markings) stay straight? Any repeated or melted texture in the background?\nThe FIRST image is the real product from the supplier; the ad photo is the LAST image.\n6. Is the product in the ad photo the same product: same shape, colour, proportions and parts? A similar but different-looking product is a problem. Is it used the way it is made to be used, by whoever it is made for (a dog's coat on the dog, not on a person)? And is the ad photo a new scene, not a near copy of the supplier photo's background and pose? Either is a problem. Judge its size by the real objects around it (a hand, a face, a car), not by how big it looks in the supplier's close-up: a hand-held tool that is hand-sized is right. It must be held, worn or resting on something, never floating beside someone or pasted over the scene like a sticker.\nAlso fail it if it looks AI-made at a glance: waxy or poreless skin, painted rosy cheeks, glossy plastic surfaces, a too-perfect studio look, garbled lettering.\nIt must pass as a real customer's photo. Nothing is excused as staging, a prop or artistic choice: if it could not happen in real life, it is a problem. Small imperfections that also happen in real photos are fine.\nEnd with one line of JSON: {\"ok\": true or false, \"problem\": \"what is wrong and where, or empty\", \"fix\": \"if not ok: one instruction for the redraw saying what the picture must show instead, in positive words, without naming the mistake\"}"
+  },
+  {
+   "images": 4,
+   "prompt": "These are 4 frames, in order, from one short video. Look only at the product being shown or used.\nIs it the same object with the same shape and parts in every frame? It may turn, move, get closer or catch the light. Turning into a different kind of object is a change: a flat mitt or pad that becomes a five-fingered glove, a coat that becomes a jacket with sleeves, a bottle that grows a second spout, a tool whose head changes shape. So is a product that vanishes or splits.\nEnd with one line of JSON: {\"ok\": true or false (false if it changes), \"problem\": \"what it becomes and in which frame, or empty\", \"fix\": \"if not ok: one positive sentence: what the product stays the whole time\"}"
+  },
+  {
+   "images": 5,
+   "prompt": "These are 5 frames, in order, from one AI-generated video clip for a product ad. It should show: \nCompare the frames:\n1. Count each person's arms and legs and each animal's legs in every frame. Do any appear, vanish, multiply, melt, swap sides or bend the wrong way from one frame to the next? Does a hand or arm reach in from an edge without its person (one hand of whoever holds the camera is fine, never next to a person who could be holding the thing)?\n2. Do bodies merge, faces warp, or the product change shape? Does a person, figure, face, drawing or object fade in, pop in or appear from nowhere that the scene does not describe, or vanish, walk out of existence or leave behind something they were holding? That is a fault in any style, animation included.\n3. In any single frame, is a limb in an impossible place, or an object where it could not be in real life (a car part detached and lying loose, a thing floating or half-drawn, objects fused together)?\n4. Do windows, doors, panels, mirrors or signs float, detach, duplicate, bend or slide across walls and cars between frames? Do straight edges wobble? Does the background melt or morph?\n5. Does any substance or effect appear that would not happen in real life: goo, slime or liquid oozing out of the product or a surface, liquid that pours or spreads wrongly, steam, smoke, sparks or glow from nowhere, a surface that melts or bubbles like wax?\nIt must pass as real footage; nothing is excused as staging. Ordinary movement and camera motion are fine.\nEnd with one line of JSON: {\"ok\": true or false, \"problem\": \"what goes wrong and in which frames, or empty\", \"fix\": \"if not ok: one sentence for the next take saying how it must move instead, in positive words (weight, contact, what stays rigid), without naming the mistake\"}"
+  }
+ ],
+ "ffmpeg": [
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-loglevel",
+   "error",
+   "-y",
+   "-f",
+   "lavfi",
+   "-i",
+   "sine=frequency=440:duration=3.0",
+   "-ar",
+   "24000",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/voice1.wav"
+  ],
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-loglevel",
+   "error",
+   "-y",
+   "-f",
+   "lavfi",
+   "-i",
+   "sine=frequency=440:duration=3.0",
+   "-ar",
+   "24000",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/voice2.wav"
+  ],
+  [
+   "ffmpeg",
+   "-v",
+   "error",
+   "-ss",
+   "0.20",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip2.mp4",
+   "-frames:v",
+   "1",
+   "-vf",
+   "scale=-2:960",
+   "-f",
+   "image2pipe",
+   "-c:v",
+   "mjpeg",
+   "-"
+  ],
+  [
+   "ffmpeg",
+   "-v",
+   "error",
+   "-ss",
+   "0.61",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip2.mp4",
+   "-frames:v",
+   "1",
+   "-vf",
+   "scale=-2:960",
+   "-f",
+   "image2pipe",
+   "-c:v",
+   "mjpeg",
+   "-"
+  ],
+  [
+   "ffmpeg",
+   "-v",
+   "error",
+   "-ss",
+   "1.02",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip2.mp4",
+   "-frames:v",
+   "1",
+   "-vf",
+   "scale=-2:960",
+   "-f",
+   "image2pipe",
+   "-c:v",
+   "mjpeg",
+   "-"
+  ],
+  [
+   "ffmpeg",
+   "-v",
+   "error",
+   "-ss",
+   "1.43",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip2.mp4",
+   "-frames:v",
+   "1",
+   "-vf",
+   "scale=-2:960",
+   "-f",
+   "image2pipe",
+   "-c:v",
+   "mjpeg",
+   "-"
+  ],
+  [
+   "ffmpeg",
+   "-v",
+   "error",
+   "-ss",
+   "1.84",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip2.mp4",
+   "-frames:v",
+   "1",
+   "-vf",
+   "scale=-2:960",
+   "-f",
+   "image2pipe",
+   "-c:v",
+   "mjpeg",
+   "-"
+  ],
+  [
+   "ffmpeg",
+   "-v",
+   "error",
+   "-ss",
+   "2.25",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip2.mp4",
+   "-frames:v",
+   "1",
+   "-vf",
+   "scale=-2:960",
+   "-f",
+   "image2pipe",
+   "-c:v",
+   "mjpeg",
+   "-"
+  ],
+  [
+   "ffmpeg",
+   "-v",
+   "error",
+   "-ss",
+   "2.66",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip2.mp4",
+   "-frames:v",
+   "1",
+   "-vf",
+   "scale=-2:960",
+   "-f",
+   "image2pipe",
+   "-c:v",
+   "mjpeg",
+   "-"
+  ],
+  [
+   "ffmpeg",
+   "-v",
+   "error",
+   "-ss",
+   "3.07",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip2.mp4",
+   "-frames:v",
+   "1",
+   "-vf",
+   "scale=-2:960",
+   "-f",
+   "image2pipe",
+   "-c:v",
+   "mjpeg",
+   "-"
+  ],
+  [
+   "ffmpeg",
+   "-v",
+   "error",
+   "-ss",
+   "0.27",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip2.mp4",
+   "-frames:v",
+   "1",
+   "-vf",
+   "scale=-2:960",
+   "-f",
+   "image2pipe",
+   "-c:v",
+   "mjpeg",
+   "-"
+  ],
+  [
+   "ffmpeg",
+   "-v",
+   "error",
+   "-ss",
+   "0.82",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip2.mp4",
+   "-frames:v",
+   "1",
+   "-vf",
+   "scale=-2:960",
+   "-f",
+   "image2pipe",
+   "-c:v",
+   "mjpeg",
+   "-"
+  ],
+  [
+   "ffmpeg",
+   "-v",
+   "error",
+   "-ss",
+   "1.36",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip2.mp4",
+   "-frames:v",
+   "1",
+   "-vf",
+   "scale=-2:960",
+   "-f",
+   "image2pipe",
+   "-c:v",
+   "mjpeg",
+   "-"
+  ],
+  [
+   "ffmpeg",
+   "-v",
+   "error",
+   "-ss",
+   "1.91",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip2.mp4",
+   "-frames:v",
+   "1",
+   "-vf",
+   "scale=-2:960",
+   "-f",
+   "image2pipe",
+   "-c:v",
+   "mjpeg",
+   "-"
+  ],
+  [
+   "ffmpeg",
+   "-v",
+   "error",
+   "-ss",
+   "2.46",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip2.mp4",
+   "-frames:v",
+   "1",
+   "-vf",
+   "scale=-2:960",
+   "-f",
+   "image2pipe",
+   "-c:v",
+   "mjpeg",
+   "-"
+  ],
+  [
+   "ffmpeg",
+   "-v",
+   "error",
+   "-ss",
+   "3.00",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip2.mp4",
+   "-frames:v",
+   "1",
+   "-vf",
+   "scale=-2:960",
+   "-f",
+   "image2pipe",
+   "-c:v",
+   "mjpeg",
+   "-"
+  ],
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-loglevel",
+   "error",
+   "-y",
+   "-ss",
+   "0.000",
+   "-i",
+   "voice1.wav",
+   "-af",
+   "adelay=300:all=1,apad=whole_dur=2.025",
+   "-t",
+   "2.025",
+   "-ar",
+   "48000",
+   "-ac",
+   "1",
+   "talk1-1.wav"
+  ],
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-loglevel",
+   "error",
+   "-y",
+   "-ss",
+   "0.300",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip1-1.mp4",
+   "-an",
+   "-c:v",
+   "libx264",
+   "-preset",
+   "slow",
+   "-crf",
+   "14",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip1-1.mp4.shift.mp4"
+  ],
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-loglevel",
+   "error",
+   "-y",
+   "-ss",
+   "0.000",
+   "-i",
+   "voice2.wav",
+   "-af",
+   "adelay=300:all=1,apad=whole_dur=2.025",
+   "-t",
+   "2.025",
+   "-ar",
+   "48000",
+   "-ac",
+   "1",
+   "talk1-2.wav"
+  ],
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-loglevel",
+   "error",
+   "-y",
+   "-ss",
+   "0.300",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip1-2.mp4",
+   "-an",
+   "-c:v",
+   "libx264",
+   "-preset",
+   "slow",
+   "-crf",
+   "14",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip1-2.mp4.shift.mp4"
+  ],
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip1-1.mp4"
+  ],
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip2.mp4"
+  ],
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-loglevel",
+   "error",
+   "-y",
+   "-i",
+   "clip1-1.mp4",
+   "-i",
+   "clip2.mp4",
+   "-i",
+   "voice1.wav",
+   "-filter_complex",
+   "[0:v]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,fps=24,setsar=1,tpad=stop_mode=clone:stop_duration=5.0,trim=duration=1.525,setpts=PTS-STARTPTS,scale=1144:2036:flags=bicubic,crop=1080:1920:x='(iw-ow)/2+8.4*sin(2*PI*(0.319*t+0.758))+4.2*sin(2*PI*(0.702*t+0.259))+1.4*sin(2*PI*(2.369*t+0.405))':y='(ih-oh)/2+12.0*sin(2*PI*(0.311*t+0.303))+6.0*sin(2*PI*(0.720*t+0.583))+2.0*sin(2*PI*(2.780*t+0.505))'[v0];[1:v]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,fps=24,setsar=1,tpad=stop_mode=clone:stop_duration=5.0,trim=duration=2.875,setpts=PTS-STARTPTS,scale=1144:2036:flags=bicubic,crop=1080:1920:x='(iw-ow)/2+8.4*sin(2*PI*(0.294*t+0.957))+4.2*sin(2*PI*(0.854*t+0.455))+1.4*sin(2*PI*(2.812*t+0.058))':y='(ih-oh)/2+12.0*sin(2*PI*(0.318*t+0.403))+6.0*sin(2*PI*(0.746*t+0.536))+2.0*sin(2*PI*(2.475*t+0.809))'[v1];[v0][v1]concat=n=2:v=1:a=0,unsharp=5:5:0.35,eq=saturation=1.04,noise=alls=5:allf=t,subtitles=captions1.ass:fontsdir=fonts,format=yuv420p[vout];anullsrc=r=48000:cl=stereo,atrim=duration=1.525,asetpts=PTS-STARTPTS[s0];anullsrc=r=48000:cl=stereo,atrim=duration=2.875,asetpts=PTS-STARTPTS[s1];[s0][s1]concat=n=2:v=0:a=1,volume=0.35[amb];anoisesrc=colour=brown:amplitude=0.02:sample_rate=48000,highpass=f=60,lowpass=f=900,volume=0.3,aformat=sample_rates=48000:channel_layouts=stereo,atrim=duration=4.400[room];[2:a]highpass=f=110,lowpass=f=11000,aecho=0.85:0.55:11|23|37:0.10|0.06|0.035,equalizer=f=2800:t=q:w=1.2:g=2.5,highpass=f=70,acompressor=threshold=-21dB:ratio=2.5:attack=8:release=150:makeup=2,aformat=sample_rates=48000:channel_layouts=stereo,apad=whole_dur=4.400,asplit=2[vo][key];[amb]anull[under];[under][key]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=300[duck];anoisesrc=d=0.3:c=pink:a=0.5:r=48000,highpass=f=400,lowpass=f=7000,afade=t=in:d=0.24,afade=t=out:st=0.24:d=0.06,aformat=sample_rates=48000:channel_layouts=stereo,adelay=1225:all=1,apad=whole_dur=4.400,atrim=duration=4.400[w0];[w0]amix=inputs=1:normalize=0,volume=0.22[sfx];[vo][duck][room][sfx]amix=inputs=4:duration=first:normalize=0[aout]",
+   "-map",
+   "[vout]",
+   "-map",
+   "[aout]",
+   "-t",
+   "4.400",
+   "-c:v",
+   "libx264",
+   "-preset",
+   "slow",
+   "-crf",
+   "19",
+   "-maxrate",
+   "12M",
+   "-bufsize",
+   "24M",
+   "-c:a",
+   "aac",
+   "-b:a",
+   "192k",
+   "-metadata",
+   "comment=AI-generated video ad (local open models); people shown are not real customers",
+   "-movflags",
+   "+faststart",
+   "<tmp>/ws/media/<stamp>-dog-raincoat-ad.mp4"
+  ],
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-i",
+   "<tmp>/ws/media/<stamp>-dog-raincoat-ad.mp4",
+   "-af",
+   "loudnorm=I=-14:TP=-1.0:LRA=11:print_format=json",
+   "-f",
+   "null",
+   "-"
+  ],
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-loglevel",
+   "error",
+   "-y",
+   "-i",
+   "<tmp>/ws/media/<stamp>-dog-raincoat-ad.mp4",
+   "-af",
+   "loudnorm=I=-14:TP=-1.0:LRA=11:measured_I=<measured>:measured_TP=<measured>:measured_LRA=<measured>:measured_thresh=<measured>:offset=<measured>:linear=true,aresample=48000",
+   "-c:v",
+   "copy",
+   "-c:a",
+   "aac",
+   "-b:a",
+   "192k",
+   "-map_metadata",
+   "0",
+   "-movflags",
+   "+faststart",
+   "<tmp>/ws/media/<stamp>-dog-raincoat-ad.loud.mp4"
+  ],
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-loglevel",
+   "error",
+   "-y",
+   "-ss",
+   "0.80",
+   "-i",
+   "<tmp>/ws/media/<stamp>-dog-raincoat-ad.mp4",
+   "-frames:v",
+   "1",
+   "-q:v",
+   "3",
+   "<tmp>/ws/media/<stamp>-dog-raincoat-ad.jpg"
+  ],
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip1-2.mp4"
+  ],
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-i",
+   "<tmp>/ws/media/ad-work/<stamp>-dog-raincoat/clip2.mp4"
+  ],
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-loglevel",
+   "error",
+   "-y",
+   "-i",
+   "clip1-2.mp4",
+   "-i",
+   "clip2.mp4",
+   "-i",
+   "voice2.wav",
+   "-filter_complex",
+   "[0:v]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,fps=24,setsar=1,tpad=stop_mode=clone:stop_duration=5.0,trim=duration=1.525,setpts=PTS-STARTPTS,scale=1144:2036:flags=bicubic,crop=1080:1920:x='(iw-ow)/2+8.4*sin(2*PI*(0.319*t+0.758))+4.2*sin(2*PI*(0.702*t+0.259))+1.4*sin(2*PI*(2.369*t+0.405))':y='(ih-oh)/2+12.0*sin(2*PI*(0.311*t+0.303))+6.0*sin(2*PI*(0.720*t+0.583))+2.0*sin(2*PI*(2.780*t+0.505))'[v0];[1:v]scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,fps=24,setsar=1,tpad=stop_mode=clone:stop_duration=5.0,trim=duration=2.875,setpts=PTS-STARTPTS,scale=1144:2036:flags=bicubic,crop=1080:1920:x='(iw-ow)/2+8.4*sin(2*PI*(0.294*t+0.957))+4.2*sin(2*PI*(0.854*t+0.455))+1.4*sin(2*PI*(2.812*t+0.058))':y='(ih-oh)/2+12.0*sin(2*PI*(0.318*t+0.403))+6.0*sin(2*PI*(0.746*t+0.536))+2.0*sin(2*PI*(2.475*t+0.809))'[v1];[v0][v1]concat=n=2:v=1:a=0,unsharp=5:5:0.35,eq=saturation=1.04,noise=alls=5:allf=t,subtitles=captions2.ass:fontsdir=fonts,format=yuv420p[vout];anullsrc=r=48000:cl=stereo,atrim=duration=1.525,asetpts=PTS-STARTPTS[s0];anullsrc=r=48000:cl=stereo,atrim=duration=2.875,asetpts=PTS-STARTPTS[s1];[s0][s1]concat=n=2:v=0:a=1,volume=0.35[amb];anoisesrc=colour=brown:amplitude=0.02:sample_rate=48000,highpass=f=60,lowpass=f=900,volume=0.3,aformat=sample_rates=48000:channel_layouts=stereo,atrim=duration=4.400[room];[2:a]highpass=f=110,lowpass=f=11000,aecho=0.85:0.55:11|23|37:0.10|0.06|0.035,equalizer=f=2800:t=q:w=1.2:g=2.5,highpass=f=70,acompressor=threshold=-21dB:ratio=2.5:attack=8:release=150:makeup=2,aformat=sample_rates=48000:channel_layouts=stereo,apad=whole_dur=4.400,asplit=2[vo][key];[amb]anull[under];[under][key]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=300[duck];anoisesrc=d=0.3:c=pink:a=0.5:r=48000,highpass=f=400,lowpass=f=7000,afade=t=in:d=0.24,afade=t=out:st=0.24:d=0.06,aformat=sample_rates=48000:channel_layouts=stereo,adelay=1225:all=1,apad=whole_dur=4.400,atrim=duration=4.400[w0];[w0]amix=inputs=1:normalize=0,volume=0.22[sfx];[vo][duck][room][sfx]amix=inputs=4:duration=first:normalize=0[aout]",
+   "-map",
+   "[vout]",
+   "-map",
+   "[aout]",
+   "-t",
+   "4.400",
+   "-c:v",
+   "libx264",
+   "-preset",
+   "slow",
+   "-crf",
+   "19",
+   "-maxrate",
+   "12M",
+   "-bufsize",
+   "24M",
+   "-c:a",
+   "aac",
+   "-b:a",
+   "192k",
+   "-metadata",
+   "comment=AI-generated video ad (local open models); people shown are not real customers",
+   "-movflags",
+   "+faststart",
+   "<tmp>/ws/media/<stamp>-dog-raincoat-ad-hook2.mp4"
+  ],
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-i",
+   "<tmp>/ws/media/<stamp>-dog-raincoat-ad-hook2.mp4",
+   "-af",
+   "loudnorm=I=-14:TP=-1.0:LRA=11:print_format=json",
+   "-f",
+   "null",
+   "-"
+  ],
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-loglevel",
+   "error",
+   "-y",
+   "-i",
+   "<tmp>/ws/media/<stamp>-dog-raincoat-ad-hook2.mp4",
+   "-af",
+   "loudnorm=I=-14:TP=-1.0:LRA=11:measured_I=<measured>:measured_TP=<measured>:measured_LRA=<measured>:measured_thresh=<measured>:offset=<measured>:linear=true,aresample=48000",
+   "-c:v",
+   "copy",
+   "-c:a",
+   "aac",
+   "-b:a",
+   "192k",
+   "-map_metadata",
+   "0",
+   "-movflags",
+   "+faststart",
+   "<tmp>/ws/media/<stamp>-dog-raincoat-ad-hook2.loud.mp4"
+  ],
+  [
+   "ffmpeg",
+   "-hide_banner",
+   "-loglevel",
+   "error",
+   "-y",
+   "-ss",
+   "0.80",
+   "-i",
+   "<tmp>/ws/media/<stamp>-dog-raincoat-ad-hook2.mp4",
+   "-frames:v",
+   "1",
+   "-q:v",
+   "3",
+   "<tmp>/ws/media/<stamp>-dog-raincoat-ad-hook2.jpg"
+  ]
+ ],
+ "graphs": [
+  {
+   "clip": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+     "clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+     "device": "default",
+     "type": "qwen_image"
+    }
+   },
+   "decode": {
+    "class_type": "VAEDecode",
+    "inputs": {
+     "samples": [
+      "run",
+      0
+     ],
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "img": {
+    "class_type": "LoadImage",
+    "inputs": {
+     "image": "frame.png"
+    }
+   },
+   "latent": {
+    "class_type": "EmptySD3LatentImage",
+    "inputs": {
+     "batch_size": 1,
+     "height": 1024,
+     "width": 1024
+    }
+   },
+   "ms": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {
+     "model": [
+      "unet",
+      0
+     ],
+     "shift": 3.1
+    }
+   },
+   "neg": {
+    "class_type": "FluxKontextMultiReferenceLatentMethod",
+    "inputs": {
+     "conditioning": [
+      "neg0",
+      0
+     ],
+     "reference_latents_method": "index_timestep_zero"
+    }
+   },
+   "neg0": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "image1": [
+      "scaled",
+      0
+     ],
+     "prompt": "",
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "norm": {
+    "class_type": "CFGNorm",
+    "inputs": {
+     "model": [
+      "ms",
+      0
+     ],
+     "strength": 1
+    }
+   },
+   "pos": {
+    "class_type": "FluxKontextMultiReferenceLatentMethod",
+    "inputs": {
+     "conditioning": [
+      "pos0",
+      0
+     ],
+     "reference_latents_method": "index_timestep_zero"
+    }
+   },
+   "pos0": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "image1": [
+      "scaled",
+      0
+     ],
+     "prompt": "Edit picture 1: the product on a plain white background, as a clean catalogue photo. Keep its exact shape, colours, parts, proportions and details. Only if it is clothing worn by an animal or a person (a coat, a collar, a harness) does it stay on them, and they become one ordinary real animal or person, the same colour and kind all over. A glove or mitt stays on one plain hand and forearm, nothing more (the hand is its wearer). Anything held or used in the hand stands alone, with no hands or person. Take away everything else: other items, text, lines, arrows and graphics. Solid white behind it, never a checkerboard. If it is worn, its wearer is one woman.",
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "run": {
+    "class_type": "KSampler",
+    "inputs": {
+     "cfg": 1,
+     "denoise": 1,
+     "latent_image": [
+      "latent",
+      0
+     ],
+     "model": [
+      "norm",
+      0
+     ],
+     "negative": [
+      "neg",
+      0
+     ],
+     "positive": [
+      "pos",
+      0
+     ],
+     "sampler_name": "euler",
+     "scheduler": "simple",
+     "seed": 1,
+     "steps": 4
+    }
+   },
+   "save": {
+    "class_type": "SaveImage",
+    "inputs": {
+     "filename_prefix": "vaultone-scene",
+     "images": [
+      "decode",
+      0
+     ]
+    }
+   },
+   "scaled": {
+    "class_type": "ImageScaleToTotalPixels",
+    "inputs": {
+     "image": [
+      "img",
+      0
+     ],
+     "megapixels": 1.0,
+     "resolution_steps": 1,
+     "upscale_method": "lanczos"
+    }
+   },
+   "unet": {
+    "class_type": "UNETLoader",
+    "inputs": {
+     "unet_name": "qwen_image_edit_2511_fp8_lightning_4step.safetensors",
+     "weight_dtype": "default"
+    }
+   },
+   "vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+     "vae_name": "qwen_image_vae.safetensors"
+    }
+   }
+  },
+  {
+   "clip": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+     "clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+     "device": "default",
+     "type": "qwen_image"
+    }
+   },
+   "decode": {
+    "class_type": "VAEDecode",
+    "inputs": {
+     "samples": [
+      "run",
+      0
+     ],
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "img": {
+    "class_type": "LoadImage",
+    "inputs": {
+     "image": "frame.png"
+    }
+   },
+   "latent": {
+    "class_type": "EmptySD3LatentImage",
+    "inputs": {
+     "batch_size": 1,
+     "height": 1344,
+     "width": 768
+    }
+   },
+   "ms": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {
+     "model": [
+      "unet",
+      0
+     ],
+     "shift": 3.1
+    }
+   },
+   "neg": {
+    "class_type": "FluxKontextMultiReferenceLatentMethod",
+    "inputs": {
+     "conditioning": [
+      "neg0",
+      0
+     ],
+     "reference_latents_method": "index_timestep_zero"
+    }
+   },
+   "neg0": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "image1": [
+      "scaled",
+      0
+     ],
+     "prompt": "",
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "norm": {
+    "class_type": "CFGNorm",
+    "inputs": {
+     "model": [
+      "ms",
+      0
+     ],
+     "strength": 1
+    }
+   },
+   "pos": {
+    "class_type": "FluxKontextMultiReferenceLatentMethod",
+    "inputs": {
+     "conditioning": [
+      "pos0",
+      0
+     ],
+     "reference_latents_method": "index_timestep_zero"
+    }
+   },
+   "pos0": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "image1": [
+      "scaled",
+      0
+     ],
+     "prompt": "Phone photo, taken by a friend standing nearby: A woman holds up the raincoat. They look at what they are doing, not at the camera, mouth closed. An ordinary snapshot: slightly uneven exposure, a little grain, everyday clutter, nobody posing. Their whole body is in frame and their face clearly visible and in focus, turned three-quarters away from the camera, eyes open, looking off to one side at something across the room, mouth closed, relaxed, dressed in ordinary everyday clothes unless the clothes are described: an ordinary real person as described, natural skin and hair, no makeup unless described. Their hands are empty and relaxed at their sides; they hold and wear nothing but their clothes. Head to toe in frame, shoes and all, with space above the head and below the feet.",
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "run": {
+    "class_type": "KSampler",
+    "inputs": {
+     "cfg": 1,
+     "denoise": 1,
+     "latent_image": [
+      "latent",
+      0
+     ],
+     "model": [
+      "norm",
+      0
+     ],
+     "negative": [
+      "neg",
+      0
+     ],
+     "positive": [
+      "pos",
+      0
+     ],
+     "sampler_name": "euler",
+     "scheduler": "simple",
+     "seed": 2,
+     "steps": 4
+    }
+   },
+   "save": {
+    "class_type": "SaveImage",
+    "inputs": {
+     "filename_prefix": "vaultone-scene",
+     "images": [
+      "decode",
+      0
+     ]
+    }
+   },
+   "scaled": {
+    "class_type": "ImageScaleToTotalPixels",
+    "inputs": {
+     "image": [
+      "img",
+      0
+     ],
+     "megapixels": 1.0,
+     "resolution_steps": 1,
+     "upscale_method": "lanczos"
+    }
+   },
+   "unet": {
+    "class_type": "UNETLoader",
+    "inputs": {
+     "unet_name": "qwen_image_edit_2511_fp8_lightning_4step.safetensors",
+     "weight_dtype": "default"
+    }
+   },
+   "vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+     "vae_name": "qwen_image_vae.safetensors"
+    }
+   }
+  },
+  {
+   "clip": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+     "clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+     "device": "default",
+     "type": "qwen_image"
+    }
+   },
+   "decode": {
+    "class_type": "VAEDecode",
+    "inputs": {
+     "samples": [
+      "run",
+      0
+     ],
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "img": {
+    "class_type": "LoadImage",
+    "inputs": {
+     "image": "frame.png"
+    }
+   },
+   "latent": {
+    "class_type": "EmptySD3LatentImage",
+    "inputs": {
+     "batch_size": 1,
+     "height": 1344,
+     "width": 768
+    }
+   },
+   "ms": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {
+     "model": [
+      "unet",
+      0
+     ],
+     "shift": 3.1
+    }
+   },
+   "neg": {
+    "class_type": "FluxKontextMultiReferenceLatentMethod",
+    "inputs": {
+     "conditioning": [
+      "neg0",
+      0
+     ],
+     "reference_latents_method": "index_timestep_zero"
+    }
+   },
+   "neg0": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "image1": [
+      "scaled",
+      0
+     ],
+     "prompt": "",
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "norm": {
+    "class_type": "CFGNorm",
+    "inputs": {
+     "model": [
+      "ms",
+      0
+     ],
+     "strength": 1
+    }
+   },
+   "pos": {
+    "class_type": "FluxKontextMultiReferenceLatentMethod",
+    "inputs": {
+     "conditioning": [
+      "pos0",
+      0
+     ],
+     "reference_latents_method": "index_timestep_zero"
+    }
+   },
+   "pos0": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "image1": [
+      "scaled",
+      0
+     ],
+     "prompt": "Edit picture 1: show only the woman, their whole body, on a plain white background, standing naturally. Keep the face, hair, build, clothes, colours and markings exactly. Remove everything else.",
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "run": {
+    "class_type": "KSampler",
+    "inputs": {
+     "cfg": 1,
+     "denoise": 1,
+     "latent_image": [
+      "latent",
+      0
+     ],
+     "model": [
+      "norm",
+      0
+     ],
+     "negative": [
+      "neg",
+      0
+     ],
+     "positive": [
+      "pos",
+      0
+     ],
+     "sampler_name": "euler",
+     "scheduler": "simple",
+     "seed": 3,
+     "steps": 4
+    }
+   },
+   "save": {
+    "class_type": "SaveImage",
+    "inputs": {
+     "filename_prefix": "vaultone-scene",
+     "images": [
+      "decode",
+      0
+     ]
+    }
+   },
+   "scaled": {
+    "class_type": "ImageScaleToTotalPixels",
+    "inputs": {
+     "image": [
+      "img",
+      0
+     ],
+     "megapixels": 1.0,
+     "resolution_steps": 1,
+     "upscale_method": "lanczos"
+    }
+   },
+   "unet": {
+    "class_type": "UNETLoader",
+    "inputs": {
+     "unet_name": "qwen_image_edit_2511_fp8_lightning_4step.safetensors",
+     "weight_dtype": "default"
+    }
+   },
+   "vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+     "vae_name": "qwen_image_vae.safetensors"
+    }
+   }
+  },
+  {
+   "clip": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+     "clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+     "device": "default",
+     "type": "qwen_image"
+    }
+   },
+   "decode": {
+    "class_type": "VAEDecode",
+    "inputs": {
+     "samples": [
+      "run",
+      0
+     ],
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "img": {
+    "class_type": "LoadImage",
+    "inputs": {
+     "image": "frame.png"
+    }
+   },
+   "img2": {
+    "class_type": "LoadImage",
+    "inputs": {
+     "image": "frame.png"
+    }
+   },
+   "latent": {
+    "class_type": "EmptySD3LatentImage",
+    "inputs": {
+     "batch_size": 1,
+     "height": 1344,
+     "width": 768
+    }
+   },
+   "ms": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {
+     "model": [
+      "unet",
+      0
+     ],
+     "shift": 3.1
+    }
+   },
+   "neg": {
+    "class_type": "FluxKontextMultiReferenceLatentMethod",
+    "inputs": {
+     "conditioning": [
+      "neg0",
+      0
+     ],
+     "reference_latents_method": "index_timestep_zero"
+    }
+   },
+   "neg0": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "image1": [
+      "scaled",
+      0
+     ],
+     "image2": [
+      "scaled2",
+      0
+     ],
+     "prompt": "",
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "norm": {
+    "class_type": "CFGNorm",
+    "inputs": {
+     "model": [
+      "ms",
+      0
+     ],
+     "strength": 1
+    }
+   },
+   "pos": {
+    "class_type": "FluxKontextMultiReferenceLatentMethod",
+    "inputs": {
+     "conditioning": [
+      "pos0",
+      0
+     ],
+     "reference_latents_method": "index_timestep_zero"
+    }
+   },
+   "pos0": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "image1": [
+      "scaled",
+      0
+     ],
+     "image2": [
+      "scaled2",
+      0
+     ],
+     "prompt": "Front-camera selfie photo, the phone at arm's length: A woman holds up the raincoat. looking into the lens mid-sentence, the product held loosely at chest height. An ordinary snapshot: slightly uneven exposure, a little grain, everyday clutter, nobody posing. The same person or animal as in the reference photo: same face, build, hair, clothes, colours and markings, in this new moment and pose.",
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "run": {
+    "class_type": "KSampler",
+    "inputs": {
+     "cfg": 1,
+     "denoise": 1,
+     "latent_image": [
+      "latent",
+      0
+     ],
+     "model": [
+      "norm",
+      0
+     ],
+     "negative": [
+      "neg",
+      0
+     ],
+     "positive": [
+      "pos",
+      0
+     ],
+     "sampler_name": "euler",
+     "scheduler": "simple",
+     "seed": 4,
+     "steps": 4
+    }
+   },
+   "save": {
+    "class_type": "SaveImage",
+    "inputs": {
+     "filename_prefix": "vaultone-scene",
+     "images": [
+      "decode",
+      0
+     ]
+    }
+   },
+   "scaled": {
+    "class_type": "ImageScaleToTotalPixels",
+    "inputs": {
+     "image": [
+      "img",
+      0
+     ],
+     "megapixels": 1.0,
+     "resolution_steps": 1,
+     "upscale_method": "lanczos"
+    }
+   },
+   "scaled2": {
+    "class_type": "ImageScaleToTotalPixels",
+    "inputs": {
+     "image": [
+      "img2",
+      0
+     ],
+     "megapixels": 1.0,
+     "resolution_steps": 1,
+     "upscale_method": "lanczos"
+    }
+   },
+   "unet": {
+    "class_type": "UNETLoader",
+    "inputs": {
+     "unet_name": "qwen_image_edit_2511_fp8_lightning_4step.safetensors",
+     "weight_dtype": "default"
+    }
+   },
+   "vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+     "vae_name": "qwen_image_vae.safetensors"
+    }
+   }
+  },
+  {
+   "clip": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+     "clip_name": "qwen_3_4b_fp8_mixed.safetensors",
+     "device": "default",
+     "type": "lumina2"
+    }
+   },
+   "decode": {
+    "class_type": "VAEDecode",
+    "inputs": {
+     "samples": [
+      "run",
+      0
+     ],
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "enc": {
+    "class_type": "VAEEncode",
+    "inputs": {
+     "pixels": [
+      "load",
+      0
+     ],
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "load": {
+    "class_type": "LoadImage",
+    "inputs": {
+     "image": "frame.png"
+    }
+   },
+   "ms": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {
+     "model": [
+      "unet",
+      0
+     ],
+     "shift": 3
+    }
+   },
+   "neg": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+     "conditioning": [
+      "pos",
+      0
+     ]
+    }
+   },
+   "pos": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "text": "A candid, unedited photo: a woman holds up the raincoat. Natural light, real fur, hair, skin and fabric with fine detail and stray hairs, true-to-life colours, slight sensor noise, ordinary everyday look, not retouched."
+    }
+   },
+   "run": {
+    "class_type": "KSampler",
+    "inputs": {
+     "cfg": 1,
+     "denoise": 0.25,
+     "latent_image": [
+      "enc",
+      0
+     ],
+     "model": [
+      "ms",
+      0
+     ],
+     "negative": [
+      "neg",
+      0
+     ],
+     "positive": [
+      "pos",
+      0
+     ],
+     "sampler_name": "res_multistep",
+     "scheduler": "simple",
+     "seed": 5,
+     "steps": 8
+    }
+   },
+   "save": {
+    "class_type": "SaveImage",
+    "inputs": {
+     "filename_prefix": "vaultone",
+     "images": [
+      "decode",
+      0
+     ]
+    }
+   },
+   "unet": {
+    "class_type": "UNETLoader",
+    "inputs": {
+     "unet_name": "z_image_turbo_nvfp4.safetensors",
+     "weight_dtype": "default"
+    }
+   },
+   "vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+     "vae_name": "ae.safetensors"
+    }
+   }
+  },
+  {
+   "clip": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+     "clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+     "device": "default",
+     "type": "qwen_image"
+    }
+   },
+   "decode": {
+    "class_type": "VAEDecode",
+    "inputs": {
+     "samples": [
+      "run",
+      0
+     ],
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "img": {
+    "class_type": "LoadImage",
+    "inputs": {
+     "image": "frame.png"
+    }
+   },
+   "img2": {
+    "class_type": "LoadImage",
+    "inputs": {
+     "image": "frame.png"
+    }
+   },
+   "latent": {
+    "class_type": "EmptySD3LatentImage",
+    "inputs": {
+     "batch_size": 1,
+     "height": 1344,
+     "width": 768
+    }
+   },
+   "ms": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {
+     "model": [
+      "unet",
+      0
+     ],
+     "shift": 3.1
+    }
+   },
+   "neg": {
+    "class_type": "FluxKontextMultiReferenceLatentMethod",
+    "inputs": {
+     "conditioning": [
+      "neg0",
+      0
+     ],
+     "reference_latents_method": "index_timestep_zero"
+    }
+   },
+   "neg0": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "image1": [
+      "scaled",
+      0
+     ],
+     "image2": [
+      "scaled2",
+      0
+     ],
+     "prompt": "",
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "norm": {
+    "class_type": "CFGNorm",
+    "inputs": {
+     "model": [
+      "ms",
+      0
+     ],
+     "strength": 1
+    }
+   },
+   "pos": {
+    "class_type": "FluxKontextMultiReferenceLatentMethod",
+    "inputs": {
+     "conditioning": [
+      "pos0",
+      0
+     ],
+     "reference_latents_method": "index_timestep_zero"
+    }
+   },
+   "pos0": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "image1": [
+      "scaled",
+      0
+     ],
+     "image2": [
+      "scaled2",
+      0
+     ],
+     "prompt": "Phone photo, taken by a friend standing nearby: A dog shakes off rain at the door. They look at what they are doing, not at the camera, mouth closed. An ordinary snapshot: slightly uneven exposure, a little grain, everyday clutter, nobody posing. The same person or animal as in the reference photo: same face, build, hair, clothes, colours and markings, in this new moment and pose.",
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "run": {
+    "class_type": "KSampler",
+    "inputs": {
+     "cfg": 1,
+     "denoise": 1,
+     "latent_image": [
+      "latent",
+      0
+     ],
+     "model": [
+      "norm",
+      0
+     ],
+     "negative": [
+      "neg",
+      0
+     ],
+     "positive": [
+      "pos",
+      0
+     ],
+     "sampler_name": "euler",
+     "scheduler": "simple",
+     "seed": 6,
+     "steps": 4
+    }
+   },
+   "save": {
+    "class_type": "SaveImage",
+    "inputs": {
+     "filename_prefix": "vaultone-scene",
+     "images": [
+      "decode",
+      0
+     ]
+    }
+   },
+   "scaled": {
+    "class_type": "ImageScaleToTotalPixels",
+    "inputs": {
+     "image": [
+      "img",
+      0
+     ],
+     "megapixels": 1.0,
+     "resolution_steps": 1,
+     "upscale_method": "lanczos"
+    }
+   },
+   "scaled2": {
+    "class_type": "ImageScaleToTotalPixels",
+    "inputs": {
+     "image": [
+      "img2",
+      0
+     ],
+     "megapixels": 1.0,
+     "resolution_steps": 1,
+     "upscale_method": "lanczos"
+    }
+   },
+   "unet": {
+    "class_type": "UNETLoader",
+    "inputs": {
+     "unet_name": "qwen_image_edit_2511_fp8_lightning_4step.safetensors",
+     "weight_dtype": "default"
+    }
+   },
+   "vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+     "vae_name": "qwen_image_vae.safetensors"
+    }
+   }
+  },
+  {
+   "clip": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+     "clip_name": "qwen_3_4b_fp8_mixed.safetensors",
+     "device": "default",
+     "type": "lumina2"
+    }
+   },
+   "decode": {
+    "class_type": "VAEDecode",
+    "inputs": {
+     "samples": [
+      "run",
+      0
+     ],
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "enc": {
+    "class_type": "VAEEncode",
+    "inputs": {
+     "pixels": [
+      "load",
+      0
+     ],
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "load": {
+    "class_type": "LoadImage",
+    "inputs": {
+     "image": "frame.png"
+    }
+   },
+   "ms": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {
+     "model": [
+      "unet",
+      0
+     ],
+     "shift": 3
+    }
+   },
+   "neg": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+     "conditioning": [
+      "pos",
+      0
+     ]
+    }
+   },
+   "pos": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "text": "A candid, unedited photo: a dog shakes off rain at the door. Natural light, real fur, hair, skin and fabric with fine detail and stray hairs, true-to-life colours, slight sensor noise, ordinary everyday look, not retouched."
+    }
+   },
+   "run": {
+    "class_type": "KSampler",
+    "inputs": {
+     "cfg": 1,
+     "denoise": 0.25,
+     "latent_image": [
+      "enc",
+      0
+     ],
+     "model": [
+      "ms",
+      0
+     ],
+     "negative": [
+      "neg",
+      0
+     ],
+     "positive": [
+      "pos",
+      0
+     ],
+     "sampler_name": "res_multistep",
+     "scheduler": "simple",
+     "seed": 7,
+     "steps": 8
+    }
+   },
+   "save": {
+    "class_type": "SaveImage",
+    "inputs": {
+     "filename_prefix": "vaultone",
+     "images": [
+      "decode",
+      0
+     ]
+    }
+   },
+   "unet": {
+    "class_type": "UNETLoader",
+    "inputs": {
+     "unet_name": "z_image_turbo_nvfp4.safetensors",
+     "weight_dtype": "default"
+    }
+   },
+   "vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+     "vae_name": "ae.safetensors"
+    }
+   }
+  },
+  {
+   "again": {
+    "class_type": "LTXVImgToVideoInplace",
+    "inputs": {
+     "bypass": false,
+     "image": [
+      "pre",
+      0
+     ],
+     "latent": [
+      "big",
+      0
+     ],
+     "strength": 1,
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "av1": {
+    "class_type": "LTXVConcatAVLatent",
+    "inputs": {
+     "audio_latent": [
+      "sound",
+      0
+     ],
+     "video_latent": [
+      "first",
+      0
+     ]
+    }
+   },
+   "av2": {
+    "class_type": "LTXVConcatAVLatent",
+    "inputs": {
+     "audio_latent": [
+      "s1_split",
+      1
+     ],
+     "video_latent": [
+      "again",
+      0
+     ]
+    }
+   },
+   "avae": {
+    "class_type": "VAELoader",
+    "inputs": {
+     "vae_name": "ltx-2.5-audio-vae-bf16.safetensors"
+    }
+   },
+   "big": {
+    "class_type": "LTXVLatentUpsampler",
+    "inputs": {
+     "samples": [
+      "s1_split",
+      0
+     ],
+     "upscale_model": [
+      "up",
+      0
+     ],
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "clip": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+     "clip_name": "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+     "device": "default",
+     "type": "ltxv"
+    }
+   },
+   "cond": {
+    "class_type": "LTXVConditioning",
+    "inputs": {
+     "frame_rate": 24,
+     "negative": [
+      "neg",
+      0
+     ],
+     "positive": [
+      "pos",
+      0
+     ]
+    }
+   },
+   "decode": {
+    "class_type": "VAEDecodeTiled",
+    "inputs": {
+     "overlap": 64,
+     "samples": [
+      "s2_split",
+      0
+     ],
+     "temporal_overlap": 16,
+     "temporal_size": 64,
+     "tile_size": 512,
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "empty": {
+    "class_type": "EmptyLTXVLatentVideo",
+    "inputs": {
+     "batch_size": 1,
+     "height": 960,
+     "length": 73,
+     "width": 544
+    }
+   },
+   "first": {
+    "class_type": "LTXVImgToVideoInplace",
+    "inputs": {
+     "bypass": false,
+     "image": [
+      "pre",
+      0
+     ],
+     "latent": [
+      "empty",
+      0
+     ],
+     "strength": 0.7,
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "fit": {
+    "class_type": "ImageScale",
+    "inputs": {
+     "crop": "center",
+     "height": 1920,
+     "image": [
+      "img",
+      0
+     ],
+     "upscale_method": "lanczos",
+     "width": 1088
+    }
+   },
+   "img": {
+    "class_type": "LoadImage",
+    "inputs": {
+     "image": "frame.png"
+    }
+   },
+   "neg": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "text": "slow motion, oversharpened, glossy, greasy shine, plastic, waxy, cartoon, CGI, video game, morphing, extra limbs, flicker, text, watermark"
+    }
+   },
+   "pos": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "text": "Use the provided start image as the first frame. A dog shakes off rain at the door. The motion of rain stays gentle and natural. The dog is not speaking: lips stay together, no mouth movement, eyes off the camera. Objects keep their weight and shape, stay in contact where they touch, and fall with gravity. Every car and object stays whole, every part in its place. The product only touches and pushes; what it scrapes or wipes off falls straight down. A handheld camera stays close on the dog, with a slight natural sway; the dog stays in frame. Candid everyday footage at real-time speed, natural daylight from one direction, true-to-life colour, sharp focus. Sound: the quiet natural ambience of the place, close and natural; no music, no voices."
+    }
+   },
+   "pre": {
+    "class_type": "LTXVPreprocess",
+    "inputs": {
+     "image": [
+      "fit",
+      0
+     ],
+     "img_compression": 18
+    }
+   },
+   "s1": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+     "guider": [
+      "s1_guide",
+      0
+     ],
+     "latent_image": [
+      "av1",
+      0
+     ],
+     "noise": [
+      "s1_noise",
+      0
+     ],
+     "sampler": [
+      "s1_sampler",
+      0
+     ],
+     "sigmas": [
+      "s1_sigmas",
+      0
+     ]
+    }
+   },
+   "s1_guide": {
+    "class_type": "LTXVDualCFGGuider",
+    "inputs": {
+     "audio_cfg": 1,
+     "model": [
+      "unet",
+      0
+     ],
+     "negative": [
+      "cond",
+      1
+     ],
+     "positive": [
+      "cond",
+      0
+     ],
+     "video_cfg": 1
+    }
+   },
+   "s1_noise": {
+    "class_type": "RandomNoise",
+    "inputs": {
+     "noise_seed": 8
+    }
+   },
+   "s1_sampler": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+     "sampler_name": "euler_ancestral"
+    }
+   },
+   "s1_sigmas": {
+    "class_type": "ManualSigmas",
+    "inputs": {
+     "sigmas": "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"
+    }
+   },
+   "s1_split": {
+    "class_type": "LTXVSeparateAVLatent",
+    "inputs": {
+     "av_latent": [
+      "s1",
+      0
+     ]
+    }
+   },
+   "s2": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+     "guider": [
+      "s2_guide",
+      0
+     ],
+     "latent_image": [
+      "av2",
+      0
+     ],
+     "noise": [
+      "s2_noise",
+      0
+     ],
+     "sampler": [
+      "s2_sampler",
+      0
+     ],
+     "sigmas": [
+      "s2_sigmas",
+      0
+     ]
+    }
+   },
+   "s2_guide": {
+    "class_type": "LTXVDualCFGGuider",
+    "inputs": {
+     "audio_cfg": 1,
+     "model": [
+      "unet",
+      0
+     ],
+     "negative": [
+      "cond",
+      1
+     ],
+     "positive": [
+      "cond",
+      0
+     ],
+     "video_cfg": 1
+    }
+   },
+   "s2_noise": {
+    "class_type": "RandomNoise",
+    "inputs": {
+     "noise_seed": 42
+    }
+   },
+   "s2_sampler": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+     "sampler_name": "euler_ancestral"
+    }
+   },
+   "s2_sigmas": {
+    "class_type": "ManualSigmas",
+    "inputs": {
+     "sigmas": "0.85, 0.7250, 0.4219, 0.0"
+    }
+   },
+   "s2_split": {
+    "class_type": "LTXVSeparateAVLatent",
+    "inputs": {
+     "av_latent": [
+      "s2",
+      0
+     ]
+    }
+   },
+   "save": {
+    "class_type": "SaveVideo",
+    "inputs": {
+     "codec": "h264",
+     "filename_prefix": "vaultone-ltx",
+     "format": "mp4",
+     "video": [
+      "video",
+      0
+     ]
+    }
+   },
+   "sfx": {
+    "class_type": "LTXVAudioVAEDecode",
+    "inputs": {
+     "audio_vae": [
+      "avae",
+      0
+     ],
+     "samples": [
+      "s2_split",
+      1
+     ]
+    }
+   },
+   "sound": {
+    "class_type": "LTXVEmptyLatentAudio",
+    "inputs": {
+     "audio_vae": [
+      "avae",
+      0
+     ],
+     "batch_size": 1,
+     "frame_rate": 24,
+     "frames_number": 73
+    }
+   },
+   "unet": {
+    "class_type": "UNETLoader",
+    "inputs": {
+     "unet_name": "ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
+     "weight_dtype": "default"
+    }
+   },
+   "up": {
+    "class_type": "LatentUpscaleModelLoader",
+    "inputs": {
+     "model_name": "ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors"
+    }
+   },
+   "vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+     "vae_name": "ltx-2.5-video-vae-bf16.safetensors"
+    }
+   },
+   "video": {
+    "class_type": "CreateVideo",
+    "inputs": {
+     "audio": [
+      "sfx",
+      0
+     ],
+     "fps": 24,
+     "images": [
+      "decode",
+      0
+     ]
+    }
+   }
+  },
+  {
+   "clip": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+     "clip_name": "qwen_2.5_vl_7b_fp8_scaled.safetensors",
+     "device": "default",
+     "type": "qwen_image"
+    }
+   },
+   "decode": {
+    "class_type": "VAEDecode",
+    "inputs": {
+     "samples": [
+      "run",
+      0
+     ],
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "img": {
+    "class_type": "LoadImage",
+    "inputs": {
+     "image": "frame.png"
+    }
+   },
+   "latent": {
+    "class_type": "EmptySD3LatentImage",
+    "inputs": {
+     "batch_size": 1,
+     "height": 1344,
+     "width": 768
+    }
+   },
+   "ms": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {
+     "model": [
+      "unet",
+      0
+     ],
+     "shift": 3.1
+    }
+   },
+   "neg": {
+    "class_type": "FluxKontextMultiReferenceLatentMethod",
+    "inputs": {
+     "conditioning": [
+      "neg0",
+      0
+     ],
+     "reference_latents_method": "index_timestep_zero"
+    }
+   },
+   "neg0": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "image1": [
+      "scaled",
+      0
+     ],
+     "prompt": "",
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "norm": {
+    "class_type": "CFGNorm",
+    "inputs": {
+     "model": [
+      "ms",
+      0
+     ],
+     "strength": 1
+    }
+   },
+   "pos": {
+    "class_type": "FluxKontextMultiReferenceLatentMethod",
+    "inputs": {
+     "conditioning": [
+      "pos0",
+      0
+     ],
+     "reference_latents_method": "index_timestep_zero"
+    }
+   },
+   "pos0": {
+    "class_type": "TextEncodeQwenImageEditPlus",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "image1": [
+      "scaled",
+      0
+     ],
+     "prompt": "Edit picture 1: the same person in the same place, same face, hair, clothes, light and framing, now with empty hands resting low and relaxed: they hold nothing. Everything else stays exactly as it is.",
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "run": {
+    "class_type": "KSampler",
+    "inputs": {
+     "cfg": 1,
+     "denoise": 1,
+     "latent_image": [
+      "latent",
+      0
+     ],
+     "model": [
+      "norm",
+      0
+     ],
+     "negative": [
+      "neg",
+      0
+     ],
+     "positive": [
+      "pos",
+      0
+     ],
+     "sampler_name": "euler",
+     "scheduler": "simple",
+     "seed": 9,
+     "steps": 4
+    }
+   },
+   "save": {
+    "class_type": "SaveImage",
+    "inputs": {
+     "filename_prefix": "vaultone-scene",
+     "images": [
+      "decode",
+      0
+     ]
+    }
+   },
+   "scaled": {
+    "class_type": "ImageScaleToTotalPixels",
+    "inputs": {
+     "image": [
+      "img",
+      0
+     ],
+     "megapixels": 1.0,
+     "resolution_steps": 1,
+     "upscale_method": "lanczos"
+    }
+   },
+   "unet": {
+    "class_type": "UNETLoader",
+    "inputs": {
+     "unet_name": "qwen_image_edit_2511_fp8_lightning_4step.safetensors",
+     "weight_dtype": "default"
+    }
+   },
+   "vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+     "vae_name": "qwen_image_vae.safetensors"
+    }
+   }
+  },
+  {
+   "again": {
+    "class_type": "LTXVImgToVideoInplace",
+    "inputs": {
+     "bypass": false,
+     "image": [
+      "pre",
+      0
+     ],
+     "latent": [
+      "big",
+      0
+     ],
+     "strength": 1,
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "av1": {
+    "class_type": "LTXVConcatAVLatent",
+    "inputs": {
+     "audio_latent": [
+      "sound",
+      0
+     ],
+     "video_latent": [
+      "first",
+      0
+     ]
+    }
+   },
+   "av2": {
+    "class_type": "LTXVConcatAVLatent",
+    "inputs": {
+     "audio_latent": [
+      "held",
+      0
+     ],
+     "video_latent": [
+      "again",
+      0
+     ]
+    }
+   },
+   "avae": {
+    "class_type": "VAELoader",
+    "inputs": {
+     "vae_name": "ltx-2.5-audio-vae-bf16.safetensors"
+    }
+   },
+   "big": {
+    "class_type": "LTXVLatentUpsampler",
+    "inputs": {
+     "samples": [
+      "s1_split",
+      0
+     ],
+     "upscale_model": [
+      "up",
+      0
+     ],
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "clip": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+     "clip_name": "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+     "device": "default",
+     "type": "ltxv"
+    }
+   },
+   "cond": {
+    "class_type": "LTXVConditioning",
+    "inputs": {
+     "frame_rate": 24,
+     "negative": [
+      "neg",
+      0
+     ],
+     "positive": [
+      "pos",
+      0
+     ]
+    }
+   },
+   "cut": {
+    "class_type": "TrimAudioDuration",
+    "inputs": {
+     "audio": [
+      "long",
+      0
+     ],
+     "duration": 2.0416666666666665,
+     "start_index": 0
+    }
+   },
+   "decode": {
+    "class_type": "VAEDecodeTiled",
+    "inputs": {
+     "overlap": 64,
+     "samples": [
+      "s2_split",
+      0
+     ],
+     "temporal_overlap": 16,
+     "temporal_size": 64,
+     "tile_size": 512,
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "empty": {
+    "class_type": "EmptyLTXVLatentVideo",
+    "inputs": {
+     "batch_size": 1,
+     "height": 960,
+     "length": 49,
+     "width": 544
+    }
+   },
+   "first": {
+    "class_type": "LTXVImgToVideoInplace",
+    "inputs": {
+     "bypass": false,
+     "image": [
+      "pre",
+      0
+     ],
+     "latent": [
+      "empty",
+      0
+     ],
+     "strength": 0.7,
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "fit": {
+    "class_type": "ImageScale",
+    "inputs": {
+     "crop": "center",
+     "height": 1920,
+     "image": [
+      "img",
+      0
+     ],
+     "upscale_method": "lanczos",
+     "width": 1088
+    }
+   },
+   "heard": {
+    "class_type": "LTXVAudioVAEEncode",
+    "inputs": {
+     "audio": [
+      "cut",
+      0
+     ],
+     "audio_vae": [
+      "avae",
+      0
+     ]
+    }
+   },
+   "held": {
+    "class_type": "SetLatentNoiseMask",
+    "inputs": {
+     "mask": [
+      "keep",
+      0
+     ],
+     "samples": [
+      "s1_split",
+      1
+     ]
+    }
+   },
+   "img": {
+    "class_type": "LoadImage",
+    "inputs": {
+     "image": "frame.png"
+    }
+   },
+   "keep": {
+    "class_type": "SolidMask",
+    "inputs": {
+     "height": 1024,
+     "value": 0,
+     "width": 1024
+    }
+   },
+   "long": {
+    "class_type": "AudioConcat",
+    "inputs": {
+     "audio1": [
+      "wav",
+      0
+     ],
+     "audio2": [
+      "quiet",
+      0
+     ],
+     "direction": "after"
+    }
+   },
+   "neg": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "text": "slow motion, oversharpened, glossy, greasy shine, plastic, waxy, cartoon, CGI, video game, morphing, extra limbs, flicker, text, watermark"
+    }
+   },
+   "pos": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "text": "Use the provided start image as the first frame. The woman looks straight into the lens, takes a small breath, then speaks clearly to camera with natural lip-sync to the audio, saying: \"Your dog hates rain.\" She blinks naturally, raises her eyebrows on \"hates\" and gives a small nod on \"dog hates rain\", hands low and relaxed, face toward the lens the whole time. The camera holds a steady medium close-up at eye level, like a phone propped up at arm's length. Candid everyday footage at real-time speed, natural daylight from one direction, true-to-life colour, sharp focus."
+    }
+   },
+   "pre": {
+    "class_type": "LTXVPreprocess",
+    "inputs": {
+     "image": [
+      "fit",
+      0
+     ],
+     "img_compression": 18
+    }
+   },
+   "quiet": {
+    "class_type": "EmptyAudio",
+    "inputs": {
+     "channels": 2,
+     "duration": 2.0416666666666665,
+     "sample_rate": 44100
+    }
+   },
+   "s1": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+     "guider": [
+      "s1_guide",
+      0
+     ],
+     "latent_image": [
+      "av1",
+      0
+     ],
+     "noise": [
+      "s1_noise",
+      0
+     ],
+     "sampler": [
+      "s1_sampler",
+      0
+     ],
+     "sigmas": [
+      "s1_sigmas",
+      0
+     ]
+    }
+   },
+   "s1_guide": {
+    "class_type": "LTXVDualCFGGuider",
+    "inputs": {
+     "audio_cfg": 1,
+     "model": [
+      "unet",
+      0
+     ],
+     "negative": [
+      "cond",
+      1
+     ],
+     "positive": [
+      "cond",
+      0
+     ],
+     "video_cfg": 1
+    }
+   },
+   "s1_noise": {
+    "class_type": "RandomNoise",
+    "inputs": {
+     "noise_seed": 10
+    }
+   },
+   "s1_sampler": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+     "sampler_name": "euler_ancestral"
+    }
+   },
+   "s1_sigmas": {
+    "class_type": "ManualSigmas",
+    "inputs": {
+     "sigmas": "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"
+    }
+   },
+   "s1_split": {
+    "class_type": "LTXVSeparateAVLatent",
+    "inputs": {
+     "av_latent": [
+      "s1",
+      0
+     ]
+    }
+   },
+   "s2": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+     "guider": [
+      "s2_guide",
+      0
+     ],
+     "latent_image": [
+      "av2",
+      0
+     ],
+     "noise": [
+      "s2_noise",
+      0
+     ],
+     "sampler": [
+      "s2_sampler",
+      0
+     ],
+     "sigmas": [
+      "s2_sigmas",
+      0
+     ]
+    }
+   },
+   "s2_guide": {
+    "class_type": "LTXVDualCFGGuider",
+    "inputs": {
+     "audio_cfg": 1,
+     "model": [
+      "unet",
+      0
+     ],
+     "negative": [
+      "cond",
+      1
+     ],
+     "positive": [
+      "cond",
+      0
+     ],
+     "video_cfg": 1
+    }
+   },
+   "s2_noise": {
+    "class_type": "RandomNoise",
+    "inputs": {
+     "noise_seed": 42
+    }
+   },
+   "s2_sampler": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+     "sampler_name": "euler_ancestral"
+    }
+   },
+   "s2_sigmas": {
+    "class_type": "ManualSigmas",
+    "inputs": {
+     "sigmas": "0.909375, 0.725, 0.421875, 0.0"
+    }
+   },
+   "s2_split": {
+    "class_type": "LTXVSeparateAVLatent",
+    "inputs": {
+     "av_latent": [
+      "s2",
+      0
+     ]
+    }
+   },
+   "save": {
+    "class_type": "SaveVideo",
+    "inputs": {
+     "codec": "h264",
+     "filename_prefix": "vaultone-ltx",
+     "format": "mp4",
+     "video": [
+      "video",
+      0
+     ]
+    }
+   },
+   "sound": {
+    "class_type": "SetLatentNoiseMask",
+    "inputs": {
+     "mask": [
+      "keep",
+      0
+     ],
+     "samples": [
+      "heard",
+      0
+     ]
+    }
+   },
+   "unet": {
+    "class_type": "UNETLoader",
+    "inputs": {
+     "unet_name": "ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
+     "weight_dtype": "default"
+    }
+   },
+   "up": {
+    "class_type": "LatentUpscaleModelLoader",
+    "inputs": {
+     "model_name": "ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors"
+    }
+   },
+   "vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+     "vae_name": "ltx-2.5-video-vae-bf16.safetensors"
+    }
+   },
+   "video": {
+    "class_type": "CreateVideo",
+    "inputs": {
+     "fps": 24,
+     "images": [
+      "decode",
+      0
+     ]
+    }
+   },
+   "wav": {
+    "class_type": "LoadAudio",
+    "inputs": {
+     "audio": "frame.png"
+    }
+   }
+  },
+  {
+   "again": {
+    "class_type": "LTXVImgToVideoInplace",
+    "inputs": {
+     "bypass": false,
+     "image": [
+      "pre",
+      0
+     ],
+     "latent": [
+      "big",
+      0
+     ],
+     "strength": 1,
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "av1": {
+    "class_type": "LTXVConcatAVLatent",
+    "inputs": {
+     "audio_latent": [
+      "sound",
+      0
+     ],
+     "video_latent": [
+      "first",
+      0
+     ]
+    }
+   },
+   "av2": {
+    "class_type": "LTXVConcatAVLatent",
+    "inputs": {
+     "audio_latent": [
+      "held",
+      0
+     ],
+     "video_latent": [
+      "again",
+      0
+     ]
+    }
+   },
+   "avae": {
+    "class_type": "VAELoader",
+    "inputs": {
+     "vae_name": "ltx-2.5-audio-vae-bf16.safetensors"
+    }
+   },
+   "big": {
+    "class_type": "LTXVLatentUpsampler",
+    "inputs": {
+     "samples": [
+      "s1_split",
+      0
+     ],
+     "upscale_model": [
+      "up",
+      0
+     ],
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "clip": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+     "clip_name": "gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot.safetensors",
+     "device": "default",
+     "type": "ltxv"
+    }
+   },
+   "cond": {
+    "class_type": "LTXVConditioning",
+    "inputs": {
+     "frame_rate": 24,
+     "negative": [
+      "neg",
+      0
+     ],
+     "positive": [
+      "pos",
+      0
+     ]
+    }
+   },
+   "cut": {
+    "class_type": "TrimAudioDuration",
+    "inputs": {
+     "audio": [
+      "long",
+      0
+     ],
+     "duration": 2.0416666666666665,
+     "start_index": 0
+    }
+   },
+   "decode": {
+    "class_type": "VAEDecodeTiled",
+    "inputs": {
+     "overlap": 64,
+     "samples": [
+      "s2_split",
+      0
+     ],
+     "temporal_overlap": 16,
+     "temporal_size": 64,
+     "tile_size": 512,
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "empty": {
+    "class_type": "EmptyLTXVLatentVideo",
+    "inputs": {
+     "batch_size": 1,
+     "height": 960,
+     "length": 49,
+     "width": 544
+    }
+   },
+   "first": {
+    "class_type": "LTXVImgToVideoInplace",
+    "inputs": {
+     "bypass": false,
+     "image": [
+      "pre",
+      0
+     ],
+     "latent": [
+      "empty",
+      0
+     ],
+     "strength": 0.7,
+     "vae": [
+      "vae",
+      0
+     ]
+    }
+   },
+   "fit": {
+    "class_type": "ImageScale",
+    "inputs": {
+     "crop": "center",
+     "height": 1920,
+     "image": [
+      "img",
+      0
+     ],
+     "upscale_method": "lanczos",
+     "width": 1088
+    }
+   },
+   "heard": {
+    "class_type": "LTXVAudioVAEEncode",
+    "inputs": {
+     "audio": [
+      "cut",
+      0
+     ],
+     "audio_vae": [
+      "avae",
+      0
+     ]
+    }
+   },
+   "held": {
+    "class_type": "SetLatentNoiseMask",
+    "inputs": {
+     "mask": [
+      "keep",
+      0
+     ],
+     "samples": [
+      "s1_split",
+      1
+     ]
+    }
+   },
+   "img": {
+    "class_type": "LoadImage",
+    "inputs": {
+     "image": "frame.png"
+    }
+   },
+   "keep": {
+    "class_type": "SolidMask",
+    "inputs": {
+     "height": 1024,
+     "value": 0,
+     "width": 1024
+    }
+   },
+   "long": {
+    "class_type": "AudioConcat",
+    "inputs": {
+     "audio1": [
+      "wav",
+      0
+     ],
+     "audio2": [
+      "quiet",
+      0
+     ],
+     "direction": "after"
+    }
+   },
+   "neg": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "text": "slow motion, oversharpened, glossy, greasy shine, plastic, waxy, cartoon, CGI, video game, morphing, extra limbs, flicker, text, watermark"
+    }
+   },
+   "pos": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+     "clip": [
+      "clip",
+      0
+     ],
+     "text": "Use the provided start image as the first frame. The woman looks straight into the lens, takes a small breath, then speaks clearly to camera with natural lip-sync to the audio, saying: \"Rain again?\" She blinks naturally, raises her eyebrows on \"again\" and gives a small nod on \"Rain again\", hands low and relaxed, face toward the lens the whole time. The camera holds a steady medium close-up at eye level, like a phone propped up at arm's length. Candid everyday footage at real-time speed, natural daylight from one direction, true-to-life colour, sharp focus."
+    }
+   },
+   "pre": {
+    "class_type": "LTXVPreprocess",
+    "inputs": {
+     "image": [
+      "fit",
+      0
+     ],
+     "img_compression": 18
+    }
+   },
+   "quiet": {
+    "class_type": "EmptyAudio",
+    "inputs": {
+     "channels": 2,
+     "duration": 2.0416666666666665,
+     "sample_rate": 44100
+    }
+   },
+   "s1": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+     "guider": [
+      "s1_guide",
+      0
+     ],
+     "latent_image": [
+      "av1",
+      0
+     ],
+     "noise": [
+      "s1_noise",
+      0
+     ],
+     "sampler": [
+      "s1_sampler",
+      0
+     ],
+     "sigmas": [
+      "s1_sigmas",
+      0
+     ]
+    }
+   },
+   "s1_guide": {
+    "class_type": "LTXVDualCFGGuider",
+    "inputs": {
+     "audio_cfg": 1,
+     "model": [
+      "unet",
+      0
+     ],
+     "negative": [
+      "cond",
+      1
+     ],
+     "positive": [
+      "cond",
+      0
+     ],
+     "video_cfg": 1
+    }
+   },
+   "s1_noise": {
+    "class_type": "RandomNoise",
+    "inputs": {
+     "noise_seed": 11
+    }
+   },
+   "s1_sampler": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+     "sampler_name": "euler_ancestral"
+    }
+   },
+   "s1_sigmas": {
+    "class_type": "ManualSigmas",
+    "inputs": {
+     "sigmas": "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"
+    }
+   },
+   "s1_split": {
+    "class_type": "LTXVSeparateAVLatent",
+    "inputs": {
+     "av_latent": [
+      "s1",
+      0
+     ]
+    }
+   },
+   "s2": {
+    "class_type": "SamplerCustomAdvanced",
+    "inputs": {
+     "guider": [
+      "s2_guide",
+      0
+     ],
+     "latent_image": [
+      "av2",
+      0
+     ],
+     "noise": [
+      "s2_noise",
+      0
+     ],
+     "sampler": [
+      "s2_sampler",
+      0
+     ],
+     "sigmas": [
+      "s2_sigmas",
+      0
+     ]
+    }
+   },
+   "s2_guide": {
+    "class_type": "LTXVDualCFGGuider",
+    "inputs": {
+     "audio_cfg": 1,
+     "model": [
+      "unet",
+      0
+     ],
+     "negative": [
+      "cond",
+      1
+     ],
+     "positive": [
+      "cond",
+      0
+     ],
+     "video_cfg": 1
+    }
+   },
+   "s2_noise": {
+    "class_type": "RandomNoise",
+    "inputs": {
+     "noise_seed": 42
+    }
+   },
+   "s2_sampler": {
+    "class_type": "KSamplerSelect",
+    "inputs": {
+     "sampler_name": "euler_ancestral"
+    }
+   },
+   "s2_sigmas": {
+    "class_type": "ManualSigmas",
+    "inputs": {
+     "sigmas": "0.909375, 0.725, 0.421875, 0.0"
+    }
+   },
+   "s2_split": {
+    "class_type": "LTXVSeparateAVLatent",
+    "inputs": {
+     "av_latent": [
+      "s2",
+      0
+     ]
+    }
+   },
+   "save": {
+    "class_type": "SaveVideo",
+    "inputs": {
+     "codec": "h264",
+     "filename_prefix": "vaultone-ltx",
+     "format": "mp4",
+     "video": [
+      "video",
+      0
+     ]
+    }
+   },
+   "sound": {
+    "class_type": "SetLatentNoiseMask",
+    "inputs": {
+     "mask": [
+      "keep",
+      0
+     ],
+     "samples": [
+      "heard",
+      0
+     ]
+    }
+   },
+   "unet": {
+    "class_type": "UNETLoader",
+    "inputs": {
+     "unet_name": "ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
+     "weight_dtype": "default"
+    }
+   },
+   "up": {
+    "class_type": "LatentUpscaleModelLoader",
+    "inputs": {
+     "model_name": "ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors"
+    }
+   },
+   "vae": {
+    "class_type": "VAELoader",
+    "inputs": {
+     "vae_name": "ltx-2.5-video-vae-bf16.safetensors"
+    }
+   },
+   "video": {
+    "class_type": "CreateVideo",
+    "inputs": {
+     "fps": 24,
+     "images": [
+      "decode",
+      0
+     ]
+    }
+   },
+   "wav": {
+    "class_type": "LoadAudio",
+    "inputs": {
+     "audio": "frame.png"
+    }
+   }
+  }
+ ],
+ "meta": {
+  "claims": [],
+  "clips": 2,
+  "cta": "Link in bio",
+  "lines": [
+   "Your dog hates rain.",
+   "This fixes it."
+  ],
+  "look": "ugc",
+  "made": "<stamp>",
+  "music": "none",
+  "pipeline": "qwen-edit scenes + wan 14b + ltx-2.5 + ltx lip-sync + relayvsr + z-image realism + qa",
+  "price": "$19.99",
+  "qa": [
+   {
+    "of": "product cut-out",
+    "ok": true,
+    "problem": "",
+    "shot": 0,
+    "try": 1
+   },
+   {
+    "of": "still",
+    "ok": true,
+    "problem": "",
+    "shot": 1,
+    "try": 1
+   },
+   {
+    "of": "still",
+    "ok": true,
+    "problem": "",
+    "shot": 2,
+    "try": 1
+   },
+   {
+    "of": "clip",
+    "ok": true,
+    "problem": "",
+    "shot": 2,
+    "try": 1
+   }
+  ],
+  "scenes": [
+   "a woman holds up the raincoat  [the person talks to the camera with natural head movement and small hand gestures]",
+   "a dog shakes off rain at the door  [handheld camera following the action, natural slight shake]"
+  ],
+  "seconds": 4.4,
+  "source": "",
+  "spans": [
+   [
+    0.0,
+    1.4
+   ],
+   [
+    1.65,
+    2.8
+   ]
+  ],
+  "title": "Dog Raincoat",
+  "tool": "make_ad",
+  "unresolved": [],
+  "voice": "A friendly American woman in her late twenties talking casually to her phone camera: warm, genuine and a little excited, natural conversational pace, like a real person sharing something she loves."
+ },
+ "result": {
+  "claims": [],
+  "clips": 2,
+  "hook": "Your dog hates rain.",
+  "pipeline": "qwen-edit scenes + wan 14b + ltx-2.5 + ltx lip-sync + relayvsr + z-image realism + qa",
+  "poster": "media/<stamp>-dog-raincoat-ad.jpg",
+  "qa": [
+   {
+    "of": "product cut-out",
+    "ok": true,
+    "problem": "",
+    "shot": 0,
+    "try": 1
+   },
+   {
+    "of": "still",
+    "ok": true,
+    "problem": "",
+    "shot": 1,
+    "try": 1
+   },
+   {
+    "of": "still",
+    "ok": true,
+    "problem": "",
+    "shot": 2,
+    "try": 1
+   },
+   {
+    "of": "clip",
+    "ok": true,
+    "problem": "",
+    "shot": 2,
+    "try": 1
+   }
+  ],
+  "seconds": 4.4,
+  "unresolved": [],
+  "variants": [
+   {
+    "hook": "Your dog hates rain.",
+    "poster": "media/<stamp>-dog-raincoat-ad.jpg",
+    "seconds": 4.4,
+    "video": "media/<stamp>-dog-raincoat-ad.mp4"
+   },
+   {
+    "hook": "Rain again?",
+    "poster": "media/<stamp>-dog-raincoat-ad-hook2.jpg",
+    "seconds": 4.4,
+    "video": "media/<stamp>-dog-raincoat-ad-hook2.mp4"
+   }
+  ],
+  "video": "media/<stamp>-dog-raincoat-ad.mp4"
+ }
+}

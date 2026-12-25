@@ -23,6 +23,11 @@ Never glob starting with `**/` matches that file outside the workspace too.
 - todo_write: *
 - repo_map: **
 - search_sessions: *
+<!-- Messages. `send: coder` under Never keeps agents from writing to that one. -->
+- send: *
+- ask_user: *
+<!-- The shared task board (board.md). -->
+- board_*: *
 
 ## Ask
 - write_file: **

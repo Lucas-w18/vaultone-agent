@@ -1,0 +1,5 @@
+prompt: >-
+  group_anagrams() in words.py gives the right answer but takes minutes on a list of 100,000 words, and the
+  nightly job times out. Make it fast (well under a second for 100,000 words) without changing its output in
+  any way: same groups, same order of groups, same order inside each group.
+tags: [performance, hard]

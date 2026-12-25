@@ -4,9 +4,9 @@ import base64
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import wave
+from pathlib import Path
 
 from harness.gpu import model_turn
 

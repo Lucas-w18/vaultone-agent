@@ -1,0 +1,115 @@
+"""HTTP contracts across the gateway's route families, using a loopback server."""
+import inspect
+import json
+import re
+from unittest.mock import Mock, call
+
+from harness.gateway.server import GAME_CSP, MAX_BODY, ROUTES, _resolve
+from tests.test_gateway import project, server  # noqa: F401 (fixtures)
+
+
+def test_every_route_is_reachable_and_requires_authentication(server):
+    for (method, pattern), endpoint in ROUTES.items():
+        path = re.sub(r"<([^>]+)>", r"sample-\1", pattern)
+        handler, args = _resolve(method, path)
+        assert handler is endpoint, pattern
+        inspect.signature(handler).bind(server, *args)
+        response = server.req(method, path, headers={"Origin": server.origin})
+        assert response.status == 401, pattern
+        if method == "POST":
+            assert server.authed(method, path, {}, **{"X-CSRF-Token": None}).status == 403, pattern
+
+
+def test_request_checks_precede_dispatch(server):
+    # Even an unknown route must follow the same checks in the same order.
+    for path in ("/api/board", "/missing"):
+        assert server.req("GET", path).status == 401
+        assert server.req("HEAD", path).status == 401
+        assert server.req("POST", path, {}, {"Host": "bad.invalid"}).status == 421
+        assert server.req("POST", path, {}).status == 403
+        assert server.req("POST", path, {}, {"Origin": server.origin}).status == 401
+        assert server.authed("POST", path, **{"X-CSRF-Token": None}).status == 403
+        assert server.authed("POST", path).status == 415
+        assert server.authed("POST", path, []).status == 400
+    assert server.authed("POST", "/missing", {}).status == 404
+    assert server.req("POST", "/login", {"pad": "x" * MAX_BODY}).status == 413
+    assert server.authed("POST", "/logout").status == 200
+    assert server.req("GET", "/login").status == 401
+    assert server.req("POST", "/login/", {}, {"Origin": server.origin}).status == 401
+    assert server.req("POST", "/app.js", {}, {"Origin": server.origin}).status == 401
+    assert server.req("GET", "/app.js", headers={"Host": "bad.invalid"}).status == 421
+
+
+def test_json_routes_call_the_expected_gateway_method(server, monkeypatch):
+    form = {"text": "hi", "approve": "true", "path": "notes.txt"}
+    for path, method, args in [
+        ("/api/agents", "agent_list", ()),
+        ("/api/agents/a%20b/live", "agent_live", ("a b",)),
+        ("/api/agents/a/file?path=notes%2Fone.txt", "agent_file", ("a", "notes/one.txt")),
+        ("/api/digest", "digest", ()),
+        ("/api/messages", "messages", ()),
+        ("/api/board", "board", ()),
+    ]:
+        fn = Mock(return_value={"method": method})
+        monkeypatch.setattr(server.gw, method, fn)
+        assert json.loads(server.authed("GET", path).body) == fn.return_value
+        fn.assert_called_once_with(*args)
+
+    for path, method, args in [
+        ("/api/agents/draft", "draft_agent", ("hi",)),
+        ("/api/agents/a/file", "save_agent_file", ("a", "notes.txt", "hi")),
+        ("/api/agents/a/message", "message_agent", ("a", form)),
+        ("/api/messages/m%201", "answer_message", ("m%201", form)),
+        ("/api/board", "board_add", (form,)),
+        ("/api/board/T2/", "board_reopen", ("T2", form)),
+        ("/api/approvals/42", "resolve", ("42", False)),
+        ("/api/sessions/s/delete", "delete_session", ("s",)),
+    ]:
+        fn = Mock(return_value={"method": method})
+        monkeypatch.setattr(server.gw, method, fn)
+        assert json.loads(server.authed("POST", path, form).body) == fn.return_value
+        fn.assert_called_once_with(*args)
+
+
+def test_session_and_studio_actions(server, monkeypatch):
+    live = object()
+    monkeypatch.setattr(server.gw, "get", Mock(return_value=live))
+    monkeypatch.setattr(server.gw, "describe", Mock(return_value={"session": "s"}))
+    for field in ("mode", "model"):
+        setter = Mock()
+        monkeypatch.setattr(server.gw, "set_" + field, setter)
+        r = server.authed("POST", "/api/sessions/s/" + field, {field: "new"})
+        assert json.loads(r.body) == {"session": "s"}
+        setter.assert_called_once_with(live, "new")
+    form = {"images": ["YQ=="] * 4}
+    send = Mock(return_value={"ok": True})
+    monkeypatch.setattr(server.gw, "send", send)
+    assert server.authed("POST", "/api/sessions/s/send", form).status == 200
+    send.assert_called_once_with(live, "", images=form["images"])
+    for action in ("draft", "make", "make3d", "train", "quick", "posted"):
+        fn = Mock(return_value={"action": action})
+        monkeypatch.setattr(server.gw, "studio_" + action, fn)
+        path = "/api/studio/" + action
+        assert server.authed("POST", path, form).status == 400
+        assert json.loads(server.authed("POST", path, {}).body) == fn.return_value
+        fn.assert_called_once_with({})
+    assert server.authed("POST", "/api/studio/jobs", {}).status == 404
+
+
+def test_media_paths_ranges_and_head(server, monkeypatch, tmp_path):
+    file = tmp_path / "clip.mp4"
+    file.write_bytes(b"123456")
+    media = Mock(return_value=(str(file), "video/mp4"))
+    monkeypatch.setattr(server.gw, "media_file", media)
+    path = "/api/sessions/s/media/media/a%20b.mp4"
+    r = server.authed("HEAD", path)
+    assert r.status == 200 and r.body == b"" and r.getheader("Content-Length") == "6"
+    r = server.authed("GET", path, Range="bytes=1-3")
+    assert r.status == 206 and r.body == b"234" and r.getheader("Content-Range") == "bytes 1-3/6"
+    assert server.authed("GET", "/api/sessions/s/media/a.mp4").status == 404
+    assert media.call_args_list == [call("s", "media/a b.mp4")] * 2
+    monkeypatch.setattr(server.gw, "game_file", media)
+    play = f"/play/g/{server.auth.play_key('g')}/dir/clip.mp4"
+    r = server.req("HEAD", play)
+    assert r.status == 200 and r.getheader("Content-Security-Policy") == GAME_CSP
+    media.assert_called_with("g", "dir/clip.mp4")

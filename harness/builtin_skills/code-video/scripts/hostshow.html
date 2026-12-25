@@ -1,0 +1,92 @@
+<!doctype html><meta charset="utf-8">
+<style>body{margin:0;overflow:hidden;background:#000;font-family:"Nunito","Arial Rounded MT Bold","Segoe UI",Arial,sans-serif;font-weight:900;color:#fff}canvas{display:block}
+.ui{position:absolute;left:4.2vw;right:4.2vw}#bar{top:8.4vh;height:6.2vh;border-radius:2.2vw;background:#141824ee;display:flex;align-items:center;gap:1.3vw;padding:0 2.6vw}
+.slot{width:8.6vw;height:4.4vh;border-radius:1.5vw;display:grid;place-items:center;font-size:4.6vw;background:#2a3040;color:#76809a}.slot.on{background:var(--c);color:#161922}
+#count{margin-left:auto;font-size:4.6vw;color:var(--c)}#card{top:16vh;border-radius:2.6vw;background:#141824f2;border:.7vw solid var(--c);padding:3vw 3.6vw 3.4vw;transform-origin:50% 0}
+#kick{font-size:3.6vw;color:#a8b2c8;font-weight:700}#title{font-size:9vw;line-height:1.05;margin:.8vw 0 1.6vw}#tags{display:flex;gap:1.6vw;flex-wrap:wrap}#tags span{font-size:3.7vw;padding:.7vw 2.4vw;border-radius:9vw;background:#2b3347;color:#e8edf8}#tags span:first-child{background:var(--c);color:#161922}
+#say{top:79vh;text-align:center;font-size:6.4vw;line-height:1.15}#say b{display:inline-block;background:#11141de8;border-radius:2vw;padding:1vw 3vw}#say i{font-style:normal;color:#ffd84d}
+#shade{position:absolute;inset:0;background:radial-gradient(120% 85% at 50% 45%,#0000 55%,#0009)}</style>
+<div id="shade"></div><div id="bar" class="ui"></div><div id="card" class="ui"><div id="kick"></div><div id="title"></div><div id="tags"></div></div><div id="say" class="ui"></div>
+<!-- A show with a low-poly host and a small friend at a desk. The story is data: scripts/toytown.py makes story.js and sound.wav from
+     story.json ("page": "hostshow.html"). A shot: {"say", "look": fox|friend|two|close|wide, "face": smile|wow|think|smug|sad, "do": type|point|
+     wave|shrug|cheer|rest, "friend": sit|hop|dance|hide|sleep, "card": {"n", "kick", "title", "tags", "colour"}, "gold": ["words to colour"]}. All from t alone. -->
+<script src="story.js"></script><script type="importmap">{"imports":{"three":"./three.module.js"}}</script>
+<script type="module">
+import * as T from "three";
+const W=innerWidth,H=innerHeight,R=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});R.setSize(W,H);document.body.prepend(R.domElement);
+R.shadowMap.enabled=true;R.shadowMap.type=T.PCFSoftShadowMap;R.toneMapping=T.ACESFilmicToneMapping;R.toneMappingExposure=1.12;
+const S=new T.Scene(),{sin,cos,PI,abs,max,min}=Math,cl=(x,a=0,b=1)=>min(b,max(a,x)),mix=(a,b,k)=>a+(b-a)*k,back=x=>1+2.7*(x-1)**3+1.7*(x-1)**2,L=STORY.look||{};
+const noise=(x,y,z)=>{const s=sin(x*127.1+y*311.7+z*74.7)*43758.5453;return s-Math.floor(s)-.5};
+// low-poly: every corner moved a little, flat faces, each face coloured by where it is
+function poly(geo,paint,rough=.05,to=S){geo=geo.index?geo.toNonIndexed():geo;const p=geo.attributes.position,c=new Float32Array(p.count*3),k=new T.Color();
+  for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),q=v=>Math.round(v*200)/200;p.setXYZ(i,x+noise(q(x),q(y),q(z))*rough,y+noise(q(y),q(z),q(x))*rough,z+noise(q(z),q(x),q(y))*rough)}
+  for(let i=0;i<p.count;i+=3){const x=(p.getX(i)+p.getX(i+1)+p.getX(i+2))/3,y=(p.getY(i)+p.getY(i+1)+p.getY(i+2))/3,z=(p.getZ(i)+p.getZ(i+1)+p.getZ(i+2))/3;k.set(typeof paint==="function"?paint(x,y,z):paint).multiplyScalar(1+noise(x,y,z)*.12);for(let j=0;j<3;j++)k.toArray(c,(i+j)*3)}
+  geo.setAttribute("color",new T.BufferAttribute(c,3));geo.computeVertexNormals();const m=new T.Mesh(geo,new T.MeshStandardMaterial({vertexColors:true,flatShading:true,roughness:.82}));m.castShadow=m.receiveShadow=true;to.add(m);return m}
+const at=(m,x,y,z)=>(m.position.set(x,y,z),m),grp=(to,x=0,y=0,z=0)=>{const g=new T.Group();g.position.set(x,y,z);to.add(g);return g};
+const box=(w,h,d,c,x,y,z,to=S,r=.012)=>at(poly(new T.BoxGeometry(w,h,d,2,2,2),c,r,to),x,y,z),ico=(r,n,c,to,q=.05)=>poly(new T.IcosahedronGeometry(r,n),c,q,to);
+const flat=(geo,c,to,glow=0)=>{const m=new T.Mesh(geo,new T.MeshStandardMaterial({color:c,roughness:.35,emissive:glow?c:0,emissiveIntensity:glow}));to.add(m);return m};
+// ── the room ──
+const sky=(()=>{const c=document.createElement("canvas");c.width=1024;c.height=1024;const x=c.getContext("2d"),g=x.createLinearGradient(0,0,0,1024);(L.sky||["#27305f","#8a5a8c","#ff9d6b","#ffd39a"]).forEach((k,i,a)=>g.addColorStop(i/(a.length-1),k));x.fillStyle=g;x.fillRect(0,0,1024,1024);x.filter="blur(7px)";
+  for(let r=0;r<3;r++)for(let i=0;i<13;i++){const h=150+abs(noise(i,r,3))*620-r*70,w=70+abs(noise(r,i,1))*80,X=i*85-30;x.fillStyle=["#6a5a86cc","#4c4672dd","#2f3058ee"][r];x.fillRect(X,1024-h,w,h);for(let k=0;k<26;k++)if(noise(k,i,r)>.12){x.fillStyle="#ffdf8fcc";x.fillRect(X+8+(k%4)*w/5,1024-h+14+Math.floor(k/4)*34,w/9,12)}}
+  const t=new T.CanvasTexture(c);t.colorSpace=T.SRGBColorSpace;return t})();
+const win=new T.Mesh(new T.PlaneGeometry(5.4,5.4),new T.MeshBasicMaterial({map:sky,toneMapped:false}));win.position.set(0,2.1,-3.1);S.add(win);
+for(const x of[-1.15,1.25])box(.09,5,.1,"#17141c",x,2.1,-2.6);box(6,.1,.12,"#17141c",0,2.75,-2.6);box(6,.14,.3,"#3a2b36",0,.52,-2.5);box(7,1.4,.2,L.wall||"#54404f",0,-.2,-2.6);
+box(4.6,.16,1.5,L.desk||"#8a5237",0,-.08,.28);box(4.6,1.6,.1,"#5d3526",0,-.95,.98);
+const shelf=grp(S,1.72,1.5,-2.2);box(1.3,.06,.35,"#4a2d22",0,0,0,shelf);["#d9574a","#3d6fb5","#f0b440","#4c9a74","#efe3cf"].forEach((c,i)=>{const b=box(.1,.36+(i%3)*.05,.24,c,-.42+i*.125,.22,0,shelf);b.rotation.z=i==4?-.2:0});
+const plant=grp(S,-1.62,0,-.15);poly(new T.CylinderGeometry(.17,.13,.26,7),"#d98a5b",.01,plant).position.y=.13;for(let i=0;i<9;i++){const l=poly(new T.ConeGeometry(.055,.55,4),"#3f8f5e",.02,plant);l.position.set(cos(i*2.4)*.1,.46+(i%3)*.06,sin(i*2.4)*.1);l.rotation.set(sin(i*2.4)*.55,0,-cos(i*2.4)*.55)}
+// ── the host: a fox in a hoodie ──
+const F=L.fox||{fur:"#e8763a",light:"#fbe6cf",dark:"#4b2a22",hood:"#2e6f73"},fox=grp(S,-.42,0,-.42),chest=grp(fox);
+poly(new T.CylinderGeometry(.24,.36,.72,9,3),F.hood,.035,chest).position.y=.24;const hood=poly(new T.TorusGeometry(.215,.085,6,11),F.hood,.03,chest);hood.position.set(0,.6,-.02);hood.rotation.x=PI/2-.2;
+for(const s of[-1,1])at(poly(new T.CylinderGeometry(.009,.009,.2,4),"#f4ead8",.002,chest),s*.07,.47,.285);
+const neck=grp(chest,0,.66,0),head=grp(neck,0,.32,0);
+const skull=ico(.4,2,(x,y,z)=>z>.12&&(y<-.02&&abs(x)<.3-y*.1||abs(x)>.13&&y<.0)?F.light:F.fur,head,.035);skull.scale.set(1.04,.9,.9);
+const snout=grp(head,0,-.1,.3);const sn=poly(new T.ConeGeometry(.17,.34,7),(x,y)=>F.light,.018,snout);sn.rotation.x=PI/2;sn.position.z=.12;const nose=ico(.052,1,F.dark,snout,.008);nose.position.set(0,.025,.295);
+for(const s of[-1,1]){const e=grp(head,s*.24,.3,-.02);const o=poly(new T.ConeGeometry(.145,.4,5),(x,y)=>y>.09?F.dark:F.fur,.02,e);const n=poly(new T.ConeGeometry(.085,.27,4),F.light,.01,e);n.position.set(0,-.02,.062);e.rotation.z=-s*.3;head["ear"+s]=e}
+function eyes(to,x,y,z,r,brow){const out=[];for(const s of[-1,1]){const g=grp(to,s*x,y,z),w=flat(new T.SphereGeometry(r,18,14),"#ffffff",g);w.scale.z=.55;const p=grp(g,0,0,r*.42),i=flat(new T.SphereGeometry(r*.56,16,12),"#2a1a18",p);i.scale.z=.5;at(flat(new T.SphereGeometry(r*.17,8,6),"#ffffff",p,1),r*.18,r*.2,r*.27);const b=brow?box(r*2,r*.42,r*.4,brow,0,r*1.75,r*.1,g,.004):null;out.push({g,p,b,s})}return out}
+const fe=eyes(head,.155,.06,.315,.074,F.dark),mouth=grp(snout,0,-.085,.17),hole=flat(new T.SphereGeometry(.07,14,10),"#5b1f22",mouth);hole.scale.set(1,.1,.6);const tongue=flat(new T.SphereGeometry(.04,10,8),"#e2707a",mouth);tongue.scale.set(1,.4,.7);
+const jaw=poly(new T.ConeGeometry(.115,.24,6),F.light,.01,snout);jaw.rotation.x=PI/2+.1;jaw.position.set(0,-.115,.07);
+const arm=s=>{const a=grp(chest,s*.3,.46,.02),u=poly(new T.CylinderGeometry(.085,.075,.36,7),F.hood,.015,a);u.position.y=-.17;const e=grp(a,0,-.34,0),l=poly(new T.CylinderGeometry(.075,.07,.3,7),F.hood,.015,e);l.position.y=-.14;const h=ico(.085,1,F.dark,e,.015);h.position.y=-.32;return{a,e,s}},aL=arm(-1),aR=arm(1);
+const tail=grp(fox,-.33,.02,-.26);[[0,.1,.13],[-.1,.3,.17],[-.13,.54,.18],[-.06,.76,.12]].forEach(([x,y,r],i)=>{const m=ico(r,1,i==3?F.light:F.fur,tail,.03);m.position.set(x,y,0);m.scale.y=1.25});
+const lap=grp(S,-.4,0,.42);box(.62,.03,.4,"#23262f",0,.02,0,lap,.004);const lid=grp(lap,0,.03,.19);const ll=box(.62,.42,.025,"#2d313c",0,.2,0,lid,.004);lid.rotation.x=.22;const logo=flat(new T.CircleGeometry(.05,6),F.fur,lid,.6);logo.position.set(0,.21,.016);
+// ── the friend: a small mossy pebble ──
+const P=L.friend||{body:"#6fb7a8",moss:"#7fae4f",cheek:"#ffb3a1"},pal=grp(S,.72,0,.16),pb=grp(pal);const stone=ico(.34,2,(x,y,z)=>y>.17+noise(x,z,1)*.1?P.moss:P.body,pb,.05);stone.scale.set(1.12,.9,.96);stone.position.y=.36;
+const pe=eyes(pb,.12,.42,.3,.058,null),pm=grp(pb,0,.31,.335),ph=flat(new T.SphereGeometry(.036,12,8),"#4a2430",pm);for(const s of[-1,1]){const c=flat(new T.CircleGeometry(.042,7),P.cheek,pb);c.position.set(s*.215,.34,.285);c.rotation.y=s*.5;const f=ico(.075,1,P.body,pal,.015);f.position.set(s*.14,.06,.06);const h=grp(pb,s*.36,.36,.04);const q=ico(.07,1,P.body,h,.015);q.position.x=s*.05;q.scale.x=1.5;pb["h"+s]=h}
+const sprout=grp(pb,.03,.68,0);poly(new T.CylinderGeometry(.01,.014,.13,4),"#5c8f3e",.002,sprout).position.y=.05;for(const s of[-1,1]){const l=ico(.05,0,"#9ccf5f",sprout,.01);l.scale.set(1.5,.45,.8);l.position.set(s*.065,.13,0);l.rotation.z=s*.45}
+// ── light: a warm lamp, the sunset behind, the screen from below ──
+S.add(new T.HemisphereLight(0xb8c4ff,0x6b4436,1.15));const key=new T.SpotLight(0xffd9a8,38,12,.62,.75);key.position.set(-2.1,3.3,2.7);key.target.position.set(0,.5,0);key.castShadow=true;key.shadow.mapSize.set(2048,2048);key.shadow.bias=-.0008;S.add(key,key.target);
+const rim=new T.DirectionalLight(0xff8f5a,2.6);rim.position.set(2.6,2.6,-3);S.add(rim);const rim2=new T.DirectionalLight(0x7f9dff,1.2);rim2.position.set(-3,1.6,-2);S.add(rim2);const glow=new T.PointLight(0x9fd0ff,1.5,1.7);glow.position.set(-.4,.3,.2);S.add(glow);
+const cam=new T.PerspectiveCamera(34,W/H,.05,60),V=(...a)=>new T.Vector3(...a);
+const LOOK={two:[V(.12,.95,5.1),V(.1,.62,0)],fox:[V(-.15,1.02,3.6),V(-.4,.78,-.2)],close:[V(-.05,1.1,2.5),V(-.4,.93,-.2)],friend:[V(.6,.62,2.9),V(.7,.42,.1)],wide:[V(.5,1.35,6.6),V(.05,.75,-.2)]};
+const FACE={smile:{b:0,t:0,m:.35,o:1},wow:{b:.055,t:.12,m:-.1,o:1.28},think:{b:.02,t:-.25,m:-.05,o:.8,x:.5,y:.45},smug:{b:.01,t:-.18,m:.55,o:.62},sad:{b:.02,t:.42,m:-.5,o:.85}};
+const ui=Object.fromEntries(["bar","card","kick","title","tags","say"].map(i=>[i,document.getElementById(i)]));const N=STORY.slots||0;ui.bar.style.display=N?"":"none";
+for(let i=0;i<N;i++){const d=document.createElement("div");d.className="slot";d.textContent=i+1;ui.bar.append(d)}const cnt=document.createElement("div");cnt.id="count";ui.bar.append(cnt);
+const CARD={two:.42,fox:.36,close:.26,friend:.26,wide:.4},hasCard=n=>{for(let i=n;i>=0;i--)if(STORY.shots[i].card!==undefined)return!!STORY.shots[i].card;return false};
+const shotAt=t=>{let n=0;while(n<STORY.shots.length-1&&t>=STORY.shots[n+1].from)n++;return n},voice=t=>{const m=STORY.mouth,i=t*30,k=Math.floor(i);return k+1>=m.length?0:mix(m[k],m[k+1],i-k)};
+window.DURATION=STORY.duration;
+window.seek=t=>{
+  const n=shotAt(t),s=STORY.shots[n],b=STORY.shots[max(0,n-1)],a=t-s.from,k=a/(s.to-s.from),q=cl(a/.28),e=1-(1-q)**3,talk=s.say?voice(t):0;
+  const fa=FACE[b.face]||FACE.smile,fb=FACE[s.face]||FACE.smile,f=Object.fromEntries(["b","t","m","o","x","y"].map(i=>[i,mix(fa[i]||0,fb[i]||0,e)]));
+  // host
+  const beat=sin(t*2.1)*.5+sin(t*3.7)*.3,toPal=s.at==="friend"?1:0;chest.scale.y=1+sin(t*2.4)*.008;chest.rotation.set(.02+talk*.02,beat*.03+toPal*.18,beat*.012);
+  neck.rotation.set(-.03+talk*.05-(s.face==="wow"?.09*e:0)+(s.do==="type"?.1:0),beat*.1+toPal*.5+(f.x||0)*.35,sin(t*1.3)*.05+(s.face==="think"?.14*e:0));head.position.y=.32+talk*.008;
+  for(const i of[-1,1]){const r=(noise(Math.floor(t*.9),i,4)>.32?sin(cl((t*.9%1)*5)*PI)*.22:0);head["ear"+i].rotation.set(s.face==="sad"?-.5*e:0,0,-i*(.3+r+(s.face==="wow"?-.12*e:0)))}
+  const bl=t%3.3,lid2=bl<.13?abs(bl-.065)/.065:1;for(const y of fe){y.g.scale.set(1,max(.06,lid2*f.o),1);y.p.position.x=.018*(toPal*1.4+(f.x||0)+sin(t*.7)*.25);y.p.position.y=.02*(f.y||0)-(s.do==="type"?.016:0);y.b.position.y=.13+f.b;y.b.rotation.z=-y.s*f.t}
+  const op=cl(talk*1.25);hole.scale.set(1.05-op*.25,.1+op*.62,.6);hole.position.y=-op*.022;tongue.position.set(0,-.02-op*.04,.012);jaw.position.y=-.115-op*.055;jaw.rotation.x=PI/2+.1+op*.22;mouth.rotation.z=(s.face==="smug"?.12:0)*e;mouth.position.y=-.085+f.m*.006;
+  const pose={type:[[-1.0,-.1,.25,-.75],[-1.0,.1,-.25,-.75]],point:[[-.55,0,.2,-.9],[-2.3,.1,-.5,-.35]],wave:[[-.7,0,.2,-.9],[-2.5,0,-.55+sin(t*11)*.32,-.35]],shrug:[[-.6,0,-.75,-1.5],[-.6,0,.75,-1.5]],cheer:[[-2.7,0,-.35+sin(t*13)*.12,-.25],[-2.7,0,.35-sin(t*13)*.12,-.25]],rest:[[-.75,0,.3,-1.05],[-.75,0,-.3,-1.05]]},pa=pose[b.do]||pose.rest,pc=pose[s.do]||pose.rest,ov=cl(back(cl(a/.42)),0,1.2);
+  [aL,aR].forEach((m,i)=>{const g=j=>mix(pa[i][j],pc[i][j],ov),ty=s.do==="type"?sin(t*23+i*2)*.06:sin(t*2.6+i)*.04+talk*.05;m.a.rotation.set(g(0)+ty,g(1),-g(2));m.e.rotation.x=g(3)});
+  tail.rotation.z=sin(t*2.3)*.13;fox.position.y=s.do==="cheer"?abs(sin(t*8))*.07:0;
+  // friend
+  const d=s.friend||"sit",hop=d==="hop"?abs(sin(t*7.5)):d==="dance"?abs(sin(t*6))*.5:0;pal.position.y=hop*.16;pb.scale.set(1+(.5-hop)*.03,1-(d==="hop"||d==="dance"?(1-hop)*.07:sin(t*2.9)*.012),1);pb.rotation.set(0,(s.look==="friend"?0:-.45)+sin(t*1.1)*.08,d==="dance"?sin(t*6)*.16:sin(t*1.7)*.03);pb.position.y=d==="hide"?-.3*e:0;
+  const hb=(t+1.4)%2.7,hl=d==="sleep"?.07:hb<.12?abs(hb-.06)/.06:1;for(const y of pe){y.g.scale.y=max(.07,hl);y.p.position.x=(s.look==="friend"?0:-.02)}ph.scale.set(1,d==="hop"||d==="dance"||s.face==="wow"?1.1:.28,.5);for(const i of[-1,1])pb["h"+i].rotation.z=i*(d==="dance"||d==="hop"?.9+sin(t*12)*.4:-.35+sin(t*2)*.1);sprout.rotation.z=sin(t*2.9+1)*.14-hop*.2;
+  // camera: a slow move in every shot, the change of place is a cut
+  const[p,l]=LOOK[s.look||"two"],m=p.clone(),z=mix(1,.93,k),w=W<H?1:.72;m.sub(l).multiplyScalar(z*w*(s.card||hasCard(n)?1.16:1)).add(l);m.x+=sin(t*.5)*.05+(s.slide||0)*mix(-1,1,k);m.y+=sin(t*.37)*.02;const hit=s.punch&&a<.16?(1-a/.16)*.05:0;m.y+=hit;cam.position.copy(m);cam.lookAt(l.x,l.y+(s.card||hasCard(n)?CARD[s.look||"two"]:0)+hit,l.z);R.render(S,cam);
+  // cards
+  let c=null,ci=n;for(let i=n;i>=0;i--)if(STORY.shots[i].card!==undefined){c=STORY.shots[i].card;ci=i;break}const col=c?.colour||"#ffc93c";document.body.style.setProperty("--c",col);
+  if(c){const u=cl((t-STORY.shots[ci].from)/.38);ui.card.style.display="";ui.card.style.transform=`translateY(${(1-min(1,u*2.2))*-9}vh) scale(${.86+.14*back(u)})`;ui.card.style.opacity=min(1,u*4);ui.kick.textContent=c.kick||"";if(ui.title.dataset.t!==c.title){ui.title.dataset.t=ui.title.textContent=c.title;ui.title.style.fontSize=min(9,86/max(8,c.title.length)*1.42)+"vw";ui.tags.replaceChildren(...(c.tags||[]).map(x=>Object.assign(document.createElement("span"),{textContent:x})))}}else ui.card.style.display="none";
+  let done=0;for(let i=0;i<=n;i++)done=max(done,STORY.shots[i].card?.n||0);[...ui.bar.querySelectorAll(".slot")].forEach((x,i)=>x.classList.toggle("on",i<done));cnt.textContent=`${done}/${N}`;
+  // captions: three words at a time, the ones that matter in gold
+  const ws=STORY.words,j=ws.findIndex(x=>t>=x[0]&&t<x[1]);if(j<0)ui.say.textContent="";else{let i=j;while(i>0&&!ws[i-1][4]&&ws[i][5]!==0)i--;const g=[];for(let q=i;q<ws.length&&ws[q][5]===q-i;q++){g.push(ws[q]);if(ws[q][4])break}const gold=(STORY.gold||[]).map(x=>x.toLowerCase());
+    const box=document.createElement("b");g.forEach((x,q)=>{const o=document.createElement(gold.includes(x[2].toLowerCase())?"i":"span");o.textContent=(q?" ":"")+x[2];o.style.opacity=ws.indexOf(x)<=j?1:.35;box.append(o)});ui.say.replaceChildren(box)}
+};
+window.seek(0);
+</script>

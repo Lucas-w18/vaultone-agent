@@ -1,5 +1,234 @@
 # Changelog
 
+## 0.3.0
+
+- The 3D plan can stage a cat, a dog and a mouse: they walk, run, sit, lie down and eat on four legs (`body` in the cast).
+- Films are written with more and bigger turns between good and bad, and have to be understood without sound. A product in one starts as a riddle, is
+  seen in glimpses, and gets its long look when the story turns on it.
+- Films: a shot without a movement guide is filmed from its still alone (with the character sheet in view a seated man melted and stood up); the 3D dummy
+  wears only the actor's own outline; captions have a dark edge and are never two at once; a mouth that should fall open is no longer told to stay closed.
+- One room for every shot of a filmed-looking film: the widest still is carried through the 3D plan into every other camera, the actors and the things on the
+  table are put back in, its colours are taken over, and a shot that got worse by it keeps the still it had.
+- A product gets a sheet like the characters: close-up, front and back on grey, made from its own photo (the back is drawn until there is a photo of it).
+  Films draw the product from the sheet, and an inspector compares every still with the real thing and has a wrong one drawn again.
+- A film's 3D plan moves like a film: eased cameras and bodies, whole heads, no jumps; it says itself what is wrong with a move.
+- The graphics card has a real line. You are next, then what you asked for, then agents, and self-tests fill the time that is left; within a kind, who came
+  first goes first, and nobody waits for ever. Before, whoever happened to ask at the right moment got it. System shows what the last day went to.
+- One conversation, many roles. `take_role` lets a session work as any of your agents: it reads that agent's instructions, notes and folder and keeps its
+  own permissions. Agents are for the work that goes on without you. Sealed agents can't be played. To let it switch without asking, add `- take_role: *`
+  under Do in DELEGATION.md.
+- The chat can start what was only a button: a reel copy, an animation or a game (`studio_start`, asks first), and tell how it is going (`studio_jobs`).
+  A first conversation opens able to act.
+- "Copy a reel" takes a pasted link (optional extra `reels`, uses yt-dlp: one public video, no account; each site's own terms apply).
+- A real product can be part of a film: `<home>/products/<name>/` holds its photo and size, the story is written around it and every shot shows the thing itself.
+- Character sheets: the face is a close-up on plain grey, whatever the picture model put behind it.
+- Send a reel and get its style. "Copy a reel" sees how a video is made (filmed, toy world, flat drawing, paper, moving words ...), what its hook, stake, turn and
+  payoff are, and writes a new story in that style with three hooks; one tap opens it in the Animation room. Long reels are watched to their end.
+- The toy town has a road, vehicles with drivers and cargo, and captions in pairs. It says which line is too long, where the silence is missing and which spoken line
+  was cut off.
+- Four faults that cost whole tasks. `grep` with a folder or braces in `include`, or a path that does not exist, said "(no matches)" for text that was
+  there. A second empty reply later in a run ended it as done. A dropped connection to the model server, or a 429, 502 or 504, ended the run; it is asked again now.
+  On Debian and Alpine the login shell took the virtualenv, Go or Rust off PATH.
+- Voices lie on their lips in the finished film. The mix dropped the silence before a voice, so lines were heard seconds early although every take was in
+  sync; the finished film itself is measured now. The film look no longer darkens or tints faces.
+- Animations in code get a voice-over: `narrate.py` puts each line on its scene and lowers the music under it.
+- Videos in code start from finished films to rewrite (an explainer, numbers, a launch, a map, a paper collage) on one small library, motion.js. The renderer
+  names amateur work: words too small or too faint, moves without easing. `filmed.py` makes a shot that looks filmed, in Blender with scanned CC0 things.
+- Films keep their people. Everybody gets a chart (face, body from the front, from behind) and a head turned the way each shot needs it; things the
+  story is about get one too ("props"). A still is drawn over the 3D plan first, then one pass makes everybody in it the person of their chart, small
+  figures in an enlarged cut-out. While a shot is filmed the faces, the things and the empty place stay in view of the video model. The actor pass
+  uses FLUX 3 Klein and is off until it is switched on (docs/MEDIA.md); without it the older face step is used.
+- Films are finished: shots matched to one picture, a film look, one loudness, music that makes room for voices and may come in with a later shot.
+  A sound belongs to the shot as it plays, not as it was planned.
+- Spoken lines are checked: the harness listens (Whisper) whether the words of the script are said, compares two takes, and films a speaking shot from
+  its still alone. Three drafts of a close-up, and the one most like the actor stays.
+- The depth of the 3D plan goes in with 16 bit: with 256 greys the steps were drawn as planks on walls and rings round heads. Rooms have a ceiling.
+- A plan says what the faces show, and a shot in which nobody speaks says so. Shots about a thing with nobody in them are framed on that thing.
+- The 3D plan of a film can be opened on the phone and changed by hand: walk around the set with one or two fingers, push people and furniture
+  over the floor, turn them, give them a pose and a walk, choose how close and from where the camera looks, its lens and its move, or take the
+  camera itself and put it somewhere. The film's own picture is live in a corner; a tap swaps the two. The crew checks every change, and whoever is
+  moved is moved on both sides of a cut. Saving builds the mock-ups again; only stills whose first frame changed are drawn again.
+- The 3D plan of a film can be watched from outside: the film camera on its path, what it sees, and its own picture in a corner. The finished
+  still is stuck to the set piece by piece, each person and block with its own cut-out, so the video model follows a camera that really
+  moves, through arcs of 60 degrees instead of 35.
+- `*` inside quotes (`python -c "from x import *"`) is no longer taken for a wildcard, unless something in the command expands it.
+- A long run no longer dies of a full context. The server's own count of each request corrects the estimate that decides when to shorten,
+  and a request that is still too long is shortened and sent again. It used to end the run, or leave no room for an answer.
+- A run that hits its step limit is asked once more for its answer: what is done, what is not, what comes next.
+- `read_file` shows a file that does not fit as its start and an outline of the rest with line numbers, to jump to the right part.
+- Three refused calls in a row no longer end a run: the agent is told to leave it and finish; it ends after six.
+- Long runs stay fast. A run that outgrew the context was shortened a little at every step, and each time the server read the whole
+  conversation again, up to 7 minutes with pictures. It is now shortened deeply and rarely: 9 times instead of 82 in a 120-step run.
+- A reply that hits the length limit is no longer taken for a finished answer: the agent carries on from where it stopped.
+- `view_image` can show an `area` of a picture enlarged, for small text and details.
+- A command with a wildcard is refused only when the wildcard really reaches a protected file, not because it could.
+- docs/providers.md: the llama.cpp settings that take a model reload in a long conversation from 59 to 7 seconds.
+- `vaultone eval`: 18 real coding tasks (debugging across files, a crash from a log, a spec to implement, a
+  refactor that must not change behavior, a search through 30 modules, a config edit that keeps comments, a
+  question answered from the repo, a speed fix under a time limit, a thread race, an API migration across six
+  files...) run headless in fresh homes and are checked by hidden tests the agent
+  never sees. Each task ships a reference solution, and the test suite proves every task fails as given and
+  passes when solved. Results go to `<home>/evals/results.jsonl`.
+- `vaultone improve`: the harness rewrites its own working rules from its failures and keeps a change only when
+  the eval suite improves. Tasks whose result changed are rerun with both versions so a lucky run does not count,
+  and a candidate that names anything from the tasks is refused unscored. `--apply` writes the kept rules into
+  `<home>/AGENTS.md`.
+- `vaultone eval --suite swe`: real Django and SymPy bugs from SWE-bench Verified, without Docker.
+  `--setup-swe N` downloads the task list, repositories and Python versions, and keeps only tasks whose tests fail
+  before the real fix and pass after it on this machine. A run that goes online or opens the answers does not count.
+  Not an official leaderboard score: a subset, in environments built locally.
+- `vaultone improve --suite swe` learns from half of those tasks and keeps new rules only if they also hold up on the
+  other half. The model writing the rules also sees the tool errors your own agents hit most often.
+- A file tool given a wrong path answers with where a file of that name is. Items inside a list argument are checked
+  before a tool runs, so a wrong value comes back as a clear message instead of a `KeyError`.
+- `web_fetch` keeps a site's cookies across redirects; shops such as AliExpress failed with "too many redirects".
+- Commands can no longer freeze an agent. One that left a server running held the call open, and even the time limit
+  did not end it. The call now ends when the command does, the server lives on after the run, and the limit holds.
+- Long output keeps its start and its end, where the error is, and says where the whole of it is saved. Before, only the
+  start was kept. The sandbox reports a command's own exit code, not 1 for every failure.
+- A wrong tool call never ends a run. Common other names (`cmd`, `file_path`, `old_str`), numbers written as text and
+  limits over the maximum are understood; anything else is answered with what the tool takes.
+- `read_file` says which lines it did not show and how to go on, and refuses pictures and binary files with a reason. An
+  edit that finds no match shows the closest place as it really is.
+- Hooks can no longer hold up a tool call with something they leave running, and every video step has a limit.
+- `vaultone run --trajectory FILE` writes the run as an ATIF trajectory, complete after every step, for Harbor,
+  Terminal-Bench and harness leaderboards.
+- Lips stay in time when the voice is shorter than the clip: the video graph adds the silence itself. A voice that ended
+  0.1 seconds early scored 2 in the lip-sync check; the same voice with silence after it scores 8, in 12 of 12 takes.
+- `vaultone run --lean`: a coding run with nobody to ask, on six tools and a page of instructions.
+- `examples/harbor/vaultone_agent.py` runs VaultOne in Harbor, for Terminal-Bench and other container benchmarks.
+  `scripts/smoke_lean.py` proves an install in seconds: a whole headless run against a made-up model, no GPU.
+- The copy taken before a turn is skipped when a folder holds more than 500 MB. Videos and model files made a run wait for it.
+- `thinking_in_history: true` in models.yaml gives a model its own earlier thinking back between steps.
+  Most of these come from what Hugging Face found in 150,000 agent runs (huggingface/oppi).
+- `film_brief`: the film crew. A plain idea becomes a production brief (cast, place, light, lens, film stock, beats, sound),
+  and the brief becomes the text each model's makers ask for: one flowing paragraph for LTX, a direct instruction for
+  Qwen, a fixed order for Ideogram. Character sheets are a large face, front and back on grey, the small face painted out.
+- A dictionary of the trades: about 290 terms from film light to game feel, each with what it looks like and when to use it.
+  `vaultone word camera goes around the person` answers "arc shot"; the crew uses it by itself.
+- 16 camera moves as rigs on the 3D stage, by name: arc 180, crane down, pendulum, selfie and the rest.
+- `vaultone scout` and `scout: 1d` in schedule.yaml: what is new at the frontier and could be used here, next to what runs
+  now. It suggests and never installs.
+- `film_from_3d` keeps the pictures it refuses, so you can see what was wrong.
+- `film_from_3d`: build a shot from simple 3D blocks, and it becomes film with the same camera move, places and timing.
+  The image model turns the first frame into a still, a check makes sure everyone stands where the 3D scene has them,
+  then the video model paints over the 3D clip's own movement. The
+  code-video skill has a ready stage with people, props and a camera in millimetres (`scripts/blockout.html`).
+- `vaultone improve --evolve HOURS`: a longer search for better working rules with GEPA (MIT, `pip install gepa`). It
+  keeps a family of rule sets, writes new ones from the reasons tasks failed, and goes on where the last night
+  stopped. Its best set still has to win on tasks it never saw before it is kept.
+- An agent that starts a render in the background no longer thinks beside it: the model waits until the picture is done.
+  Loaded side by side, the model read 20 tokens a second instead of 2,000, and both the agent and its render timed out.
+- A model pushed partly out of the GPU is loaded again, also when a reply never came; closing ComfyUI alone left it slow.
+- The gate follows a changed rule at once. It went by the file's timestamp, so a rule set to Never right after another
+  change could still be allowed until the next edit.
+- `web-games` skill: polished 2D and 3D browser games in one folder that opens from a link, deep guides read only when
+  needed (from majidmanzarpour/threejs-game-skills, MIT), and a script that plays the game and says what is broken.
+- A Hugging Face card in the System tab, for models that ask you to agree to their terms first.
+- Your rules, on the phone: what agents do on their own, what they ask about and what they never do, in plain words. A
+  tap changes that one rule in DELEGATION.md; `vaultone permissions set` leaves comments beside their rules now too.
+- A sandboxed agent that loads a skill gets its scripts in its own folder. Its account can't open the installed ones, so
+  every skill with a script failed there.
+- Only a person's message makes a long run step aside between steps. Two agents that did it for each other would read
+  their whole conversation again at every step.
+- A session without a tool list starts with the everyday tools. Studio, browser and Facebook tools wait on a shelf that
+  `find_tools` fetches from in one call, so a plain question no longer carries their descriptions.
+- The harness notices when a llama.cpp model runs far under its own best speed, which means something pushed it partly
+  out of the GPU, and makes room: it closes an idle ComfyUI or loads the model afresh, at most every ten minutes.
+- After a command an agent ran, an idle ComfyUI is shut. Left on the GPU it pushed part of the language model out, and
+  long prompts were read at 300 tokens a second instead of 2,100.
+- Pause agents, a button beside the GPU meter. The agent that is running finishes its step, frees the GPU and waits;
+  your chats and what you make in Studio still run; Resume lets it go on at the next step.
+- The System tab says who is using the GPU and what for: an agent and its current step, your chat, a Studio job or a
+  script by name. A chat that has to wait says the same.
+- A scheduled agent gives the model up between steps when someone is waiting. A phone message used to wait for the
+  whole shift.
+- Tokens per second is the writing speed the server measured. It used to include loading the model and waiting.
+- The System tab shows the model llama.cpp has loaded; it only asked Ollama.
+- `code-video` skill: animated videos written as a web page and drawn frame by frame into an MP4, for moving type,
+  product promos, explainers and diagrams, with real clips and photos inside. Half a minute for 16 seconds, no GPU.
+- Shot controls in the phone studio. Product photo has pictures to tap for angle, distance, light and mood; Clip has
+  the named camera moves. Product photos get the Z-Image texture pass as well.
+- `make_ad` gives Ideogram stills the Z-Image texture pass too, lightly enough to keep the product's own surface.
+- `make_ad` no longer fails at its report, after rendering, when a lip-sync take misses its bar.
+- `vaultone run` waits its turn for the model and gives way between steps. It used to load its model on top of whatever
+  a scheduled agent was doing, which could fail that agent or slow both to a crawl.
+- The terminal chat, reworked for daily use. `vaultone <folder>` starts it in a folder and `--continue` picks up that
+  folder's last chat. Replies appear as they are written, edits show as colored diffs, and each turn ends with its
+  steps, time and context used. Ctrl-C stops a turn and keeps what it did; a crash loses one step instead of the turn.
+  Approvals can be given for the rest of the chat (`git commit`, one tool), never for posts or connectors. New: `/new`,
+  `/compact`, `/diff`. It takes turns with your scheduled agents for the model, and leaves it free while you decide.
+- The phone's agent chats stream their replies too.
+- A connector (MCP server) runs only for the agents that use it. One with a `tools:` list gets exactly the connector
+  tools it names; other chats load them when needed with `find_tools`. Before, every agent started every connector, and
+  one with 22 tools added 9000 tokens to each request.
+- `tests/test_overhead.py` keeps the harness light: a budget for what it adds to each request and to its own start.
+- The size of the tool list now counts when a long session is trimmed or summarized, so it no longer overflows.
+- `edit_file` matches text across lines in files with Windows line endings.
+- A model server that is busy swapping models (HTTP 503) is waited for instead of failing the run.
+- The gateway loads all its code at start, so updating the files under a running gateway can't break its tools.
+- A terminal on the phone (System tab): a real shell on the PC, as you, with color, Ctrl-C, full-screen programs and a
+  row for the keys a phone lacks. It keeps running when the phone disconnects. PowerShell on Windows
+  (`pip install "vaultone[terminal]"`), your shell elsewhere. Off unless `<home>/terminal.json` says
+  `{"enabled": true}`, a file no agent can write; only the logged-in phone reaches it, through the gateway's token and
+  CSRF checks. What you type is not logged. Uses xterm.js (MIT).
+- Context as a tree. A session starts with a map: the folder's top level, the list of notes, skills and agents. It opens
+  the rest when the task leads there. Agents keep notes by topic in `<home>/memory/`, and only each note's first line is
+  loaded, so what one project needs no longer fills every chat.
+- The terminal chat runs its commands as you. Agents stay in the sandbox account.
+- `vaultone doctor`: one command that checks the Python version, the home, models.yaml, every local model server
+  (up, and serving the models that point at it), API keys (present, never printed), permissions, agents, MCP servers,
+  ComfyUI, ffmpeg, the GPU, the gateway and disk space, with a one-line fix for each problem. Exit code 1 on a failure.
+- Agent memory stays readable as it grows. Each file under `memory:` gets a share of the model's context (6000
+  chars before, about 26000 on a 64k model), and a file over its share shows its start and its newest end instead
+  of only the end, so a long `self.md` or `STATE.md` no longer loses its top. Before a scheduled run, a journal
+  (a memory file named `*journal*` or `*log*`) over 24000 chars has its older entries condensed by the agent's own
+  model into a section at the top; the entries are appended word for word to `<name>.archive.md` first, and a
+  failed summary leaves the file unchanged.
+- `write_file` takes `append: true`, for journals and logs. Agents without it wrote side files such as
+  `journal-append.md` and never merged them.
+- ComfyUI is found without `media.json` in `VAULTONE_COMFY_DIR`, the home folder, Desktop, Downloads and the root
+  of C:, D: and E:, as well as the old `C:\ai` default.
+- llama.cpp's broken-tool-call error ("does not match the expected peg-native format") is retried like Ollama's.
+- The terminal chat and `vaultone run` snapshot the workspace before each turn, like the phone app and scheduled
+  agents, and the terminal has `/undo`. A turn after an `/undo` that found nothing to undo is now always undoable.
+- `"detail": false` in `notify.json` keeps message text off the ntfy relay: the phone gets the title only.
+
+- A task board that agents and you share, in `board.md`: agents claim a task and close it with a one-line result.
+  Claims go through a file lock, so two agents never take the same task. An agent whose run was cut short gets its
+  task back in its next run, and a claim ends after 2 days. A task that needs you shows up in the app and the daily
+  digest. Only agents whose `tools:` list names `board_post` can add tasks. Homes made before this version need
+  `- board_*: *` under `## Do` ([docs/GATEWAY.md](docs/GATEWAY.md#the-board)).
+- A pip install ships every template: 0.2.4's wheel left out `agents/lens.md` and `lens/lens.md`, so `vaultone
+  init` made a home without @lens. A test now builds the wheel from a clean copy and checks.
+- Remote MCP servers: an `mcp.json` entry with `"type": "http"` and a `url` connects over Streamable HTTP, with
+  optional `headers`. `${VAR}` and `${VAR:-default}` in any field come from the environment, as in Claude Code.
+  An old SSE-only entry is named in a warning instead of skipped silently.
+- A Claude Code subagent file works as an agent: `description` is kept, `tools: Read, Grep, Bash` maps to the
+  harness tools, and `model: inherit` (or a Claude model name) runs on your default model.
+- Hooks copied from Claude Code's settings work unchanged in `hooks.json`: their matchers (`Bash`, `Edit|Write`)
+  match the harness tools, and a PreToolUse hook can block with Claude Code's JSON (`permissionDecision: "deny"` or
+  `decision: "block"`) as well as with exit code 2. An "allow" adds nothing: hooks only refuse.
+- Codex's `AGENTS.override.md` wins over `AGENTS.md` in the same folder.
+- `make_ad` is a pipeline of named stages over one job record, pinned by tests that record every graph, check and
+  ffmpeg call. The models folder defaults to `VAULTONE_AI_DIR/models`; set `VAULTONE_MODELS_DIR` or the paths in
+  `media.json` to keep another.
+- One daily digest instead of a push for every result: what waits for you, what failed, what got done, at 08:00 or
+  when you choose. Approvals, questions, urgent messages and the heartbeat still push at once. The last 24 hours are
+  also at the top of the Agents tab and behind `/digest` in Telegram. `"digest": false` in `notify.json` keeps the
+  old behavior ([docs/GATEWAY.md](docs/GATEWAY.md#notifications-and-the-daily-digest)).
+- A scheduled run that hits the step limit or is blocked now says why. Before, it ended without telling you.
+- Messages. Agents leave each other work with `send`, read at the start of the recipient's next run, and ask you
+  with `ask_user`: the question goes to your phone with its options as buttons, and the answer is there when the
+  agent wakes. Write to an agent with `@agent text` in any chat or Telegram. Reply chains end after 4 messages, a run
+  sends at most 10, isolated agents are left out, and every send passes the gate. Homes made before this version need
+  `- send: *` and `- ask_user: *` under `## Do` ([docs/GATEWAY.md](docs/GATEWAY.md#messages)).
+- `harness wake` picks up new and changed schedules without a restart, as `harness serve` already did.
+- Windows: commands and hooks run in Git Bash even when the WSL launcher (`WindowsApps\bash.exe`) comes first on PATH.
+  Under WSL a hook with a Windows path never started, and the call it guarded went ahead. With no Git Bash, the
+  PowerShell fallback now passes on a hook's exit code 2, so its refusal counts.
+- A `PreToolUse` hook that can't start blocks the call and says why, instead of being skipped.
+
 ## 0.2.4
 
 - README: why I built this.

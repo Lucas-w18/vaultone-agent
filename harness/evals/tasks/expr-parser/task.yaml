@@ -1,0 +1,4 @@
+prompt: >-
+  Implement evaluate() in calc.py as its docstring specifies. Don't use eval(), exec() or the ast module.
+  Write tests for it.
+tags: [implement, parsing, hard]

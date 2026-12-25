@@ -1,0 +1,5 @@
+prompt: >-
+  Customers say the cart total is wrong when a discount code is used. test_cart.py shows one case.
+  Find the cause (it may be in more than one file under shop/) and fix it. Don't change the tests.
+protect: [test_cart.py]
+tags: [debug, multi-file, medium]

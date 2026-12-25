@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta name="csrf" content="{{CSRF}}">
+<meta name="theme-color" content="#0b0d10">
+<title>Terminal</title>
+<link rel="stylesheet" href="/xterm.css">
+<link rel="stylesheet" href="/terminal.css">
+</head>
+<body>
+<div id="screen"></div>
+<div id="keys">
+  <a href="/">Back</a>
+  <button data-key="ctrl">Ctrl</button>
+  <button data-send="&#3;">^C</button>
+  <button data-send="&#27;">Esc</button>
+  <button data-send="&#9;">Tab</button>
+  <button data-arrow="A">&uarr;</button>
+  <button data-arrow="B">&darr;</button>
+  <button data-arrow="D">&larr;</button>
+  <button data-arrow="C">&rarr;</button>
+  <button data-key="paste">Paste</button>
+  <button data-key="restart">Restart</button>
+</div>
+<script src="/xterm.js"></script>
+<script src="/xterm-fit.js"></script>
+<script src="/terminal.js"></script>
+</body>
+</html>

@@ -17,12 +17,15 @@ Scans every file git would publish (tracked + untracked-not-ignored) for:
     public repo never contains the strings it is looking for.
   - files that should never be public (.env, keys, tokens, databases, sessions)
   - photo metadata (EXIF/GPS, PNG text) in images
+Binary files other than images are scanned as text too, UTF-16 included. Compressed
+contents (a zip's files) are not unpacked.
 With --history it also scans every commit about to be published (added lines,
 author and committer). Exit 1 with a list of findings (masked), 0 when clean.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
 import re
 import subprocess
@@ -101,11 +104,9 @@ def machine_values() -> list[tuple[str, str]]:
         out += [(kind, n) for n in (node.get("HostName"), (node.get("DNSName") or "").split(".")[0]) if n]
     host = socket.gethostname()
     out.append(("computer name", host))
-    try:
+    with contextlib.suppress(OSError):
         out += [("LAN address", a[4][0]) for a in socket.getaddrinfo(host, None, socket.AF_INET)
                 if not a[4][0].startswith("127.")]
-    except OSError:
-        pass
     m = re.search(r"^\s*SSID\s*:\s*(.+)$", _run(["netsh", "wlan", "show", "interfaces"]), re.M) if os.name == "nt" \
         else None
     ssid = m.group(1).strip() if m else _run(["iwgetid", "-r"]).strip()
@@ -203,10 +204,12 @@ def scan(repo: str, patterns_path: str | None = None, machine: bool = True) -> l
             raw = f.read()
         if IMAGE.search(rel) and (meta := image_metadata(raw)):
             findings.append({"file": rel, "line": 0, "kind": "photo metadata", "match": meta})
-        if b"\0" in raw[:4096]:
+        if IMAGE.search(rel):
             continue
-        for n, kind, match in scan_text(raw.decode("utf-8", "replace"), patterns):
-            findings.append({"file": rel, "line": n, "kind": kind, "match": mask(match)})
+        hits = list(scan_text(raw.decode("utf-8", "replace"), patterns))
+        if b"\0" in raw:                         # UTF-16 (PowerShell's default) hides ASCII between NULs
+            hits += [h for h in scan_text(raw.replace(b"\0", b"").decode("utf-8", "replace"), patterns) if h not in hits]
+        findings += [{"file": rel, "line": n, "kind": kind, "match": mask(match)} for n, kind, match in hits]
     return findings
 
 
@@ -222,13 +225,13 @@ def scan_history(repo: str, rev_range: str, patterns_path: str | None = None, ma
             commit = line.split()[1]
             # GitHub's private address carries the account name, which the repo URL shows anyway
             who = re.sub(r"[\w.+-]+@users\.noreply\.github\.com", "<github noreply>", line.split(" ", 2)[2])
-            for n, kind, match in scan_text(who, patterns):
+            for _, kind, match in scan_text(who, patterns):
                 findings.append({"file": f"commit {commit} (author/committer)", "line": 0, "kind": kind,
                                  "match": mask(match)})
         elif line.startswith("+++ "):
             path = line[6:] if line.startswith("+++ b/") else line[4:]
         elif line.startswith("+") and not line.startswith("+++"):
-            for n, kind, match in scan_text(line[1:], patterns):
+            for _, kind, match in scan_text(line[1:], patterns):
                 findings.append({"file": f"commit {commit}: {path}", "line": 0, "kind": kind, "match": mask(match)})
     return findings
 
@@ -252,7 +255,7 @@ def main(argv=None) -> int:
     found = [] if a.history_only else scan(a.repo, a.patterns, machine=not a.no_machine)
     if a.history:
         found += scan_history(a.repo, a.history, a.patterns, machine=not a.no_machine)
-        found += [f for f in history_files(a.repo, a.history)]
+        found += list(history_files(a.repo, a.history))
     for f in found:
         print(f"{f['file']}:{f['line']}: {f['kind']}: {f['match']}")
     print(f"{len(found)} finding(s)" + ("" if found else " — clean"))

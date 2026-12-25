@@ -1,0 +1,4 @@
+prompt: >-
+  Under load, the API lets through more requests than the limit allows. limiter.py is used from many threads
+  at once. Find out why and fix it, without changing its interface or making it slower than it needs to be.
+tags: [debug, concurrency, hard]

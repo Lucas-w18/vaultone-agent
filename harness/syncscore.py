@@ -22,17 +22,17 @@ import numpy as np
 
 
 def _frames(ffmpeg, video):
-    probe = subprocess.run([ffmpeg, "-i", video], capture_output=True, text=True, errors="replace").stderr
+    probe = subprocess.run([ffmpeg, "-i", video], capture_output=True, text=True, errors="replace", timeout=60).stderr
     import re
     w, h = map(int, re.search(r"Video:.*?(\d{2,5})x(\d{2,5})", probe).groups())
     raw = subprocess.run([ffmpeg, "-v", "error", "-i", video, "-vf", "fps=25", "-f", "rawvideo", "-pix_fmt", "bgr24",
-                          "-"], capture_output=True, check=True).stdout
+                          "-"], capture_output=True, check=True, timeout=600).stdout
     return np.frombuffer(raw, np.uint8).reshape(-1, h, w, 3)
 
 
 def _audio(ffmpeg, src):
     raw = subprocess.run([ffmpeg, "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", "16000", "-f", "s16le", "-"],
-                         capture_output=True, check=True).stdout
+                         capture_output=True, check=True, timeout=600).stdout
     return np.frombuffer(raw, np.int16)
 
 
@@ -55,8 +55,8 @@ def score(src, video, wav=None, ffmpeg="ffmpeg"):
     import cv2
     import python_speech_features
     import torch
-    from scipy import signal
     from detectors import S3FD
+    from scipy import signal
     from SyncNetInstance import SyncNetInstance, calc_pdist
 
     frames = _frames(ffmpeg, video)

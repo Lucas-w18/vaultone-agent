@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from delegation import parse
 from harness.init import TEMPLATES_DIR, init_home
 from harness.skills import discover
-from delegation import parse
 from tests.conftest import REAL_CHECK_ALLOW, REAL_CHECK_PATTERNS
 
 REPO = Path(__file__).resolve().parents[1]
@@ -119,8 +119,19 @@ def test_machine_identifiers_files_and_image_metadata(tmp_path, monkeypatch):
                    ("a.md", "this machine on Tailscale"), ("p.png", "photo metadata")]
 
 
+def test_binary_files_are_scanned_as_text(tmp_path, monkeypatch):
+    monkeypatch.setattr(check, "machine_values", list)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "blob.bin").write_bytes(b"\x00\x01\x02binary\x00" + ("hf_" + "a" * 34).encode() + b"\x00")
+    (tmp_path / "log.txt").write_bytes(("token hf_" + "b" * 34).encode("utf-16"))
+    (tmp_path / "clean.bin").write_bytes(b"\x00\x01\x02nothing here\x00")
+    (tmp_path / "p.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 8)  # no metadata, no text scan
+    got = sorted((f["file"], f["kind"]) for f in check.scan(str(tmp_path), patterns_path=""))
+    assert got == [("blob.bin", "Hugging Face token"), ("log.txt", "Hugging Face token")]
+
+
 def test_history_scan_finds_a_secret_that_was_deleted_later(tmp_path, monkeypatch):
-    monkeypatch.setattr(check, "machine_values", lambda: [])
+    monkeypatch.setattr(check, "machine_values", list)
     g = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.com"]
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     (tmp_path / "x.txt").write_text("hf_" + "a" * 34 + "\n")
@@ -131,3 +142,26 @@ def test_history_scan_finds_a_secret_that_was_deleted_later(tmp_path, monkeypatc
     assert check.scan(str(tmp_path), patterns_path="") == []
     hist = check.scan_history(str(tmp_path), "HEAD", patterns_path="")
     assert [f["kind"] for f in hist] == ["Hugging Face token"]
+
+
+def test_the_wheel_ships_every_template(tmp_path):
+    """`vaultone init` on a pip install copies from the wheel, so a template missing there never reaches users."""
+    import shutil
+    import sys
+    import zipfile
+    root = Path(__file__).resolve().parents[1]
+    src = tmp_path / "src"                           # a clean copy: a stale build/ folder can't stand in
+    junk = shutil.ignore_patterns("__pycache__", "*.pyc")
+    for d in ("harness", "delegation", "templates"):
+        shutil.copytree(root / d, src / d, ignore=junk)
+    for f in ("setup.py", "pyproject.toml", "MANIFEST.in", "README.md", "LICENSE", "models.yaml"):
+        shutil.copy(root / f, src / f)
+    out = subprocess.run([sys.executable, "-m", "pip", "wheel", "-q", "--no-deps", "-w", str(tmp_path), str(src)],
+                         capture_output=True, text=True)
+    if out.returncode:
+        pytest.skip(f"cannot build a wheel here: {out.stderr.strip()[-200:]}")
+    wheel = next(tmp_path.glob("vaultone-*.whl"))
+    shipped = {n.split("harness/_defaults/", 1)[1] for n in zipfile.ZipFile(wheel).namelist()
+               if n.startswith("harness/_defaults/")}
+    templates = {p.relative_to(root).as_posix() for p in (root / "templates").rglob("*") if p.is_file()}
+    assert templates <= shipped and "models.yaml" in shipped

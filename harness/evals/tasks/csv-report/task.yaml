@@ -1,0 +1,6 @@
+prompt: >-
+  Write report.py: `python report.py sales.csv` must print one JSON object with "total" (sum of qty*price,
+  rounded to 2 decimals), "by_region" (region -> its total, rounded to 2 decimals, keys sorted
+  alphabetically) and "top_product" (the product with the most units sold). Skip rows whose qty or price
+  is not a number. Check it on sales.csv.
+tags: [implement, data, easy]

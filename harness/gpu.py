@@ -1,7 +1,7 @@
 """One model run at a time on this machine, across processes.
 
-The GPU holds one big model. A phone chat, a scheduled agent and the commerce
-scout each load the model they need and unload the others, so two of them at
+The GPU holds one big model. A phone chat, a scheduled agent and an ad
+render each load the model they need and unload the others, so two of them at
 once would evict each other's model mid-answer. Every model run takes this
 lock (an OS file lock in the home: released if the process dies) and waits
 its turn.
@@ -11,9 +11,21 @@ its turn.
 """
 from __future__ import annotations
 
+import contextlib
+import json
 import os
+import sys
+import threading
 import time
+import uuid
 from contextlib import contextmanager
+
+WAITING_FRESH = 3.0                             # seconds since a waiter last said it is waiting
+# How long each kind of work lets newer work go first. The owner is always next; an agent that has waited an hour stands
+# level with what was asked for just now, so nobody waits for ever; self-tests fill the time that nobody else wants.
+BEHIND = {"soon": 0.0, "agent": 3600.0, "spare": 12 * 3600.0}
+SAMPLE = 20.0                                   # seconds between two looks at how busy the card is
+LOG_BYTES = 4_000_000
 
 
 def _try_lock(f) -> bool:
@@ -50,21 +62,326 @@ def lock_path(home: str | None = None) -> str:
     return os.path.join(home, "model.lock")
 
 
-@contextmanager
-def model_turn(home: str | None = None, *, timeout: float = 3600.0, poll: float = 0.5, on_wait=None):
-    f = open(lock_path(home), "a+")
+# ── the line ─────────────────────────────────────────────────────────────────
+class _Place:
+    """A place in the line for the model: a small file whose name sorts by when its turn comes. A waiter keeps it fresh;
+    one that died goes stale and is passed over."""
+    def __init__(self, path: str, kind: str, since: float):
+        self.folder = path + ".line"
+        os.makedirs(self.folder, exist_ok=True)
+        when = 0.0 if kind == "owner" else since + BEHIND[kind]
+        self.name = f"{when:017.3f}-{since:017.3f}-{uuid.uuid4().hex[:8]}"
+        self.stay()
+
+    def stay(self) -> None:
+        with contextlib.suppress(OSError), open(os.path.join(self.folder, self.name), "w"):
+            pass
+
+    def first(self) -> bool:
+        self.stay()
+        for other in sorted(os.listdir(self.folder)):
+            if other >= self.name:
+                return True
+            with contextlib.suppress(OSError):   # it left just now
+                if time.time() - os.path.getmtime(os.path.join(self.folder, other)) < WAITING_FRESH:
+                    return False
+                os.remove(os.path.join(self.folder, other))
+        return True
+
+    def leave(self) -> None:
+        with contextlib.suppress(OSError):
+            os.remove(os.path.join(self.folder, self.name))
+
+
+# ── what the time went to ────────────────────────────────────────────────────
+def _busy() -> int | None:
+    import subprocess
     try:
-        if not _try_lock(f):
+        r = subprocess.run(["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return int(r.stdout.split()[0])
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
+def _watch(over: threading.Event, seen: list[int]) -> None:
+    while not over.wait(SAMPLE):
+        if (v := _busy()) is None:
+            return
+        seen.append(v)
+
+
+def _write_down(home: str | None, row: dict) -> None:
+    path = os.path.join(os.path.dirname(lock_path(home)), "gpu-log.jsonl")
+    with contextlib.suppress(OSError):
+        if os.path.exists(path) and os.path.getsize(path) > LOG_BYTES:
+            os.replace(path, path + ".old")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def spent(home: str | None = None, hours: float = 24.0) -> dict:
+    """Where the last `hours` went: hours per user of the model, how busy the card was meanwhile, how long they stood in line, and
+    how much of the time nobody used it."""
+    now, by, first = time.time(), {}, None
+    path = os.path.join(os.path.dirname(lock_path(home)), "gpu-log.jsonl")
+    rows = []
+    for p in (path + ".old", path):
+        if os.path.isfile(p):
+            with open(p, encoding="utf-8") as f:
+                for x in f:
+                    with contextlib.suppress(ValueError):
+                        rows.append(json.loads(x))
+    for r in rows:
+        first = min(first or r["at"], r["at"])
+        used = min(r["seconds"], r["at"] + r["seconds"] - (now - hours * 3600))
+        if used <= 0:
+            continue
+        b = by.setdefault(r["who"], {"who": r["who"], "kind": r["kind"], "seconds": 0.0, "waited": 0.0, "turns": 0, "_busy": 0.0, "_seen": 0.0})
+        b["seconds"] += used
+        b["waited"] += r["waited"]
+        b["turns"] += 1
+        if r.get("busy") is not None:
+            b["_busy"] += r["busy"] * used
+            b["_seen"] += used
+    span = min(hours * 3600, now - first) if first else 0.0
+    out = sorted(by.values(), key=lambda b: -b["seconds"])
+    for b in out:
+        seen = b.pop("_seen")
+        total = b.pop("_busy")
+        b["busy"] = round(total / seen) if seen else None
+    return {"span": span, "used": sum(b["seconds"] for b in out), "by": out}
+
+
+# ── pause ────────────────────────────────────────────────────────────────────
+_held: dict | None = None                       # this process's turn: its lock file, note and whether it is the owner's
+
+
+def pause(on: bool, home: str | None = None) -> None:
+    """Keep agents and scripts off the GPU, until it is switched off again. The owner's own chats still run."""
+    path = lock_path(home) + ".paused"
+    if on and not os.path.exists(path):
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(str(time.time()))
+    elif not on:
+        for left in range(200, -1, -1):          # Windows refuses while an agent is just reading it; ignored, the pause never ended
+            try:
+                os.remove(path)
+                return
+            except FileNotFoundError:
+                return
+            except PermissionError:
+                if not left:
+                    raise
+                time.sleep(0.01)
+
+
+def paused(home: str | None = None) -> float | None:
+    """When the owner paused the GPU, or None."""
+    try:
+        with open(lock_path(home) + ".paused", encoding="utf-8") as f:
+            return float(f.read() or 0) or time.time()
+    except (OSError, ValueError):
+        return None
+
+
+def give_way(clean=None) -> bool:
+    """Called between two pieces of work. If the GPU is paused, `clean` frees its memory, the lock goes to whoever
+    the owner wants, and this returns True once the pause is over and the lock is back."""
+    global _held
+    mine = _held
+    if mine is None or mine["owner"] or not paused(mine["home"]):
+        return False
+    if clean:
+        clean()
+    _note(mine, on=False)
+    _held = None
+    _unlock(mine["file"])
+    while paused(mine["home"]) or not _try_lock(mine["file"]):
+        time.sleep(0.5)
+    _held = mine
+    _note(mine)
+    return True
+
+
+def _note(turn: dict, on: bool = True) -> None:
+    path = lock_path(turn["home"]) + ".user"
+    with contextlib.suppress(OSError):
+        if on:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(turn["note"], f)
+        else:
+            os.remove(path)
+
+
+def using(home: str | None = None) -> dict | None:
+    """Who has the model now: {"who", "doing", "since", "owner"}, or None when nobody does."""
+    path = lock_path(home)
+    with open(path, "a+") as f:
+        if _try_lock(f):                        # free; a note left by a killed process means nothing
+            _unlock(f)
+            return None
+    try:
+        with open(path + ".user", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {"who": "Another program", "doing": "", "since": os.path.getmtime(path), "owner": False}
+
+
+def in_use(home: str | None = None) -> str:
+    """One line for someone who has to wait."""
+    now = using(home)
+    if now is None and paused(home):
+        return "waiting: the GPU is paused"
+    return "waiting for the model" + (f": {now['who']} is using it" + (f" ({now['doing']})" if now["doing"] else "")
+                                      if now else "")
+
+
+_long: LongTurn | None = None               # the long run that has the model now, if one of this process does
+
+
+def between_steps(client) -> None:
+    """For an agent working inside another's run (delegate): its steps let people in like the run's own. Without it a phone message
+    waited for the whole handed-over job."""
+    if _long is not None:
+        _long.next_step(client)
+
+
+class LongTurn:
+    """The model lock for a run that may take hours: held while it works, offered to others between steps, so a
+    scheduled agent or a phone message waits for one step and not for the whole run.
+
+        with LongTurn(home) as turn:
+            ...each step: turn.next_step(client)
+            ...while a person decides: with turn.released(): ask()
+    """
+    GAP = 1.0                                   # longer than a waiter's poll, so a waiter gets the lock
+
+    def __init__(self, home: str | None = None, timeout: float = 12 * 3600.0, on_wait=None, who: str = "",
+                 doing: str = "", owner: bool = False):
+        self._since = time.time()
+        self._take = lambda: model_turn(home, timeout=timeout, on_wait=on_wait, who=who, doing=doing, owner=owner, since=self._since)
+        self._waiting = lock_path(home) + ".waiting"
+        self._held = None
+
+    def __enter__(self) -> LongTurn:
+        global _long
+        self._held = self._take()
+        self._held.__enter__()
+        _long = self
+        return self
+
+    def __exit__(self, *exc) -> None:
+        global _long
+        held, self._held = self._held, None
+        if _long is self:
+            _long = None
+        if held:
+            held.__exit__(None, None, None)
+
+    @contextmanager
+    def released(self):
+        """Give the model up for a while. An exception inside leaves it given up: the run is over."""
+        self.__exit__()
+        yield
+        self._since = time.time() - BEHIND["agent"]     # back in after those who wait now, before agents that came later
+        self.__enter__()
+
+    def next_step(self, client) -> None:
+        """Between two steps: let one waiter in, then make sure our model is the loaded one again."""
+        try:
+            wanted = time.time() - os.path.getmtime(self._waiting) < WAITING_FRESH
+        except OSError:
+            wanted = False
+        if wanted:
+            with self.released():
+                time.sleep(self.GAP)
+            client.activate()
+
+
+@contextmanager
+def model_turn(home: str | None = None, *, timeout: float = 3600.0, poll: float = 0.5, on_wait=None, who: str = "",
+               doing: str = "", owner: bool = False, soon: bool = False, spare: bool = False, since: float | None = None):
+    """`who` and `doing` tell the phone and anyone waiting what the GPU is busy with; a script goes by its name.
+    `owner`: a person is waiting for this, so a pause does not hold it back and a long run lets it in
+    between two steps. `soon`: the owner asked for it earlier, so only the second. `spare`: useful, but nobody waits for it
+    (self-tests): it fills the time the others leave. Within a kind, who came first goes first."""
+    path = lock_path(home)
+    note = path + ".waiting"                    # tells a LongTurn that a person wants the model
+
+    def waiting() -> None:                      # two agents that let each other in would read everything again each step
+        if owner or soon:
+            with contextlib.suppress(OSError), open(note, "w"):
+                pass
+    if not owner and paused(home):
+        if on_wait:
+            on_wait()
+        while paused(home):
+            time.sleep(poll)
+    kind, came = "owner" if owner else "soon" if soon else "spare" if spare else "agent", time.time()
+    place = _Place(path, kind, since or came)
+    over, seen, began = threading.Event(), [], 0.0
+    try:
+        with file_lock(path, timeout=timeout, poll=poll, on_wait=on_wait, on_poll=waiting, may=place.first if timeout else None,
+                       busy="the model stayed busy for too long") as f:
+            place.leave()
+            began = time.time()
+            threading.Thread(target=_watch, args=(over, seen), daemon=True).start()
+            with _turn(f, home, note, who, doing, owner, soon):
+                yield
+    finally:
+        over.set()
+        place.leave()
+        if began:
+            script = os.path.splitext(os.path.basename(sys.argv[0] or "python"))[0]
+            _write_down(home, {"at": round(began), "who": who or f"The {script} script", "doing": doing, "kind": kind, "seconds": round(time.time() - began, 1),
+                               "waited": round(began - came, 1), "busy": round(sum(seen) / len(seen)) if seen else None})
+
+
+@contextmanager
+def _turn(f, home, note: str, who: str, doing: str, owner: bool, soon: bool):
+    global _held
+    if owner or soon:
+        with contextlib.suppress(OSError):  # our wait is over; anyone else still waiting writes it again
+            os.remove(note)
+    script = os.path.splitext(os.path.basename(sys.argv[0] or "python"))[0]
+    _held = {"file": f, "home": home, "owner": owner,
+             "note": {"who": who or f"The {script} script", "doing": doing, "since": time.time(), "owner": owner}}
+    _note(_held)
+    try:
+        give_way()                          # paused while we stood in line
+        yield
+    finally:
+        _note(_held or {"home": home}, on=False)
+        _held = None
+
+
+@contextmanager
+def file_lock(path: str, *, timeout: float = 10.0, poll: float = 0.02, on_wait=None, on_poll=None,
+              busy: str = "", may=None):
+    """Hold an OS lock on `path`, waiting for whichever thread or process has it. `may`: is it our turn to try?"""
+    with open(path, "a+") as f:
+        mine = lambda: (may is None or may()) and _try_lock(f)      # noqa: E731
+        if not mine():
             if on_wait:
                 on_wait()
             deadline = time.monotonic() + timeout
-            while not _try_lock(f):
+            while not mine():
                 if time.monotonic() > deadline:
-                    raise TimeoutError("the model stayed busy for too long")
-                time.sleep(poll)
+                    raise TimeoutError(busy or f"{path} stayed locked for too long")
+                if on_poll:
+                    on_poll()
+                # the first in line looks often: a program that knows no line let go for a few milliseconds between its calls, and always got it back
+                again = time.monotonic() + poll
+                while may is not None and time.monotonic() < again - .002 and may():
+                    time.sleep(.002)
+                    if _try_lock(f):
+                        break
+                else:
+                    time.sleep(max(0.0, again - time.monotonic()))
+                    continue
+                break
         try:
-            yield
+            yield f
         finally:
             _unlock(f)
-    finally:
-        f.close()

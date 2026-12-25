@@ -54,7 +54,11 @@
     <button id="agents-refresh" class="link right" title="Refresh">↻</button>
   </header>
   <div id="agents-dash" class="page">
+    <div id="dash-digest"></div>
+    <div id="dash-messages"></div>
+    <div id="dash-posts"></div>
     <div id="dash-list"></div>
+    <div id="dash-board"></div>
     <button id="agent-new" class="wide">+ New agent</button>
     <p id="agent-warn" class="muted small"></p>
   </div>
@@ -70,11 +74,36 @@
   </header>
   <div class="page">
     <details id="studio" class="card studio">
-      <summary><b>✨ Create</b><small>Ads, photos, clips, voiceovers, music, 3D and games on this PC</small></summary>
+      <summary><b>✨ Create</b><small>Films, animations, ads, photos, music, 3D, games and your own tools</small></summary>
       <div id="s-kinds" class="chips kinds"></div>
       <p id="s-kind-note" class="muted small"></p>
-      <label class="field" data-for="image music game voice photo clip"><span id="s-prompt-label">Describe it</span>
+      <div class="field" data-for="photo clip">
+        <div id="s-ref" class="grid"></div>
+        <label class="button wide center">Choose one photo<input type="file" id="s-ref-pick" accept="image/*" hidden></label>
+      </div>
+      <label class="field" data-for="image music game voice photo clip film animation reel tool"><span id="s-prompt-label">Describe it</span>
         <textarea id="s-prompt" rows="3"></textarea></label>
+      <div class="field words" data-for="image music game photo clip film animation">
+        <input id="s-word" type="search" placeholder="What's the word for… looks expensive" aria-label="Find a term" enterkeyhint="search">
+        <div id="s-shelves" class="chips"></div>
+        <div id="s-words" class="word-list" aria-live="polite"></div>
+      </div>
+      <div class="field" data-for="reel">
+        <label class="field"><span>Paste the link</span><input id="s-reel-link" type="text" inputmode="url" autocomplete="off" placeholder="TikTok, Instagram, YouTube, Facebook"></label>
+        <label class="button wide center">🎞️ Or choose the video<input type="file" id="s-reel-pick" accept="video/*" hidden></label>
+        <p id="s-reel-name" class="muted small" aria-live="polite">One video at a time, up to 3 minutes. If a site won't share it, save the reel and choose the file here.</p>
+      </div>
+      <label class="field" data-for="film"><span>Medium</span><select id="s-medium"><option value="">Let the crew decide</option></select></label>
+      <label class="field" data-for="film reel"><span>Product in the story</span><select id="s-placed"><option value="">None</option></select></label>
+      <label class="field" data-for="film"><span>Shots</span><select id="s-count"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option><option>8</option></select></label>
+      <label class="field" data-for="animation"><span>Style</span><select id="s-code-style"><option value="">Let it pick</option></select></label>
+      <label class="field" data-for="animation"><span>Length</span><select id="s-anim-seconds"><option value="15">15 s</option><option value="30" selected>30 s</option><option value="45">45 s</option><option value="60">1 min</option></select></label>
+      <label class="field check" data-for="animation"><input type="checkbox" id="s-narrator" checked><span>With a narrator</span></label>
+      <label class="field" data-for="film animation"><span>Shape</span><select id="s-film-shape"><option value="tall">Tall (phone, 9:16)</option><option value="wide">Wide (16:9)</option></select></label>
+      <label class="field" data-for="film"><span>Music</span><select id="s-film-music"><option value="own">Made for this film, cuts on its beat</option><option value="song">A known song, I add it in the app</option><option value="none">No music</option></select></label>
+      <label class="field" data-for="film"><span>Song tempo (beats a minute, for a known song)</span><input id="s-bpm" type="number" min="50" max="200" inputmode="numeric" placeholder="92"></label>
+      <button id="s-plan" class="wide" data-for="film">🎬 Plan it with the crew</button>
+      <div id="s-brief" class="brief" data-for="film"></div>
       <label class="field" data-for="voice"><span>Voice</span>
         <select id="s-speaker"><option>Zoey</option><option>Miles</option></select></label>
       <label class="field" data-for="image"><span>Your product <small class="muted">(taught with 🎓 Teach; optional)</small></span>
@@ -85,6 +114,7 @@
         <textarea id="s-lyrics" rows="4" placeholder="[verse]&#10;Wake up early, sun is gold&#10;[chorus]&#10;..."></textarea></label>
       <label class="field" data-for="music"><span>Length</span><select id="s-seconds">
         <option value="15">15 s</option><option value="30" selected>30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="180">3 min</option></select></label>
+      <div id="s-shot" data-for="photo clip"></div>
       <label class="field" data-for="photo"><span>Image model</span>
         <select id="s-photo-model">
           <option value="auto">Auto</option>
@@ -93,10 +123,6 @@
         </select>
         <small class="muted" id="s-model-help"></small>
       </label>
-      <div class="field" data-for="photo clip">
-        <div id="s-ref" class="grid"></div>
-        <label class="button wide center">Choose one photo<input type="file" id="s-ref-pick" accept="image/*" hidden></label>
-      </div>
       <div class="field" data-for="ad 3d train"><span>Product photos <small class="muted">(the first is the main one; ads use 3, training up to 30)</small></span>
         <div id="s-photos" class="photos"></div>
         <label class="button wide center">📷 Add photos<input type="file" id="s-pick" accept="image/*" multiple hidden></label>
@@ -134,7 +160,7 @@
       <button id="s-make" class="wide primary" data-for="ad">🎬 Make video</button>
       <button id="s-3d" class="wide primary" data-for="3d">🧊 Make 3D model</button>
       <button id="s-train" class="wide primary" data-for="train">🎓 Teach it this product</button>
-      <button id="s-go" class="wide primary" data-for="image music game voice photo clip">Make it</button>
+      <button id="s-go" class="wide primary" data-for="image music game voice photo clip film animation reel tool">Make it</button>
       <p class="muted small">Everything waits its turn for the graphics card. You can close the app; it keeps going.</p>
     </details>
     <div id="studio-jobs"></div>

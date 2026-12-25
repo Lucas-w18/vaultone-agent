@@ -1,6 +1,22 @@
 #!/usr/bin/env sh
 # One-step setup on Linux or macOS: ./install.sh   (safe to run again: it only adds what is missing)
+# Without a checkout: curl -fsSL https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/install.sh | sh
+#   clones into ~/.local/share/vaultone (or $VAULTONE_DIR) and goes on from there.
 set -e
+case "$0" in
+*install.sh) ;;
+*)  DEST="${VAULTONE_DIR:-$HOME/.local/share/vaultone}"
+    echo "Getting VaultOne into $DEST"
+    command -v git >/dev/null 2>&1 || { echo "git is not installed (Ubuntu/Debian: sudo apt install git)."; exit 1; }
+    if [ -d "$DEST/.git" ]; then
+        git -C "$DEST" pull --ff-only || { echo "Could not update $DEST. Move it aside and run this again."; exit 1; }
+    else
+        git clone --depth 1 "${VAULTONE_REPO:-https://github.com/Lucas-w18/vaultone-agent}" "$DEST"
+    fi
+    # stdin is this script, so the setup questions need the terminal; without one they take their defaults
+    if (: </dev/tty) 2>/dev/null; then exec sh "$DEST/install.sh" </dev/tty; fi
+    exec sh "$DEST/install.sh" --yes </dev/null ;;
+esac
 cd "$(dirname "$0")"
 say() { printf '\n== %s\n' "$1"; }
 
@@ -26,7 +42,7 @@ LOG=.venv/pip.log                                   # pip's warnings, shown only
     "$VPY" -m pip install --quiet -e . 2>>"$LOG" || { cat "$LOG"; echo "Installing failed (the messages above say why)."; exit 1; }
 
 say "Setting up: your model, what the agent may do, and your own context"
-"$VPY" -m harness setup || { echo "Setup failed (see above). Run it again with: ./run.sh setup"; exit 1; }
+"$VPY" -m harness setup "$@" || { echo "Setup failed (see above). Run it again with: ./run.sh setup"; exit 1; }
 
 say "Done"
 cat <<'EOF'

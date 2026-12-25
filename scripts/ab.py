@@ -9,6 +9,7 @@ import ast
 import json
 import os
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from harness import ads, media  # noqa: E402
@@ -29,11 +30,11 @@ def main() -> int:
         name, value = s.split("=", 1)
         mod, attr = name.split(".", 1)
         setattr({"ads": ads}[mod], attr, ast.literal_eval(value))   # True, False, 1.5, "x"
-    jobs = json.load(open(os.path.expanduser("~/.vaultone/studio-jobs.json"), encoding="utf-8"))
+    jobs = json.loads(Path(os.path.expanduser("~/.vaultone/studio-jobs.json")).read_text(encoding="utf-8"))
     cfg = media.config(os.path.expanduser("~/.vaultone"))
     for jid in ids:
         job = next(j for j in jobs if j["id"].endswith(jid))
-        photos = [open(p, "rb").read() for p in job["photos"]]
+        photos = [Path(p).read_bytes() for p in job["photos"]]
         with model_turn(timeout=12 * 3600):
             r = ads.make_ad(cfg, ads.setup(cfg), out + "/ws", photos[0], job["lines"], scenes=job["scenes"] or None,
                             more_photos=photos[1:], title=job["title"], price=job["price"],

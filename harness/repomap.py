@@ -53,7 +53,8 @@ def _files(root: str) -> list[str]:
     return found[:MAX_FILES]
 
 
-def build(root: str, max_chars: int = MAX_CHARS) -> str:
+def _scan(root: str) -> tuple[dict[str, list[str]], dict[str, set]]:
+    """Each source file's definitions and the words it uses."""
     defs: dict[str, list[str]] = {}
     words: dict[str, set] = {}
     for rel in _files(root):
@@ -69,9 +70,11 @@ def build(root: str, max_chars: int = MAX_CHARS) -> str:
                  if any(m.groups())]
         defs[rel] = list(dict.fromkeys(n for n in names if not n.startswith("__")))
         words[rel] = set(_WORD.findall(text))
-    if not defs:
-        return "(no source files found)"
+    return defs, words
 
+
+def _users(defs: dict[str, list[str]], words: dict[str, set]) -> Counter:
+    """File -> how many other files use its distinctive symbols."""
     df: Counter = Counter()                       # word -> files that mention it
     for ws in words.values():
         df.update(ws)
@@ -81,15 +84,20 @@ def build(root: str, max_chars: int = MAX_CHARS) -> str:
         for n in names:
             if len(n) >= 4 and df[n] <= common:
                 owner.setdefault(n, set()).add(rel)
-    users: Counter = Counter()                    # file -> how many other files use its symbols
+    users: Counter = Counter()
     for rel, ws in words.items():
         for f in {f for n in ws & owner.keys() for f in owner[n]} - {rel}:
             users[f] += 1
+    return users
 
-    def score(rel):
-        return users[rel]
+
+def build(root: str, max_chars: int = MAX_CHARS) -> str:
+    defs, words = _scan(root)
+    if not defs:
+        return "(no source files found)"
+    users = _users(defs, words)
     lines, used = [], 0
-    for rel in sorted(defs, key=lambda r: (-score(r), r)):
+    for rel in sorted(defs, key=lambda r: (-users[r], r)):
         line = f"{rel}: {', '.join(defs[rel][:25])}" if defs[rel] else rel
         if used + len(line) > max_chars:
             lines.append(f"[… {len(defs) - len(lines)} more files]")

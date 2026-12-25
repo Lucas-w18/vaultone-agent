@@ -23,7 +23,7 @@ def test_photos_become_square_captioned_images_and_tiny_or_broken_ones_are_skipp
     assert [n for n in imgs if n.endswith(".png")] == ["00.png", "01.png", "04.png", "05.png"]
     assert (tmp_path / "images" / "00.txt").read_text(encoding="utf-8") == "rosebear, red rose teddy bear"
     assert Image.open(tmp_path / "images" / "00.png").size == (768, 768)
-    assert "num_repeats = 10" in open(toml, encoding="utf-8").read()
+    assert "num_repeats = 10" in Path(toml).read_text(encoding="utf-8")
 
 
 def test_training_runs_four_steps_then_installs_the_lora(tmp_path, monkeypatch):
@@ -38,7 +38,7 @@ def test_training_runs_four_steps_then_installs_the_lora(tmp_path, monkeypatch):
     def run(cmd, **kw):
         ran.append(os.path.basename(cmd[1]))
         if cmd[1].endswith("convert_lora.py"):
-            open(cmd[cmd.index("--output") + 1], "wb").write(b"lora")
+            Path(cmd[cmd.index("--output") + 1]).write_bytes(b"lora")
         return R()
     name = train.train(str(comfy), str(tmp_path / "w"), [_png()] * 5, "Rose Bear", "bear", run=run)
     assert ran == ["zimage_cache_latents.py", "zimage_cache_text_encoder_outputs.py", "zimage_train_network.py",
@@ -66,8 +66,8 @@ def test_trial_pairs_captions_by_photo_and_refuses_to_reuse_a_cache(tmp_path):
 
 
 def test_product_trial_converts_every_checkpoint_without_installing(tmp_path, monkeypatch):
-    from contextlib import contextmanager
     import sys
+    from contextlib import contextmanager
 
     for i in range(4):
         (tmp_path / f"{i}.png").write_bytes(_png())

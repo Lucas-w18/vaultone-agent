@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 import pytest
 
@@ -47,7 +48,7 @@ You find products that sell.
     assert a.role == "You find products that sell." and a.workspace.endswith("ws")
 
 
-@pytest.mark.parametrize("front", ["mode: robot", "permissions: yolo", "tools: bash", "every: 1h",
+@pytest.mark.parametrize("front", ["mode: robot", "permissions: yolo", "tools: {bash: yes}", "every: 1h",
                                    "every: soon\ntask: x"])
 def test_bad_agents_are_skipped_with_a_warning(home, front):
     agent_file(home, "bad", f"---\n{front}\n---\nrole\n")
@@ -169,7 +170,7 @@ def test_agent_memory_files_load_into_every_session(home, tmp_path):
     gw = Gateway(Project.at(str(home)), client_factory=lambda n: Fake([]))
     sys = gw.create("@mind", "agent").session.messages[0]["content"]
     assert "## Your memory: self.md" in sys and "Wren" in sys
-    assert "newest entry" in sys and "older part not shown" in sys and "missing.md" not in sys
+    assert "newest entry" in sys and "chars not shown here" in sys and "missing.md" not in sys
 
 
 def test_delete_a_conversation_and_its_search_entries(home):
@@ -206,8 +207,8 @@ def test_media_files_served_only_from_the_media_folder(home):
     ws = live.dispatcher.workspace
     import os
     os.makedirs(os.path.join(ws, "media"), exist_ok=True)
-    open(os.path.join(ws, "media", "fox.mp4"), "wb").write(b"\0" * 10)
-    open(os.path.join(ws, "secret.png"), "wb").write(b"x")
+    Path(os.path.join(ws, "media", "fox.mp4")).write_bytes(b"\0" * 10)
+    Path(os.path.join(ws, "secret.png")).write_bytes(b"x")
     path, ctype = gw.media_file(live.session.id, "media/fox.mp4")
     assert ctype == "video/mp4" and path.endswith("fox.mp4")
     for bad in ("media/../secret.png", "secret.png", "media/fox.txt", "../models.yaml", "media/none.png"):
@@ -216,7 +217,9 @@ def test_media_files_served_only_from_the_media_folder(home):
 
 
 def test_photos_and_view_image_reach_the_model(home, tmp_path):
-    import base64, io
+    import base64
+    import io
+
     from PIL import Image
     buf = io.BytesIO()
     Image.new("RGB", (3000, 2000), "red").save(buf, "PNG")
@@ -252,9 +255,10 @@ def test_images_dropped_for_models_without_vision():
 def test_isolated_agent_is_sealed_both_ways(home, tmp_path):
     """An isolated agent: own home, minimal tools, invisible to everything shared."""
     import os
+
+    from harness import recall
     from harness.agents import ISOLATED_TOOLS, mind_home
     from harness.learn import pending
-    from harness import recall
     (home / "USER.md").write_text("the user's private notes", encoding="utf-8")
     agent_file(home, "vale", "---\nisolated: true\npermissions: auto\nmemory: [self.md]\nevery: 4h\ntask: Free time.\n---\nYou persist.")
     agent_file(home, "helper", "---\npermissions: auto\n---\nHelps.")
@@ -302,7 +306,7 @@ def test_isolated_agent_is_sealed_both_ways(home, tmp_path):
     assert live.session.id in [s["id"] for s in gw.sessions()]            # the user still sees it
     assert "nothing found" in recall.search(str(home), "pumpkin")
     assert all("pumpkin" not in t for _, _, t in pending(str(home), {}))
-    assert not os.path.isfile(proj.handoff_path) or "pumpkin" not in open(proj.handoff_path, encoding="utf-8").read()
+    assert not os.path.isfile(proj.handoff_path) or "pumpkin" not in Path(proj.handoff_path).read_text(encoding="utf-8")
     with pytest.raises(GatewayError):
         gw.set_model(gw.create("a", "chat"), "@vale")                     # no carrying a shared chat into it
     gw.delete_session(live.session.id)
@@ -342,3 +346,16 @@ def test_lens_agent_ships_with_a_new_home(tmp_path):
     assert a.workspace == os.path.realpath(home / "lens") and a.memory == ("lens.md",) and a.every
     assert set(a.tools) == {"read_file", "write_file", "edit_file", "list_dir", "web_search", "web_fetch"}
     assert (home / "lens" / "lens.md").is_file()
+
+
+def test_a_claude_code_subagent_file_loads_as_is(tmp_path):
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "agents" / "code-reviewer.md").write_text(
+        "---\nname: code-reviewer\ndescription: Reviews code for quality and security. Use after code changes.\n"
+        "tools: Read, Grep, Glob, Bash, WebFetch\nmodel: inherit\ncolor: blue\n---\n"
+        "You are a senior code reviewer.\n", encoding="utf-8")
+    agents, warnings = load_agents(str(tmp_path))
+    a = agents["code-reviewer"]
+    assert a.tools == ("read_file", "grep", "glob", "bash", "web_fetch") and a.model is None
+    assert a.description.startswith("Reviews code") and a.role == "You are a senior code reviewer."
+    assert not warnings

@@ -92,7 +92,7 @@ def test_files_never_leave_the_workspace_or_show_secrets(tmp_path):
     assert (tmp_path / "income" / "STATE.md").read_text(encoding="utf-8") == "new"
 
 
-def test_dashboard_endpoints_and_run_now(server, tmp_path):
+def test_dashboard_endpoints_and_run_now(server, tmp_path, monkeypatch):
     home = server.gw.project.home
     model = next(iter(server.gw.registry.models))
     ws = tmp_path / "ws"
@@ -128,13 +128,18 @@ def test_dashboard_endpoints_and_run_now(server, tmp_path):
     assert server.authed("POST", "/api/agents/nobody/run", {}).status == 404
     s = json.loads(server.authed("GET", "/api/system").body)
     assert "disk" in s and s["jobs"][0]["name"] == "@income"
+    assert s["paused"] is None and s["using"] is None
+    monkeypatch.setattr("harness.gateway.core.Gateway._empty_gpu", lambda self: None)     # not this PC's real models
+    assert json.loads(server.authed("POST", "/api/gpu/pause", {"on": True}).body)["paused"]
+    assert json.loads(server.authed("POST", "/api/gpu/pause", {"on": False}).body)["paused"] is None
     m = json.loads(server.authed("GET", "/api/media").body)
     assert any(i["file"] == "x.png" and i["agent"] == "income" for i in m["items"])
 
 
 def test_hook_versions_of_one_ad_are_one_card(tmp_path):
-    from harness.gateway.dashboard import media_items
     import json as _json
+
+    from harness.gateway.dashboard import media_items
     m = tmp_path / "media"
     m.mkdir()
     for k, suf in enumerate(("", "-hook2", "-hook3")):
@@ -148,3 +153,18 @@ def test_hook_versions_of_one_ad_are_one_card(tmp_path):
     assert len(ads) == 1 and ads[0]["file"] == "20261211-1-raincoat-ad.mp4"
     assert [v["hook"] for v in ads[0]["versions"]] == ["hook 1", "hook 2", "hook 3"]
     assert any(i["file"] == "other.png" for i in items)
+
+
+def test_the_system_page_names_the_model_llama_cpp_has_loaded(tmp_path, monkeypatch):
+    import httpx
+
+    from harness.gateway import dashboard
+
+    def get(url, timeout):
+        if ":8080/v1/models" not in url:
+            raise httpx.ConnectError("off")
+        return httpx.Response(200, json={"data": [{"id": "muse", "status": {"value": "loaded"}},
+                                                  {"id": "qwen", "status": {"value": "unloaded"}}]})
+    monkeypatch.setattr(httpx, "get", get)
+    s = dashboard.system(str(tmp_path), llama="http://h:8080")
+    assert s["engine"] and s["loaded_models"] == [{"name": "muse"}] and not s["comfyui"]

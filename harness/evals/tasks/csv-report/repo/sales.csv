@@ -1,0 +1,9 @@
+region,product,qty,price
+north,bear,3,24.99
+south,card,10,3.99
+north,box,2,7.50
+east,bear,1,24.99
+south,bear,n/a,24.99
+east,card,4,3.99
+west,box,,7.50
+north,card,6,3.99

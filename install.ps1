@@ -1,10 +1,29 @@
 # One-step setup on Windows. Double-click install.cmd, or run: powershell -ExecutionPolicy Bypass -File install.ps1
+# Without a checkout: irm https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/install.ps1 | iex
+#   clones into %LOCALAPPDATA%\vaultone (or $env:VAULTONE_DIR) and goes on from there.
 # Safe to run again: it only adds what is missing.
 $ErrorActionPreference = "Continue"   # "Stop" would abort on any pip warning (PowerShell 5.1 treats stderr as an error)
-Set-Location $PSScriptRoot
 
 function Say($msg) { Write-Host "`n== $msg" -ForegroundColor Cyan }
 function Stop-Setup($msg) { Write-Host "`n$msg" -ForegroundColor Yellow; exit 1 }
+
+if (-not $PSScriptRoot) {      # piped into iex: `return`, because `exit` would close the user's window
+    $dest = if ($env:VAULTONE_DIR) { $env:VAULTONE_DIR } else { Join-Path $env:LOCALAPPDATA "vaultone" }
+    $from = if ($env:VAULTONE_REPO) { $env:VAULTONE_REPO } else { "https://github.com/Lucas-w18/vaultone-agent" }
+    Say "Getting VaultOne into $dest"
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+        Write-Host "git is not installed. Get it from https://git-scm.com/download/win, then run this again." -ForegroundColor Yellow
+        return
+    }
+    if (Test-Path (Join-Path $dest ".git")) { git -C $dest pull --ff-only } else { git clone --depth 1 $from $dest }
+    if ($LASTEXITCODE) {
+        Write-Host "Could not get or update $dest (git says why above)." -ForegroundColor Yellow
+        return
+    }
+    powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dest "install.ps1")
+    return
+}
+Set-Location $PSScriptRoot
 
 Say "Checking Python (3.12 or newer)"
 $py = $null

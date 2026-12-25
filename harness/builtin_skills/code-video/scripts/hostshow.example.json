@@ -1,0 +1,177 @@
+{
+ "page": "hostshow.html",
+ "faster": 1.06,
+ "slots": 5,
+ "gold": [
+  "zero",
+  "five",
+  "free",
+  "Earshot",
+  "Pixelcore",
+  "OpenWhispr",
+  "OpenSEO",
+  "three.js",
+  "light",
+  "Tuesday",
+  "made"
+ ],
+ "cast": {},
+ "shots": [
+  {
+   "say": "I run a whole studio, and I pay for zero apps.",
+   "look": "fox",
+   "face": "smug",
+   "do": "point",
+   "punch": true,
+   "place": "desk"
+  },
+  {
+   "say": "Here are five free tools that do it.",
+   "look": "two",
+   "face": "smile",
+   "do": "cheer",
+   "friend": "hop",
+   "place": "desk"
+  },
+  {
+   "say": "One. Earshot.",
+   "look": "two",
+   "face": "smile",
+   "do": "type",
+   "card": {
+    "n": 1,
+    "kick": "Leonxlnx /",
+    "title": "earshot",
+    "tags": [
+     "MIT",
+     "922 sounds"
+    ],
+    "colour": "#ffc93c"
+   },
+   "place": "desk"
+  },
+  {
+   "say": "You describe a sound, it makes the sound. Footsteps, rain, crowds.",
+   "look": "fox",
+   "face": "smile",
+   "do": "shrug",
+   "sounds": [
+    [
+     "fx/rain.wav",
+     1.9,
+     0.5
+    ]
+   ],
+   "cut": [
+    {
+     "look": "friend",
+     "friend": "dance",
+     "face": "wow"
+    }
+   ],
+   "place": "desk"
+  },
+  {
+   "say": "Two. Pixelcore. Pixel art with real light in it.",
+   "look": "two",
+   "face": "wow",
+   "do": "point",
+   "card": {
+    "n": 2,
+    "kick": "xikhar /",
+    "title": "pixelcore",
+    "tags": [
+     "MIT",
+     "agent skill"
+    ],
+    "colour": "#7ad3ff"
+   },
+   "place": "desk"
+  },
+  {
+   "say": "Three. OpenWhispr. You talk, and it types.",
+   "look": "close",
+   "face": "smile",
+   "do": "rest",
+   "card": {
+    "n": 3,
+    "kick": "OpenWhispr /",
+    "title": "openwhispr",
+    "tags": [
+     "MIT",
+     "works offline"
+    ],
+    "colour": "#ff8f6b"
+   },
+   "place": "desk"
+  },
+  {
+   "say": "I have not touched my keyboard since Tuesday.",
+   "look": "fox",
+   "face": "smug",
+   "do": "shrug",
+   "cut": [
+    {
+     "look": "friend",
+     "friend": "sit",
+     "face": "think"
+    }
+   ],
+   "after": 0.3,
+   "place": "desk"
+  },
+  {
+   "say": "Four. OpenSEO. It shows you how people find your site.",
+   "look": "two",
+   "face": "smile",
+   "do": "type",
+   "card": {
+    "n": 4,
+    "kick": "every-app /",
+    "title": "open-seo",
+    "tags": [
+     "MIT",
+     "31k stars"
+    ],
+    "colour": "#9be36b"
+   },
+   "place": "desk"
+  },
+  {
+   "say": "And five is three.js.",
+   "look": "close",
+   "face": "think",
+   "do": "rest",
+   "card": {
+    "n": 5,
+    "kick": "mrdoob /",
+    "title": "three.js",
+    "tags": [
+     "MIT",
+     "3D in a browser"
+    ],
+    "colour": "#c9a2ff"
+   },
+   "place": "desk"
+  },
+  {
+   "say": "Which is awkward. Because that is what I am made of.",
+   "look": "fox",
+   "face": "wow",
+   "do": "shrug",
+   "friend": "hide",
+   "after": 0.45,
+   "quiet": true,
+   "place": "desk"
+  },
+  {
+   "say": "Follow for more, before somebody closes this tab.",
+   "look": "two",
+   "face": "smile",
+   "do": "wave",
+   "friend": "dance",
+   "card": null,
+   "place": "desk"
+  }
+ ]
+}

@@ -1,14 +1,25 @@
 """Wire adapters. Each provider turns the neutral message list + tool specs
-into its own request and the reply back into a Response. No retries, no
-validation, no fallback here — that is client.py's job."""
+into its own request and the reply back into a Response. The only retry here is
+waiting out a server that is loading a model, or a connection that broke; other retries,
+validation and fallback are client.py's job."""
 from __future__ import annotations
 
+import contextlib
 import json
+import os
+import threading
+import time
 
 import httpx
 
 from .parse import split_think_tags
 from .types import ModelConfig, ModelError, Response, ToolCall
+
+BUSY_WAIT = 180.0       # seconds to wait for a server that is loading or swapping a model
+BUSY_POLL = 3.0
+DROPPED_WAITS = (2.0, 5.0, 15.0)        # seconds before a request whose connection broke is sent again
+DROPPED = (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError)
+PASSING = (429, 502, 504)               # too many requests, or a gateway whose server is away for a moment
 
 
 def _args_dict(a):
@@ -18,6 +29,12 @@ def _args_dict(a):
         except json.JSONDecodeError:
             return a                      # leave malformed for validation
     return a
+
+
+def _sent_args(a) -> dict:
+    """Arguments as history may carry them. A call that was cut off is kept as text, and a server answers every later
+    request with an error as long as it is sent back like that."""
+    return a if isinstance(a, dict) else {"unreadable": str(a)[:300]}
 
 
 class Provider:
@@ -34,31 +51,66 @@ class Provider:
     def unload(self) -> None:
         pass
 
-    def stream(self, messages: list[dict], on_delta) -> Response:
-        """Tool-less completion that calls on_delta(text) as text arrives.
+    def stream(self, messages: list[dict], on_delta, tools: list[dict] | None = None) -> Response:
+        """complete(), calling on_delta(text) as text arrives.
         Default (providers without streaming): one chunk when it is done."""
-        r = self.complete(messages, None)
+        r = self.complete(messages, tools)
         if r.text and not r.error:
             on_delta(r.text)
         return r
 
+    @staticmethod
+    def _again(tries: int, e: Exception | None = None, status: int = 0) -> bool:
+        """Wait, and say whether to send the request once more. A connection that broke while the server restarted
+        ended runs an hour long. One that was never there is an error at once, unless it was there a moment ago."""
+        passing = isinstance(e, DROPPED) or status in PASSING or (tries > 0 and isinstance(e, httpx.ConnectError))
+        if not passing or tries >= len(DROPPED_WAITS):
+            return False
+        time.sleep(DROPPED_WAITS[tries])
+        return True
+
     def _stream_lines(self, url: str, body: dict, headers: dict | None = None):
-        try:
-            with self.http.stream("POST", url, json=body, headers=headers or {}) as r:
-                if r.status_code >= 400:
-                    r.read()
-                    raise ModelError(f"{self.cfg.name}: HTTP {r.status_code}: {r.text[:500]}")
-                for line in r.iter_lines():
-                    if line.strip():
-                        yield line
-        except httpx.HTTPError as e:
-            raise ModelError(f"{self.cfg.name}: request failed: {e}") from e
+        deadline, tries, begun = time.monotonic() + BUSY_WAIT, 0, False
+        while True:
+            try:
+                with self.http.stream("POST", url, json=body, headers=headers or {}) as r:
+                    status = r.status_code
+                    if status >= 400:
+                        r.read()
+                    else:
+                        for line in r.iter_lines():
+                            if line.strip():
+                                begun = True           # part of the answer is out: it can't be asked for again
+                                yield line
+                        return
+            except httpx.HTTPError as e:
+                if not begun and self._again(tries, e):
+                    tries += 1
+                    continue
+                raise ModelError(f"{self.cfg.name}: request failed: {e}") from e
+            if status == 503 and time.monotonic() <= deadline:
+                time.sleep(BUSY_POLL)          # as in _post
+            elif self._again(tries, status=status):
+                tries += 1
+            else:
+                raise ModelError(f"{self.cfg.name}: HTTP {status}: {r.text[:500]}")
 
     def _post(self, url: str, body: dict, headers: dict | None = None) -> dict:
-        try:
-            r = self.http.post(url, json=body, headers=headers or {})
-        except httpx.HTTPError as e:
-            raise ModelError(f"{self.cfg.name}: request failed: {e}") from e
+        deadline, tries = time.monotonic() + BUSY_WAIT, 0
+        while True:
+            try:
+                r = self.http.post(url, json=body, headers=headers or {})
+            except httpx.HTTPError as e:
+                if self._again(tries, e):
+                    tries += 1
+                    continue
+                raise ModelError(f"{self.cfg.name}: request failed: {e}") from e
+            if r.status_code == 503 and time.monotonic() <= deadline:
+                time.sleep(BUSY_POLL)          # the server is swapping models for another program: it comes back
+            elif self._again(tries, status=r.status_code):
+                tries += 1
+            else:
+                break
         if r.status_code >= 400:
             raise ModelError(f"{self.cfg.name}: HTTP {r.status_code}: {r.text[:500]}")
         try:
@@ -66,14 +118,14 @@ class Provider:
         except ValueError as e:
             raise ModelError(f"{self.cfg.name}: non-JSON reply: {r.text[:200]}") from e
 
-    def _finish(self, text: str, thinking: str, calls, usage, raw=None) -> Response:
+    def _finish(self, text: str, thinking: str, calls, usage, raw=None, cut: bool = False) -> Response:
         if self.cfg.thinking == "think_tags":
             text, tagged = split_think_tags(text)
             thinking = "\n\n".join(x for x in (thinking, tagged) if x)
         elif self.cfg.thinking == "none":
             thinking = ""
         return Response(text=(text or "").strip(), tool_calls=calls, thinking=thinking or "",
-                        usage=usage, raw_content=raw)
+                        usage=usage, raw_content=raw, cut=cut)
 
 
 def _ollama_usage(d: dict) -> dict:
@@ -93,7 +145,7 @@ class OllamaProvider(Provider):
         for m in messages:
             o = {"role": m["role"], "content": m.get("content") or ""}
             if m.get("tool_calls"):
-                o["tool_calls"] = [{"function": {"name": c["name"], "arguments": c["arguments"]}}
+                o["tool_calls"] = [{"function": {"name": c["name"], "arguments": _sent_args(c["arguments"])}}
                                    for c in m["tool_calls"]]
             if m["role"] == "tool" and m.get("name"):
                 o["tool_name"] = m["name"]
@@ -117,11 +169,11 @@ class OllamaProvider(Provider):
             body["think"] = self.cfg.think
         return body
 
-    def stream(self, messages, on_delta):
+    def stream(self, messages, on_delta, tools=None):
         if self.cfg.thinking == "think_tags":       # would stream the <think> block as text
-            return super().stream(messages, on_delta)
-        text, thinking, usage = [], [], {}
-        for line in self._stream_lines(f"{self.cfg.base_url}/api/chat", self._body(messages, None, True)):
+            return super().stream(messages, on_delta, tools)
+        text, thinking, calls, usage, cut = [], [], [], {}, False
+        for line in self._stream_lines(f"{self.cfg.base_url}/api/chat", self._body(messages, tools, True)):
             try:
                 d = json.loads(line)
             except ValueError:
@@ -130,20 +182,25 @@ class OllamaProvider(Provider):
                 raise ModelError(f"{self.cfg.name}: {d['error']}")
             m = d.get("message") or {}
             thinking.append(m.get("thinking") or "")
+            calls += self._calls(m)
             if m.get("content"):
                 text.append(m["content"])
                 on_delta(m["content"])
             if d.get("done"):
-                usage = _ollama_usage(d)
-        return self._finish("".join(text), "".join(thinking), [], usage)
+                usage, cut = _ollama_usage(d), d.get("done_reason") == "length"
+        return self._finish("".join(text), "".join(thinking), calls, usage, cut=cut)
 
     def complete(self, messages, tools):
         d = self._post(f"{self.cfg.base_url}/api/chat", self._body(messages, tools))
         msg = d.get("message") or {}
-        calls = [ToolCall(c["function"]["name"], _args_dict(c["function"].get("arguments", {})),
-                          c.get("id") or ToolCall("", {}).id)
-                 for c in msg.get("tool_calls") or []]
-        return self._finish(msg.get("content", ""), msg.get("thinking", ""), calls, _ollama_usage(d))
+        return self._finish(msg.get("content", ""), msg.get("thinking", ""), self._calls(msg), _ollama_usage(d),
+                            cut=d.get("done_reason") == "length")
+
+    @staticmethod
+    def _calls(msg: dict) -> list[ToolCall]:
+        return [ToolCall(c["function"]["name"], _args_dict(c["function"].get("arguments", {})),
+                         c.get("id") or ToolCall("", {}).id)
+                for c in msg.get("tool_calls") or []]
 
     def loaded(self) -> list[str]:
         try:
@@ -161,11 +218,9 @@ class OllamaProvider(Provider):
         self._unload(self.cfg.model)
 
     def _unload(self, name):
-        try:
+        with contextlib.suppress(httpx.HTTPError):
             self.http.post(f"{self.cfg.base_url}/api/generate",
                            json={"model": name, "keep_alive": 0}, timeout=60)
-        except httpx.HTTPError:
-            pass
 
 
 # ── OpenAI-compatible /v1/chat/completions ──────────────────────────────────
@@ -177,11 +232,12 @@ class OpenAIProvider(Provider):
             if m.get("tool_calls"):
                 o["tool_calls"] = [{"id": c["id"], "type": "function",
                                     "function": {"name": c["name"],
-                                                 "arguments": json.dumps(c["arguments"])
-                                                 if not isinstance(c["arguments"], str) else c["arguments"]}}
+                                                 "arguments": json.dumps(_sent_args(c["arguments"]))}}
                                    for c in m["tool_calls"]]
                 if not o["content"]:
                     o["content"] = None
+            if self.cfg.thinking_in_history and m.get("thinking"):
+                o["reasoning_content"] = m["thinking"]
             if m["role"] == "tool":
                 o["tool_call_id"] = m.get("tool_call_id", "")
             out.append(o)
@@ -192,6 +248,8 @@ class OpenAIProvider(Provider):
                 "max_tokens": self.cfg.max_tokens}
         if self.cfg.temperature is not None:
             body["temperature"] = self.cfg.temperature
+        if isinstance(self.cfg.think, str):
+            body["reasoning_effort"] = self.cfg.think
         if tools:
             body["tools"] = [{"type": "function", "function": t} for t in tools]
         headers = {}
@@ -200,27 +258,53 @@ class OpenAIProvider(Provider):
             headers["Authorization"] = f"Bearer {key}"
         return body, headers
 
-    def stream(self, messages, on_delta):
+    def stream(self, messages, on_delta, tools=None):
         if self.cfg.thinking == "think_tags":
-            return super().stream(messages, on_delta)
-        body, headers = self._request(messages, None)
-        body["stream"] = True
-        text, thinking = [], []
+            return super().stream(messages, on_delta, tools)
+        body, headers = self._request(messages, tools)
+        body.update(stream=True, stream_options={"include_usage": True})
+        text, thinking, parts, usage, timings, ended = [], [], {}, {}, {}, ""
         for line in self._stream_lines(f"{self.cfg.base_url}/chat/completions", body, headers):
             if not line.startswith("data:"):
                 continue
             data = line[5:].strip()
             if data == "[DONE]":
+                ended = ended or "stop"
                 break
             try:
-                delta = json.loads(data)["choices"][0].get("delta") or {}
-            except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                d = json.loads(data)
+            except ValueError:
                 continue
+            if d.get("error"):
+                raise ModelError(f"{self.cfg.name}: {str(d['error'])[:500]}")
+            usage, timings = d.get("usage") or usage, d.get("timings") or timings
+            choice = (d.get("choices") or [{}])[0]
+            ended = ended or choice.get("finish_reason") or ""
+            delta = choice.get("delta") or {}
+            for c in delta.get("tool_calls") or []:        # a call arrives in pieces: its name, then its arguments
+                part = parts.setdefault(c.get("index", len(parts)), {"id": "", "name": "", "arguments": ""})
+                part["id"] = c.get("id") or part["id"]
+                f = c.get("function") or {}
+                part["name"] += f.get("name") or ""
+                part["arguments"] += f.get("arguments") or ""
             thinking.append(delta.get("reasoning_content") or delta.get("reasoning") or "")
             if delta.get("content"):
                 text.append(delta["content"])
                 on_delta(delta["content"])
-        return self._finish("".join(text), "".join(thinking), [], {})
+        if not ended:
+            raise ModelError(f"{self.cfg.name}: the reply was cut off")
+        calls = [ToolCall(p["name"], _args_dict(p["arguments"] or "{}"), p["id"] or ToolCall("", {}).id)
+                 for p in parts.values()]
+        return self._finish("".join(text), "".join(thinking), calls, self._usage(usage, timings), cut=ended == "length")
+
+    @staticmethod
+    def _usage(u: dict, timings: dict | None = None) -> dict:
+        """Token counts, plus how long reading and writing took when the server says so (llama.cpp does)."""
+        out = {"input_tokens": u.get("prompt_tokens"), "output_tokens": u.get("completion_tokens")}
+        if timings and timings.get("predicted_ms"):
+            out.update(gen_seconds=timings["predicted_ms"] / 1000, read_seconds=(timings.get("prompt_ms") or 0) / 1000,
+                       read_tokens=timings.get("prompt_n") or 0, guessed_tokens=timings.get("draft_n_accepted") or 0)
+        return out
 
     def complete(self, messages, tools):
         body, headers = self._request(messages, tools)
@@ -233,10 +317,8 @@ class OpenAIProvider(Provider):
                           c.get("id") or ToolCall("", {}).id)
                  for c in msg.get("tool_calls") or []]
         thinking = msg.get("reasoning_content") or msg.get("reasoning") or ""
-        u = d.get("usage") or {}
-        return self._finish(msg.get("content") or "", thinking, calls,
-                            {"input_tokens": u.get("prompt_tokens"), "output_tokens": u.get("completion_tokens")})
-
+        return self._finish(msg.get("content") or "", thinking, calls, self._usage(d.get("usage") or {}, d.get("timings")),
+                            cut=d["choices"][0].get("finish_reason") == "length")
 
     # When the OpenAI-compatible server is Ollama's /v1, keep the one-model rule.
     def _ollama(self):
@@ -257,13 +339,102 @@ class OpenAIProvider(Provider):
 
 
 # ── llama.cpp router (llama-server --models-preset): runs owned GGUFs, no Ollama ──
+LOAD_AGAIN = 20         # seconds before a model that found no room is loaded once more
+EASE_EVERY = 600        # seconds: a game keeps the card full however often the model is loaded again
+
+
 class LlamaCppProvider(OpenAIProvider):
     """llama-server in router mode. base_url is http://host:port/v1; the model is a
     preset name. Sends images as data URLs, turns thinking on or off per role
     (chat template switch), and keeps one model loaded like the Ollama provider."""
 
+    best: dict[str, dict[str, float]] = {}      # model -> the fastest it has read and written here, tokens a second
+    eased = 0.0                                 # when a slow model was last given room
+    pictures = False                            # whether this request shows the model pictures
+
+    def _finish(self, *args, **kw) -> Response:
+        r = super()._finish(*args, **kw)
+        self._watch_speed(r.usage or {})
+        return r
+
+    def _watch_speed(self, u: dict) -> None:
+        """A model that something pushed partly out of the GPU still answers, at a tenth of its speed, for hours.
+        Well under its own best: load it afresh. The best is kept in the home, so a run of its own knows it too."""
+        file = self._best_file()
+        if self.cfg.model not in self.best and file:
+            with contextlib.suppress(OSError, ValueError, TypeError), open(file, encoding="utf-8") as f:
+                self.best[self.cfg.model] = {k: float(v) for k, v in json.load(f).get(self.cfg.model, {}).items()}
+        best, slow = self.best.setdefault(self.cfg.model, {}), False
+        before = dict(best)
+        for what, n, sec, least in (("read", u.get("read_tokens"), u.get("read_seconds"), 1500),
+                                    # copied text is guessed and comes at five times the speed: count only what the model wrote itself
+                                    ("write", (u.get("output_tokens") or 0) - (u.get("guessed_tokens") or 0), u.get("gen_seconds"), 60)):
+            if n and sec and n >= least and not (what == "read" and self.pictures):      # pictures are read on the CPU
+                slow = slow or n / sec < 0.45 * best.get(what, 0)
+                best[what] = max(best.get(what, 0), n / sec)
+        if file and any(v > 1.05 * before.get(k, 0) for k, v in best.items()):
+            with contextlib.suppress(OSError, ValueError):
+                known = {}
+                with contextlib.suppress(OSError, ValueError), open(file, encoding="utf-8") as f:
+                    known = json.load(f)
+                with open(file, "w", encoding="utf-8") as f:
+                    json.dump({**known, self.cfg.model: {k: round(v, 1) for k, v in best.items()}}, f)
+        if slow and time.monotonic() - LlamaCppProvider.eased >= EASE_EVERY:
+            self._ease()
+
+    def _best_file(self) -> str:
+        """Speeds of this machine's own models; none is kept for a server elsewhere."""
+        if httpx.URL(self.cfg.base_url).host not in ("127.0.0.1", "localhost"):
+            return ""
+        from ..instructions import vaultone_home
+        return os.path.join(vaultone_home(), "speed.json")
+
+    def _ease(self) -> None:
+        """Close an idle ComfyUI and unload the model; the next call loads it again, whole. Closing alone is not
+        enough: what was pushed out stays out, and the model went on at 40 tokens a second beside an empty GPU."""
+        LlamaCppProvider.eased = time.monotonic()
+        self._media("close_idle")
+        self.unload()
+
+    def _media(self, what: str) -> None:
+        if httpx.URL(self.cfg.base_url).host not in ("127.0.0.1", "localhost"):
+            return                              # the model has a GPU of its own
+        from .. import media
+        from ..instructions import vaultone_home
+        if cfg := media.config(vaultone_home()):
+            getattr(media, what)(cfg)
+
+    def _whole(self, call, again=lambda: True):
+        """Run a call with the GPU to itself. One that times out is the worst kind of slow: give the model room, and
+        try once more unless part of the answer is already out."""
+        self._media("after_render")
+        try:
+            return call()
+        except ModelError as e:
+            full = "failed to load" in str(e)              # something else has the GPU's memory
+            if not full and not isinstance(e.__cause__, httpx.ReadTimeout):
+                raise
+            self._ease()
+            if not again():
+                raise
+            if full:
+                time.sleep(LOAD_AGAIN)
+            return call()
+
+    def complete(self, messages, tools):
+        return self._whole(lambda: super(LlamaCppProvider, self).complete(messages, tools))
+
+    def stream(self, messages, on_delta, tools=None):
+        said = []
+
+        def pass_on(text):
+            said.append(1)
+            on_delta(text)
+        return self._whole(lambda: super(LlamaCppProvider, self).stream(messages, pass_on, tools), lambda: not said)
+
     def _msgs(self, messages):
         out = super()._msgs(messages)
+        self.pictures = any(m.get("images") for m in messages)
         for o, m in zip(out, messages):
             if m.get("images"):
                 if self.cfg.vision:
@@ -278,8 +449,6 @@ class LlamaCppProvider(OpenAIProvider):
         body, headers = super()._request(messages, tools)
         if self.cfg.think is not None:
             body["chat_template_kwargs"] = {"enable_thinking": self.cfg.think is not False}
-            if isinstance(self.cfg.think, str):
-                body["reasoning_effort"] = self.cfg.think       # gpt-oss: low | medium | high
         return body, headers
 
     def _root(self):
@@ -293,18 +462,32 @@ class LlamaCppProvider(OpenAIProvider):
             return []
 
     def activate(self):
-        for name in self.loaded():
+        loaded = self.loaded()
+        for name in loaded:
             if name != self.cfg.model:
                 self._unload(name)
+        if self.cfg.model not in loaded:
+            self._media("close_idle")           # one left behind takes the room this model is about to need
+            threading.Thread(target=self._read_ahead, daemon=True).start()
+
+    def _read_ahead(self) -> None:
+        """Bring the model's vision file into memory while the server is still loading the weights. llama.cpp reads
+        that file in small pieces: 13 s for 1.6 GB from a disk that delivers it in 2."""
+        try:
+            models = self.http.get(f"{self._root()}/models", timeout=10).json()["data"]
+            args = next(m["status"]["args"] for m in models if m["id"] == self.cfg.model)
+            with open(args[args.index("--mmproj") + 1], "rb", buffering=0) as f:
+                while f.read(1 << 24):
+                    pass
+        except (httpx.HTTPError, OSError, LookupError, StopIteration, TypeError, ValueError):
+            pass                                    # no vision file, or the server is on another machine
 
     def unload(self):
         self._unload(self.cfg.model)
 
     def _unload(self, name):
-        try:
+        with contextlib.suppress(httpx.HTTPError):
             self.http.post(f"{self._root()}/models/unload", json={"model": name}, timeout=60)
-        except httpx.HTTPError:
-            pass
 
 
 # ── Anthropic Messages API ──────────────────────────────────────────────────
@@ -374,7 +557,7 @@ class AnthropicProvider(Provider):
         u = d.get("usage") or {}
         return self._finish("".join(text), "\n".join(t for t in thinking if t), calls,
                             {"input_tokens": u.get("input_tokens"), "output_tokens": u.get("output_tokens")},
-                            raw=d.get("content"))
+                            raw=d.get("content"), cut=d.get("stop_reason") == "max_tokens")
 
 
 PROVIDER_CLASSES = {"ollama": OllamaProvider, "openai": OpenAIProvider, "llamacpp": LlamaCppProvider,

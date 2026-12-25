@@ -4,7 +4,8 @@ AGENTS.md (agents.md spec): global ~/.vaultone/AGENTS.md, then every
 directory from the repo root down to the working directory. Closer files are
 appended later and take precedence; the user's prompt overrides all of them.
 
-Per directory, if there is no AGENTS.md, the first fallback found is used:
+Per directory, AGENTS.override.md (Codex) wins over AGENTS.md, and with neither
+the first fallback found is used:
 CLAUDE.md (with @imports, max 4 hops), GEMINI.md, .cursorrules,
 .github/copilot-instructions.md.
 
@@ -47,7 +48,7 @@ class Loaded:
 
 
 def _read(path: str) -> str:
-    with open(path, "r", encoding="utf-8", errors="replace") as f:
+    with open(path, encoding="utf-8", errors="replace") as f:
         return f.read()[:MAX_FILE_CHARS]
 
 
@@ -97,10 +98,7 @@ def _dir_chain(root: str, cwd: str) -> list[str]:
 
 
 def instruction_file_for(d: str) -> str | None:
-    p = os.path.join(d, "AGENTS.md")
-    if os.path.isfile(p):
-        return p
-    for name in FALLBACKS:
+    for name in ("AGENTS.override.md", "AGENTS.md", *FALLBACKS):
         p = os.path.join(d, name)
         if os.path.isfile(p):
             return p

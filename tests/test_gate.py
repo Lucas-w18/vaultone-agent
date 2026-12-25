@@ -242,3 +242,63 @@ def test_decision_carries_reason(proj):
     assert d.decision == "never" and "protected" in d.reason
     d = g.decide("bash", {"command": "wget x"})
     assert d.rule is not None and "wget" in d.rule.glob
+
+
+def test_a_changed_rule_holds_at_once_even_within_one_timestamp(tmp_path):
+    import os
+    rules = tmp_path / "DELEGATION.md"
+    g = Gate(rules_path=str(rules), workspace=str(tmp_path / "ws"))
+    for section, want in (("Do", "do"), ("Never", "never"), ("Do", "do")):
+        rules.write_text(f"## {section}\n- bash: *\n")
+        os.utime(rules, (1_700_000_000, 1_700_000_000))
+        assert g.decide("bash", {"command": "ls"}).decision == want
+
+
+# ── wildcards: refused where they reach a protected file, not because they could ─────────────────────────────────────
+HARMLESS = ["python -c \"from sympy import *; x = 3*x**2\"", "python - <<'PY'\nfrom os import *\nprint(2 * 3)\nPY", "python -c 'print(latex(3*x, mul_symbol=r\"\\,\"))'",
+            "ls kit/*", "find kit -name '*.md'", "grep -ri todo --include='*.md' kit", "head -c 60 kit/*.txt; echo $?", "cd kit && ls *",
+            "python -c \"import re; print(re.findall('.*?', 'x'))\"", "rm -f kit/_qa/*", "ls kit/* 2>/dev/null"]
+REACHING = ["bash -c 'rm sub/deep/*'", "echo \"$(rm sub/deep/*)\"", "python -c \"import os; os.system('rm sub/deep/*')\"", "echo 'x' ; rm sub/deep/*", "echo it's; rm sub/deep/*",
+            "python -c \"import glob; [open(f,'w') for f in glob.glob('sub/deep/*')]\"", "cat <<EOF\n$(rm sub/deep/*)\nEOF", "git checkout -- '*.md'", "eval 'rm sub/deep/*'",
+            "rm sub/*", "rm sub/deep/*", "find . -name '*.md' -delete", "cd sub && rm *", "cd sub; cd deep; rm *.md", "find ../other -name '*.md' -delete",
+            "rm ../other/*", "cd ../other && rm *", "git -C ../other checkout -- '*'", "cd $X && rm *", "rm \"$HOME\"/x/*", "cd - && rm *", "popd; rm *",
+            "rm `pwd`/*", "sed -i s/a/b/ s*/deep/*.md", "rm ~/../*/*.md"]
+
+
+@pytest.fixture
+def folders(tmp_path):
+    ws, rules = tmp_path / "ws", tmp_path / "D.md"
+    for f in ("ws/kit/a.txt", "ws/kit/_qa/b.md", "other/CLAUDE.md"):
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_text("x")
+    rules.write_text("## Do\n- bash: *\n")
+    return ws, Gate(rules_path=str(rules), workspace=str(ws))
+
+
+@pytest.mark.parametrize("cmd", HARMLESS)
+def test_a_wildcard_with_nothing_protected_in_reach_is_fine(folders, cmd):
+    assert folders[1].check("bash", {"command": cmd}) == "do", folders[1].decide("bash", {"command": cmd}).reason
+
+
+@pytest.mark.parametrize("cmd", REACHING)
+def test_a_wildcard_that_may_reach_a_protected_file_is_never(folders, cmd):
+    ws, g = folders
+    (ws / "sub/deep").mkdir(parents=True)
+    (ws / "sub/deep/AGENTS.md").write_text("rules")
+    assert g.check("bash", {"command": cmd}) == "never"
+
+
+@pytest.mark.skipif(not WIN, reason="Git Bash paths")
+def test_a_wildcard_with_a_git_bash_path_is_followed(folders):
+    ws, g = folders
+    other = (ws.parent / "other").as_posix()
+    bash = f"/{other[0].lower()}{other[2:]}"
+    assert g.check("bash", {"command": f"rm {bash}/*"}) == "never" and g.check("bash", {"command": "rm /tmp/x/*"}) == "never"
+    kit = (ws / "kit").as_posix()
+    assert g.check("bash", {"command": f"ls /{kit[0].lower()}{kit[2:]}/*"}) == "do"
+
+
+def test_a_wildcard_over_too_many_files_is_never(folders, monkeypatch):
+    from delegation import gate
+    monkeypatch.setattr(gate, "WILDCARD_SCAN", 2)
+    assert folders[1].check("bash", {"command": "ls kit/*"}) == "never"

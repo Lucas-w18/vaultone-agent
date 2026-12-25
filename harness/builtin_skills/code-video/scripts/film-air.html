@@ -1,0 +1,58 @@
+<!doctype html><meta charset="utf-8"><title>The planet breathes</title>
+<!-- Data film, 16 s: one real curve, seen close, then whole. The view, the ground and the type all follow the numbers. -->
+<script src="motion.js"></script><script src="film-air.data.js"></script>
+<style>
+  .head { position:absolute; left:80px; top:170px; width:920px } .in { color:var(--bg) }
+  #word { position:absolute; left:74px; top:1210px; font-size:330px; line-height:1 } .cap { position:absolute; left:80px; top:1535px }
+  #num { position:absolute; right:100px; top:1220px; font-size:380px }
+</style>
+<section id="air" data-ground="night">
+  <svg width="1080" height="1920"><g id="grid" stroke="var(--fg)" fill="var(--fg)" font-size="36"></g>
+    <path id="land" fill="var(--fg)"/><g id="lows" fill="var(--bg)"></g><circle id="dot" r="24" fill="var(--pop)"/></svg>
+  <div class="huge head" id="h1"><div data-fit>THE PLANET</div><div data-fit>BREATHES.</div></div>
+  <div class="huge head" id="h2"><div data-fit>EVERY YEAR</div><div data-fit>MORE STAYS.</div></div>
+  <div class="huge head" id="h3"><div data-fit>67 YEARS.</div><div data-fit>NEVER ONCE LESS.</div></div>
+  <div class="huge in" id="word"></div><div class="huge in num" id="num"></div>
+  <div class="text in cap" id="c1">Summer 1959: leaves take carbon in.</div>
+  <div class="text in cap" id="c2">Winter: they let it go.</div>
+  <div class="text in cap" id="c3">CO₂ in the air, parts per million</div>
+  <div class="text in cap" id="c4">Each dot: the lowest month of a year</div>
+</section>
+<script>
+film(16, { accent: "#ffbe2e", paper: "#f3ecda", ink: "#0e4a3b" });
+const Q = s => document.querySelector(s), YEAR0 = 1958 + 2.5 / 12, LAST = YEAR0 + (PPM.length - 1) / 12;
+const ppm = y => { const i = cl((y - YEAR0) * 12, 0, PPM.length - 1.001), k = Math.floor(i); return mix(PPM[k], PPM[k + 1], ease(i - k, x => x * x * (3 - 2 * x)) * .35 + (i - k) * .65); };
+const trend = y => { let s = 0; for (let i = -6; i <= 6; i++) s += ppm(y + i / 12) * (Math.abs(i) === 6 ? .5 : 1); return s / 12; };
+const low = Array.from({ length: 68 }, (_, n) => [...Array(n < 67 ? 12 : 11).keys()].map(m => 1959 + n + (m + .5) / 12).reduce((a, y) => ppm(y) < ppm(a) ? y : a));
+
+words("#h1", -1, { out: 5.6 });
+words("#c1", 1.5, { how: "blur", every: .04, out: 3.6 });
+words("#c2", 3.9, { how: "blur", every: .04, out: 6 });
+move("#word", 6.7, { show: [1, 0], for: .2 });
+words("#h2", 7, { out: 11 });
+move("#num", 7.1, { show: [0, 1], for: .3 });
+words("#c3", 7.4, { how: "blur", every: .04, out: 11.8 });
+words("#h3", 11.4, { every: .14 });
+words("#c4", 12.3, { how: "blur", every: .04 });
+
+// In and out are breaths; the year marks climb a scale.
+sound("air", .8, .35); sound("swell", 2.6, .4); sound("air", 4.4, .35); sound("swell", 5.9, .3); sound("thud", 7.15, .6); sound("air", 8.6, .3); sound("thud", 11.5, .7);
+["D4", "F4", "G4", "A4", "C5", "D5", "F5", "G5", "A5", "C6", "D6", "F6"].forEach((n, i) => sound("note:" + n, 12.45 + i * .18, .3));
+
+// The pen travels over the years; the frame around it widens from ten months to all of them.
+const pen = t => through(t, [[0, 1959.1], [1.5, 1959.4], [3.5, 1959.79], [5.4, 1960.38], [6.9, 1962.4], [11.4, LAST]]);
+each((t, frame) => {
+  const now = pen(t), wide = ease((t - 5.4) / 6, "glide"), high = 25 * (330 / 25) ** wide;
+  const px = mix(560, 1020, wide), years = Math.min(.95 * (73 / .95) ** wide, (now - YEAR0) * 1080 / px), py = mix(920, 745, wide), level = mix(316, trend(now), P(t, 5.4, 7.4)), near = through(t, [[6.9, 1], [7.7, 0], [10, 0], [11.4, 1]]);
+  const X = y => px + (y - now) * 1080 / years, Y = v => py - (v - level) * 1920 / high, from = Math.max(YEAR0, now - years), to = Math.min(LAST, now + years);
+  let d = ""; for (let y = from; y < to; y += Math.max(1 / 60, years / 800)) d += `L${X(y).toFixed(1)} ${Y(ppm(y)).toFixed(1)}`;
+  Q("#land").setAttribute("d", `M${X(from)} 1930${d}L${X(to)} ${Y(ppm(to))}L${X(to)} 1930Z`);
+  Q("#dot").setAttribute("cx", X(now)); Q("#dot").setAttribute("cy", Y(mix(trend(now) + 3, ppm(now), near)));
+  // the ground warms with the level, the word is as wide as the breath is deep
+  Q("#air").style.setProperty("--bg", `color-mix(in oklch, #0e4a3b, #bf3417 ${cl((trend(now) - 316) / 108) * 100}%)`);
+  Q("#word").style.fontStretch = mix(62, 125, cl((ppm(now) - trend(now) + 3) / 6)) + "%";
+  if (t === frame) { Q("#word").textContent = ppm(now + .03) < ppm(now - .03) ? "IN" : "OUT"; Q("#num").textContent = Math.round(trend(Math.min(now, LAST - .5)) * (1 - near) + ppm(now) * near); }
+  Q("#lows").innerHTML = low.map((y, i) => { const k = ease((t - 12.4 - i * .03) / .4, "snap"); return k ? `<circle cx="${X(y)}" cy="${Y(ppm(y)) + 26}" r="${6 * k}"/>` : ""; }).join("");
+  const g = P(t, 10, 11); Q("#grid").innerHTML = g ? [320, 360, 400].map(v => `<g opacity="${g}"><path stroke-width="2" opacity=".4" d="M0 ${Y(v)}H1080"/><text x="24" y="${Y(v) - 14}" stroke="none">${v}</text></g>`).join("") : "";
+});
+</script>

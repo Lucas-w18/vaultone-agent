@@ -14,3 +14,4 @@ tests/fixtures/external/
 build/
 redteam_run.log
 /CODEX_REPORT.md
+/.cache/

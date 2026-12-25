@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vaultone"
-version = "0.2.4"
+version = "0.3.0"
 description = "Local-first agent harness: deterministic permission gate, persistent agents, phone approvals, local media generation"
 readme = "README.md"
 keywords = ["agent", "ai-agent", "llm", "ollama", "local-llm", "permissions", "harness", "comfyui"]
@@ -28,8 +28,11 @@ Issues = "https://github.com/Lucas-w18/vaultone-agent/issues"
 Changelog = "https://github.com/Lucas-w18/vaultone-agent/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "pytest-xdist>=3", "ruff>=0.6"]
 browser = ["playwright>=1.40"]   # then: playwright install chromium
+terminal = ["pywinpty>=3; sys_platform == 'win32'"]   # the PC's terminal in the phone app
+evolve = ["gepa>=0.1.4"]   # improve --evolve: a longer search for better working rules
+reels = ["yt-dlp>=2026.12"]   # "Copy a reel" from a pasted link; each site's own terms apply
 ads = ["kokoro-onnx>=0.4", "soundfile>=0.12"]   # make_ad voiceover; plus ffmpeg + Kokoro model files (docs/MEDIA.md)
 
 [project.scripts]
@@ -40,20 +43,33 @@ vaultone = "harness.cli:main"
 include = ["delegation*", "harness*"]
 
 [tool.setuptools.package-data]
-"harness.gateway" = ["static/*"]
-"harness" = ["builtin_skills/*/*.md", "builtin_skills/*/scripts/*.py"]
+"harness.gateway" = ["static/*", "static/book/*"]
+"harness" = ["builtin_skills/*/*.md", "builtin_skills/*/scripts/*", "builtin_skills/*/references/*"]
+"harness.evals" = ["tasks/**/*"]
 
 [tool.ruff]
 line-length = 120
-extend-exclude = ["tests/fixtures"]
+extend-exclude = ["tests/fixtures", "harness/evals/tasks"]   # task repos are buggy on purpose
 
 [tool.ruff.lint]
-select = ["F", "E9", "B006", "B008", "S102", "S307", "S506", "S602", "S605"]   # mistakes and unsafe calls, not style
+select = ["F", "E9", "I", "B", "SIM", "C4", "PIE", "RET", "UP", "ARG",
+          "S102", "S307", "S506", "S602", "S605"]
+ignore = [
+    "B905",     # zip() without strict=: most zips here pair lists built to the same length
+    "C408",     # dict(a=1) reads fine
+    "SIM108",   # ternaries only where they read better
+    "ARG002",   # overrides keep their base class's signature
+]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["F811"]     # pytest fixtures imported from another test module
+"tests/*" = [
+    "F811",     # pytest fixtures imported from another test module
+    "ARG",      # fakes match the signature of what they replace
+    "B023",     # closures are called inside the loop iteration that made them
+    "SIM117",   # nested with blocks show which call is expected to raise
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-markers = ["live: needs a running model server (deselected by default)"]
+markers = ["live: needs a running model server (deselected by default)", "studio_queue: keeps the Studio worker thread, for tests of its queue"]
 addopts = "-m 'not live'"

@@ -1,0 +1,71 @@
+<!doctype html><meta charset="utf-8"><title>365 days, 366 turns</title>
+<!-- Explainer, 17 s: one drawing that keeps growing. A dial, match cut to the Earth, the angle that is missing, a year of it. -->
+<script src="motion.js"></script>
+<style>
+  .say { position:absolute; left:84px; top:190px; font-size:138px; white-space:nowrap } .say b { font-weight:420; color:var(--pop) }
+  .fg { fill:var(--fg) } .pop { fill:var(--pop) } .cut { fill:none; stroke:var(--bg) } .ink { fill:none; stroke:var(--fg) }
+  .pin { stroke:var(--pop); stroke-width:11; stroke-linecap:round } svg text { font-family:Newsreader; text-anchor:middle }
+</style>
+<section id="dial">
+  <div class="serif say" id="a1">A day is<br>24 hours.</div>
+  <svg width="1080" height="1920"><g transform="translate(540 1130)">
+    <circle id="face" r="430" class="fg"/><path id="ticks" class="cut" stroke-width="6"/><path id="fine" class="cut" stroke-width="3"/>
+    <g fill="var(--bg)" font-size="76"><text y="-270">24</text><text x="300" y="25">6</text><text y="322">12</text><text x="-292" y="25">18</text></g>
+    <path id="hand" class="pin" d="M0 0V-392"/><circle r="24" class="pop"/></g></svg>
+</section>
+<section id="sky">
+  <svg class="world" width="1080" height="1920">
+    <circle cx="540" cy="1960" r="1150" class="ink" stroke-width="4" stroke-dasharray="1 12" stroke-linecap="round" vector-effect="non-scaling-stroke"/>
+    <path id="days" class="ink" stroke-width="6"/>
+    <circle cx="540" cy="1960" r="400" class="pop"/><path id="rays" stroke="var(--pop)" stroke-width="5" transform="translate(540 1960)"/>
+    <text id="day" x="540" y="2050" font-size="290" fill="var(--bg)" class="num"></text>
+    <circle id="ghost" r="180" class="ink" stroke-width="3" stroke-dasharray="7 9"/>
+    <g id="aim"><path class="ink" stroke-width="3" stroke-dasharray="14 12"/><text font-size="36" class="fg" transform="translate(366 1185) rotate(76)">to the Sun</text></g>
+    <g id="earth"><circle id="globe" r="180" class="fg"/><path id="wedge" class="pop"/>
+      <g id="spin"><path id="spokes" class="cut" stroke-width="2.5"/><circle r="60" class="cut" stroke-width="2.5"/><circle r="120" class="cut" stroke-width="2.5"/>
+        <path class="pin" d="M0 0V-240"/><circle cy="-244" r="20" class="pop"/></g></g>
+  </svg>
+  <div class="serif say" id="b1">The Earth turns<br>once in <b>23:56.</b></div>
+  <div class="serif say" id="b2">One full turn.<br>No Sun yet.</div>
+  <div class="serif say" id="b3">It needs four<br>more <b>minutes.</b></div>
+  <div class="serif say" id="b4">Every day,<br>a little more.</div>
+  <div class="serif say" id="b5">365 days.<br><b>366 turns.</b></div>
+</section>
+<script>
+film(17, { accent: "#d8431f", paper: "#f1e9da", ink: "#17233f" });
+const Q = s => document.querySelector(s), sin = a => Math.sin(a * Math.PI / 180), cos = a => Math.cos(a * Math.PI / 180), R = 1150;
+const rays = (n, a, b, id) => Q(id).setAttribute("d", Array.from({ length: n }, (_, i) => `M${a * sin(i * 360 / n)} ${a * cos(i * 360 / n)}L${b * sin(i * 360 / n)} ${b * cos(i * 360 / n)}`).join(""));
+rays(24, 350, 404, "#ticks"); rays(144, 384, 404, "#fine"); rays(72, 430, 490, "#rays"); rays(12, 0, 178, "#spokes");
+
+words("#a1", -.4, { out: 2.5 });
+move("#hand", 0, { turn: [0, 554], for: 3.4, ease: [.3, 0, .4, 1], pivot: "50% 100%" });
+cut(3.3, "#sky", { match: ["#face", "#globe"] });
+for (let t = 0, n = 1; t < 3.4; t += .01) if (554 * ease(t / 3.4, [.3, 0, .4, 1]) > 90 * n) { sound("tick", t, .4); n++; }        // every quarter of the dial
+
+words("#b1", 3.8, { out: 6.2 });
+look(6.3, [262, 850, 780], { for: 1.5 });
+words("#b2", 6.7, { out: 8.7 });
+words("#b3", 9.0, { out: 10.7 });
+look(10.7, [540, 1530, 2800], { for: 2.2 });
+words("#b4", 11.2, { out: 13.8 });
+words("#b5", 14.2, { every: .18 });
+
+// Each headline has its note; the big moves have air.
+sound("air", 3.3, .4); sound("note:D4", 3.95, .5); sound("note:F4", 6.85, .5); sound("paper", 7.3, .35); sound("note:A4", 9.15, .5); sound("knock", 9.95, .4); sound("air", 11.6, .45);
+sound("note:C5", 11.35, .45); sound("note:D5", 14.35, .5); sound("note:A5", 14.75, .4); sound("whoosh", 15.5, .3); sound("note:D4", 16.2, .5);
+
+// The Earth: o is where it stands on its orbit, s how far it has turned, w how much of the missing angle shows.
+each((t, frame) => {
+  const day = ease((t - 4.1) / 2.3, "glide"), more = ease((t - 9.2) / 1.1, "swing"), year = ease((t - 11) / 3.2, "glide"), last = ease((t - 14.8) / 1.7, "swing");
+  const o = 14 - 28 * day - 332 * year, s = (year ? o + 180 : 194 - 360 * day - 28 * more) - 360 * last;
+  const x = 540 + R * sin(o), y = 1960 - R * cos(o), gone = 1 - P(t, 10.7, 11.1);
+  Q("#earth").setAttribute("transform", `translate(${x} ${y}) scale(${1 + .75 * ease((t - 10.8) / 2, "glide")})`); Q("#spin").setAttribute("transform", `rotate(${s})`);
+  const w = Math.min(359.9, (14 - o) * ease((t - 7.1) / .9)), a = 194, b = a - w;
+  Q("#wedge").setAttribute("d", w > .1 ? `M0 0L${180 * sin(a)} ${-180 * cos(a)}A180 180 0 ${w > 180 ? 1 : 0} 0 ${180 * sin(b)} ${-180 * cos(b)}Z` : "");
+  Q("#ghost").setAttribute("transform", `translate(${540 + R * sin(14)} ${1960 - R * cos(14)})`); Q("#ghost").style.opacity = P(t, 4.3, 4.8) * gone;
+  Q("#aim path").setAttribute("d", `M${x} ${y}L540 1960`); Q("#aim").style.opacity = P(t, 7.3, 7.6) * gone;
+  const n = year ? Math.round((14 - o) * 365 / 360) : 0;
+  Q("#days").setAttribute("d", Array.from({ length: n }, (_, i) => { const q = 14 - 360 * (i + 1) / 365; return `M${540 + 1124 * sin(q)} ${1960 - 1124 * cos(q)}L${540 + 1176 * sin(q)} ${1960 - 1176 * cos(q)}`; }).join(""));
+  if (t === frame) Q("#day").textContent = n || "";
+});
+</script>

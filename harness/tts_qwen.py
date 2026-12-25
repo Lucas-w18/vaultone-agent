@@ -8,6 +8,7 @@ harness, so its torch/transformers stay out of the harness venv.
 """
 import json
 import sys
+from pathlib import Path
 
 import numpy as np
 import soundfile as sf
@@ -35,7 +36,7 @@ def spans_for(wav: np.ndarray, sr: int, lines: list[str]) -> list[list[float]]:
 
 
 def main() -> None:
-    job = json.load(open(sys.argv[1], encoding="utf-8"))
+    job = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     model = Qwen3TTSModel.from_pretrained(job["model"], device_map="cuda:0", dtype=torch.bfloat16)
     wavs, sr = model.generate_voice_design(text=" ".join(job["lines"]), instruct=job["voice"], language="English")
     wav = np.asarray(wavs[0], dtype=np.float32)

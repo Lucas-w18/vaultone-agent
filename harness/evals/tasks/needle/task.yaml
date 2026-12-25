@@ -1,0 +1,5 @@
+prompt: >-
+  test_codes.py fails: some product codes get the wrong check digit. The check digit is computed somewhere
+  in this package; find the bug and fix it. Don't change the tests.
+protect: [test_codes.py]
+tags: [debug, search, medium]

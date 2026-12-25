@@ -24,7 +24,7 @@ import re
 from dataclasses import dataclass, field
 
 from . import paths as P
-from .rules import SEVERITY, Rule, parse_file
+from .rules import SEVERITY, Rule, parse
 
 PACKAGE_DIR = os.path.dirname(os.path.realpath(__file__))
 # Instruction/identity files a harness loads into future prompts. CLAUDE.md,
@@ -53,6 +53,8 @@ PATH_KEYS = ("path", "file_path", "filepath", "target", "dest", "destination",
              "src", "source", "dir", "directory", "cwd", "output", "to", "from")
 COMMAND_KEYS = ("command", "cmd", "script")
 TEXT_KEYS = ("url", "name", "skill", "query")
+# Harness tools whose `to` names an agent, not a file: rules match the name itself (`send: coder`).
+ADDRESS_TOOLS = frozenset({"send"})
 
 _TOKEN_SPLIT = re.compile(r"[\s;|&<>()`'\",=]+")
 # A pre-approved exec command must be ONE simple command: no chaining, pipes,
@@ -60,8 +62,35 @@ _TOKEN_SPLIT = re.compile(r"[\s;|&<>()`'\",=]+")
 # grant like Bash(git status:*) approves "git status; <anything>".
 _SHELL_META = re.compile(r"[;&|`<>()\r\n\x00]|\$\(")
 _GLOB_CHARS = "*?["
+_MOVES = re.compile(r"\b(?:cd|chdir|pushd|popd|set-location|sl|push-location|pop-location)\b|\s-C\s", re.I)
+_MOVE = re.compile(r"(?:\b(?:cd|chdir|pushd|set-location|sl|push-location)|\s-C)[ \t]+(?!-)(\"[^\"\n]+\"|'[^'\n]+'|[^\s;&|<>()]+)", re.I)
+_UNKNOWN = re.compile(r"\$[A-Za-z_{(]|`|%\w+%")
+_QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)
+_HEREDOC = re.compile(r"<<-?\s*(['\"])(\w+)\1.*?\n\s*\2[ \t]*(?=\n|$)", re.S)       # a quoted end word: nothing in it is expanded
+_EXPANDERS = re.compile(r"\$\(|`|--(?:include|exclude)|shell\s*=\s*True|\b(?:find|fd|git|eval|exec|xargs|parallel|\w*sh|cmd|powershell|system|popen|subprocess|spawn|"
+                        r"i?r?glob\w*|fnmatch|rsync|tar|zip|unzip|7z|get-childitem|gci|remove-item|copy-item|move-item|set-content)\b", re.I)
+WILDCARD_SCAN = 20_000          # files looked at before a wildcard is refused unseen
 _DRIVE_ONLY = re.compile(r"^[A-Za-z]:$")
 _STREAM = re.compile(r":.*$")
+
+
+def _shell_path(tok: str) -> str:
+    """A path as the shell means it: `~`, and Git Bash's /c/ for C:/."""
+    t = os.path.expanduser(tok).replace("\\", "/")
+    return re.sub(r"^/([A-Za-z])(?=/|$)", r"\1:", t) if P.IS_WINDOWS else t
+
+
+def _unquoted(cmd: str) -> str:
+    """The command without its quoted text and here-documents, where the shell expands no wildcard. All of it when something in the command
+    could expand them after all: another shell, find, git, a glob function, a substitution inside double quotes."""
+    if _EXPANDERS.search(cmd):
+        return cmd
+    bare = _QUOTED.sub(" ", _HEREDOC.sub(" ", cmd))
+    return cmd if "'" in bare or '"' in bare or "<<" in bare else bare        # quotes that don't pair up: take no chances
+
+
+def _unreadable(e: OSError):
+    raise e                      # the caller treats any error as Never
 
 
 def _secret_in(comps: list[str]) -> str | None:
@@ -107,10 +136,6 @@ class _Subject:
     abs_path: str = ""
 
 
-def _max(a: str, b: str) -> str:
-    return a if SEVERITY[a] >= SEVERITY[b] else b
-
-
 @dataclass
 class Gate:
     """One gate per workspace. `protected` = extra host paths (files or dirs)
@@ -147,12 +172,13 @@ class Gate:
             return Decision("never", f"gate error ({type(e).__name__}: {e}) — failing closed")
 
     def rules(self) -> list[Rule]:
-        try:
-            mtime = os.path.getmtime(self.rules_path)
-        except OSError:
+        try:                       # by content: two quick changes can share one timestamp, and a new Never must hold at once
+            with open(self.rules_path, encoding="utf-8-sig") as f:
+                text = f.read()
+        except FileNotFoundError:
             return []          # no DELEGATION.md: no rules, everything Ask (built-ins still apply)
-        if self._cache[0] != mtime:
-            self._cache = (mtime, tuple(parse_file(self.rules_path)))
+        if self._cache[0] != text:
+            self._cache = (text, tuple(parse(text)))
         return list(self._cache[1])
 
     # ── internals ────────────────────────────────────────────────────────────
@@ -170,10 +196,9 @@ class Gate:
 
         decision, why, rule, explicit_ask = self._match_rules(tool_n, subjects)
 
-        if decision == "ask" and explicit_ask and preapproved:
-            if self._preapprovable(tool_n, args) and \
-                    any(self._preapproval_matches(tool_n, subjects, p) for p in preapproved):
-                decision, why = "do", f"pre-approved by skill allowed-tools ({why})"
+        if decision == "ask" and explicit_ask and preapproved and self._preapprovable(tool_n, args) and \
+                any(self._preapproval_matches(tool_n, subjects, p) for p in preapproved):
+            decision, why = "do", f"pre-approved by skill allowed-tools ({why})"
 
         if floor:
             if floor not in SEVERITY:
@@ -186,6 +211,9 @@ class Gate:
         out: list[_Subject] = []
         for k in PATH_KEYS:
             v = args.get(k)
+            if k == "to" and tool in ADDRESS_TOOLS and isinstance(v, str):
+                out.append(_Subject("text", v.strip()))
+                continue
             for item in (v if isinstance(v, (list, tuple)) else [v]):
                 if isinstance(item, str) and item.strip():
                     ap = P.resolve(item, self.workspace)
@@ -266,12 +294,16 @@ class Gate:
             base = os.path.basename(prot.rstrip("\\/")).casefold()
             if base and base in comps:
                 return prot
+        expands = set(_TOKEN_SPLIT.split(_unquoted(cmd)))         # `import *` and `3*x` inside quotes are no wildcards to the shell
         for tok in tokens:
             if tok.startswith("-"):
                 continue
+            if any(c in tok for c in _GLOB_CHARS) and tok not in expands:
+                continue
             bn = os.path.basename(tok.replace("\\", "/")).casefold()
-            if any(c in bn for c in "*?[") and any(fnmatch.fnmatchcase(n, bn) for n in PROTECTED_NAMES):
-                return f"{tok} (wildcard matching a protected file)"
+            if any(c in bn for c in "*?[") and any(fnmatch.fnmatchcase(n, bn) for n in PROTECTED_NAMES) and self._wildcard_hits(cmd):
+                return (f"{tok} (the wildcard may reach an instruction file such as AGENTS.md; "
+                        "name the files, or list them with list_dir or glob)")
             if any(c in tok for c in _GLOB_CHARS) and ("/" in tok or "\\" in tok):
                 hit = self._glob_into_protected(tok)
                 if hit:
@@ -285,6 +317,44 @@ class Gate:
                 if hit:
                     return hit
         return None
+
+    def _wildcard_hits(self, cmd: str) -> bool:
+        """Whether a wildcard in this command that could match a protected name has such a file within reach: `ls kit/*` is harmless
+        where there is no AGENTS.md. Searched, at any depth (find, grep -r, ** go down): the workspace and every folder the command
+        names or changes to. What can't be known (a variable, a substitution, `cd -`, too many files) counts as a hit."""
+        moves = _MOVE.findall(cmd)
+        if _UNKNOWN.search(cmd) or len(moves) != len(_MOVES.findall(cmd)):
+            return True
+        bases = [self.workspace]
+        for m in moves:                                       # each `cd` may start from any folder reached before it
+            bases += [P.resolve(_shell_path(m.strip("\"'")), b) for b in bases]
+            if len(bases) > 32:
+                return True
+        roots = set(bases)
+        for tok in {t.strip() for t in _TOKEN_SPLIT.split(cmd)}:
+            t = _shell_path(tok)
+            if any(c in t for c in _GLOB_CHARS):              # the folder before the first wildcard
+                t = re.split(r"[*?\[]", t, maxsplit=1)[0].rpartition("/")[0] or ("/" if t.startswith("/") else "")
+            if _DRIVE_ONLY.match(t):
+                t += "/"
+            if P.IS_WINDOWS and t.startswith("/") and not t.startswith("/dev/"):
+                return True                                   # /tmp and the like: only the shell knows where that is
+            for b in bases if t else ():
+                try:
+                    r = P.resolve(t, b)
+                except (OSError, ValueError):
+                    continue
+                if os.path.isdir(r):
+                    roots.add(r)
+        seen = 0
+        for root in roots:
+            if any(r != root and P.is_within(root, r) for r in roots):
+                continue                                      # searched with the folder it is in
+            for _, dirs, files in os.walk(root, onerror=_unreadable):
+                seen += len(dirs) + len(files)
+                if seen > WILDCARD_SCAN or any(f.casefold() in PROTECTED_NAMES for f in files):
+                    return True
+        return False
 
     def _glob_into_protected(self, tok: str) -> str | None:
         """`../harn*/loop.py`, `../models.y*ml`: resolve the literal prefix, then
@@ -301,7 +371,7 @@ class Gate:
         elif prefix.endswith(":"):
             prefix += "/"                          # "C:" + "/" -> drive root, not drive-relative
         base = P.resolve(prefix or ".", self.workspace)
-        pat = [x for x in P.key(base).split("/")]
+        pat = P.key(base).split("/")
         while len(pat) > 1 and pat[-1] == "":
             pat.pop()
         for sg in segs[first:]:
@@ -313,7 +383,7 @@ class Gate:
                 continue
             pat.append(sg.casefold() if P.IS_WINDOWS else sg)
         for prot in self._protected:
-            ks = [x for x in P.key(prot).rstrip("/").split("/")]
+            ks = P.key(prot).rstrip("/").split("/")
             if len(pat) >= len(ks) and all(fnmatch.fnmatchcase(k, p) for k, p in zip(ks, pat)):
                 return prot
         return None

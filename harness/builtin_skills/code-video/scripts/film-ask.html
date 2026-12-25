@@ -1,0 +1,79 @@
+<!doctype html><meta charset="utf-8"><title>It asks first</title>
+<!-- Interface film, 14.8 s: the product's own words and screens. A list, the card it becomes, the button that becomes the next scene. -->
+<script src="motion.js"></script>
+<style>
+  .title { position:absolute; left:80px; top:190px; font-size:132px; font-weight:680; font-stretch:106%; letter-spacing:-.035em; white-space:nowrap }
+  #list { position:absolute; left:80px; right:80px; top:960px; font-size:58px } .row { height:172px; display:flex; align-items:center; border-top:3px solid var(--line) } .row b { flex:1; font-weight:500 }
+  .row i { font:650 50px Archivo; padding:18px 34px; border-radius:50px; background:var(--line) }
+  #card { position:absolute; left:50px; right:50px; top:calc(960px - 330px * var(--open)); height:calc(172px + 770px * var(--open)); border-radius:calc(20px + 40px * var(--open)); background:#fff; overflow:clip; box-shadow:0 2px 6px #0002, 0 60px 110px -40px #0006 }
+  #card > * { position:absolute; left:60px } #q { top:70px; font:700 88px/1 Archivo; letter-spacing:-.035em; white-space:nowrap }
+  #cmd { top:215px; right:60px; padding:44px 48px; border-radius:28px; background:var(--bg); font-size:58px } #why { top:500px; color:var(--soft); font-size:48px }
+  #card .btn { top:645px; width:415px; height:220px; border-radius:44px; font:700 72px/215px Archivo; letter-spacing:-.03em; text-align:center; background:var(--bg) } #card #ok { left:505px; background:var(--accent); color:var(--on) }
+  #finger { position:absolute; left:745px; top:1400px; width:140px; height:140px; border-radius:50%; background:#1113; border:7px solid #fff; box-shadow:0 16px 40px #0004 }
+  .rule { position:absolute; left:80px; font:800 230px/1 Archivo; font-stretch:100%; letter-spacing:-.055em } .code.r { position:absolute; left:94px; color:var(--soft); font-size:54px }
+</style>
+<section id="work">
+  <div class="world">
+    <div id="list" class="code" data-prop></div>
+    <div id="card"><div id="q">Approve this action?</div><div class="code" id="cmd">bash<br>python deploy.py</div><div class="text" id="why">expires in 4:59 (then denied)</div>
+      <div class="btn">Deny</div><div class="btn" id="ok"><span id="yep">Approve</span></div></div>
+    <div id="finger"></div>
+  </div>
+  <div class="title" id="a1">Small things<br>it just does.</div><div class="title" id="a2">Big things,<br>it asks.</div>
+</section>
+<section id="yes" data-ground="accent">
+  <div class="title" id="b1">One tap.</div>
+  <svg width="1080" height="1920"><path id="tick" d="M130 1080L440 1400L960 690" fill="none" stroke="var(--fg)" stroke-width="170"/></svg>
+</section>
+<section id="no" data-ground="night">
+  <div class="title" id="c1">And your keys?</div>
+  <div class="code" id="key" style="position:absolute;left:80px;top:600px;font-size:122px;line-height:1.2;white-space:nowrap">read_file<br>~/.ssh/id_rsa</div>
+  <svg width="1080" height="1920"><path id="strike" d="M60 826H1020" stroke="var(--accent)" stroke-width="16"/></svg>
+  <div class="rule" style="left:66px;top:980px;width:940px"><div id="never" data-fit>Never.</div></div>
+</section>
+<section id="file">
+  <div class="title" id="d1" data-fit style="width:920px">One file decides.</div><div class="text" id="d2" style="position:absolute;left:84px;top:350px;font-size:60px">The agent can't edit it.</div>
+  <div class="rule" id="k1" style="top:560px">Do.</div><div class="code r" id="r1" style="top:790px">read_file: **</div>
+  <div id="mark" style="position:absolute;left:0;top:925px;width:1080px;height:325px;background:var(--accent)"></div>
+  <div class="rule" id="k2" style="top:930px">Ask.</div><div class="code r" id="r2" style="top:1160px;color:var(--on)">bash: *</div>
+  <div class="rule" id="k3" style="top:1290px">Never.</div><div class="code r" id="r3" style="top:1520px">read_file: **/id_rsa*</div>
+</section>
+<script>
+film(14.8, { accent: "#ffcf1a", paper: "#e9ebee", ink: "#121417" });
+const Q = s => document.querySelector(s);
+const jobs = ["load_skill release", "list_dir .", "read_file plan.md", "grep TODO", "list_dir src", "read_file app.py", "repo_map src", "memory_read style", "read_file deploy.py", "todo_write", "load_skill deploy", "bash deploy.py"];
+Q("#list").innerHTML = jobs.map((j, i) => `<div class="row" id="j${i}"><b>${j}</b><i${i === 11 ? ' style="background:var(--accent)"' : ""}>${i === 11 ? "Ask" : "Do"}</i></div>`).join("");
+
+// Nine quick steps, each a little sooner than the last; then the list stops on the one that matters.
+[.35, .72, 1.05, 1.35, 1.62, 1.86, 2.08, 2.28, 2.62].forEach((at, i) => { move("#list", at, { y: i ? -172 * (i + 3) : [-344, -516], for: i === 8 ? .7 : .3, ease: i === 8 ? "snap" : "settle" }); sound(i === 8 ? "knock" : "tick", at + .06, i === 8 ? .5 : .3); });
+words("#a1", -1, { out: 2.2 });
+words("#a2", 2.8, { out: 5 });
+move("#card", 3.05, { show: [0, 1], for: .1 }); move("#card", 3.05, { "--open": [0, 1], for: .9, ease: "snap" });
+words("#q", 3.3); move("#cmd", 3.4, { y: [120, 0] }); words("#why", 3.45, { how: "blur", every: .03 });
+sound("pop", 3.1, .5); sound("tap", 3.75, .35); sound("tap", 3.84, .35);
+move(".btn", 3.6, { y: [150, 0], every: .09, ease: "snap" });
+
+look(5.05, "#ok", { fill: .5, for: 1.15, at: [.5, .52] });
+move("#finger", 5, { x: [330, 0], y: [420, 0], for: 1, ease: "glide" });
+move("#finger", 6.15, { scale: .76, for: .12 }); move("#ok", 6.17, { scale: .92, for: .1 }); move("#yep", 6.25, { show: 0, for: .15 });
+cut(6.35, "#yes", { from: "#ok" }); sound("click", 6.22, .6); sound("air", 6.7, .4); sound("note:G4", 7.2, .5);
+words("#b1", 6.8);
+move("#tick", 6.75, { draw: [0, 1], for: .8, ease: "glide" });
+
+cut(8.3, "#no", { push: "up" }); sound("whoosh", 8.3, .5);
+words("#c1", 8.45);
+words("#key", 8.9, { how: "cut", by: "letter", every: .04 }); for (let i = 0; i < 22; i += 2) sound("key", 8.92 + i * .04, .3);
+move("#strike", 10.3, { draw: [0, 1], for: .35, ease: "glide" });
+words("#never", 10.45, { how: "slam" }); sound("paper", 10.4, .4); sound("thud", 10.55, .8);
+
+cut(11.7, "#file", { match: ["#never", "#k3"] }); sound("air", 11.7, .4); sound("paper", 12.5, .35); sound("note:C4", 12.5, .5); sound("note:G4", 12.9, .45); sound("note:E5", 13.35, .4);
+move("#mark", 12.25, { sx: [0, 1], pivot: "0 50%", ease: "glide" });
+words("#k2", 12.4); words("#r2", 12.65, { how: "blur" });
+words("#k1", 12.55); words("#r1", 12.8, { how: "blur" }); words("#r3", 12.85, { how: "blur" });
+words("#d1", 12.8); words("#d2", 13.25, { how: "blur" });
+
+each(t => {                                        // a row out of turn is out of focus, and all of them once it asks
+  const up = -now("#list", "y", t) / 172, asks = ease((t - 2.95) / .5);
+  jobs.forEach((_, i) => { const far = Math.abs(i - up); Q("#j" + i).style.cssText = `opacity:${cl(1.15 - far * .3) * (1 - .8 * asks)};filter:blur(${cl(far - .6, 0, 3) * 2.4 + 8 * asks}px)`; });
+});
+</script>

@@ -4,6 +4,8 @@ import http.client
 import json
 import os
 import shutil
+import subprocess
+import sys
 import threading
 import time
 import urllib.parse
@@ -185,7 +187,7 @@ def test_cross_origin_post_is_rejected(server):
 
 
 def test_foreign_host_header_is_rejected(server):
-    r = server.req("GET", "/", headers={"Host": "attacker.example:%d" % server.port})
+    r = server.req("GET", "/", headers={"Host": f"attacker.example:{server.port}"})
     assert r.status == 421
     r = server.req("GET", "/api/state", headers={"Host": "evil.example", "Cookie": server.cookie})
     assert r.status == 421
@@ -213,7 +215,7 @@ def test_http_approve_flow_and_sse(server, project):
     sid = json.loads(server.authed("POST", "/api/sessions", {"mode": "agent", "model": "build_model"}).body)["id"]
     assert server.authed("POST", f"/api/sessions/{sid}/send", {"text": "write ok.txt"}).status == 200
     pending = []
-    for _ in range(100):
+    for _ in range(600):                        # up to 30 s: a busy machine is slow
         pending = json.loads(server.authed("GET", f"/api/sessions/{sid}").body)["pending"]
         if pending:
             break
@@ -221,7 +223,7 @@ def test_http_approve_flow_and_sse(server, project):
     assert pending and pending[0]["tool"] == "write_file" and pending[0]["arguments"]["path"] == "ok.txt"
     r = server.authed("POST", f"/api/approvals/{pending[0]['id']}", {"approve": True})
     assert r.status == 200
-    for _ in range(100):
+    for _ in range(600):
         if (Path(project.workspace) / "ok.txt").exists() and "done" in kinds(server.gw.get(sid)):
             break
         time.sleep(0.05)
@@ -475,3 +477,11 @@ def test_agent_draft_fills_in_the_form(project):
     assert d["model"] in gw.registry.models
     with pytest.raises(GatewayError, match="unreadable"):
         make_gw(project, [Response(text="no idea")])[0].draft_agent("x")
+
+
+
+
+def test_the_gateway_loads_every_module_at_start():
+    code = ("import sys; from harness.gateway.server import load_everything; assert 'harness.reviews' not in sys.modules; "
+            "load_everything(); assert 'harness.reviews' in sys.modules")
+    assert subprocess.run([sys.executable, "-c", code]).returncode == 0

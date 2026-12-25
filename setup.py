@@ -11,8 +11,8 @@ class BuildWithDefaults(build_py):
         if self.editable_mode:
             return
         dest = Path(self.build_lib) / "harness" / "_defaults"
-        for name in ("models.yaml", "templates/*.md", "templates/mcp.json", "templates/skills/*/SKILL.md"):
-            for src in Path(".").glob(name):
+        for src in [Path("models.yaml"), *Path("templates").rglob("*")]:
+            if src.is_file():                        # every template: a new one ships without editing this list
                 self.mkpath(str((dest / src).parent))
                 self.copy_file(str(src), str(dest / src))
 

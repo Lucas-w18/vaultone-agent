@@ -1,5 +1,6 @@
 """harness setup / harness permissions: anyone can set it up, and the permission rules are the user's to change."""
 import os
+from pathlib import Path
 
 import yaml
 
@@ -54,12 +55,12 @@ def test_setup_with_defaults_and_a_cloud_model_gives_a_working_home(tmp_path, mo
     assert su.setup(home, {"provider": "openai", "model": "gpt-5", "api_key": "sk-test", "yes": True,
                            "permissions": "balanced", "about": "I sell candles.", "folder": str(folder)},
                     say=lambda *_: None) == 0
-    doc = yaml.safe_load(open(os.path.join(home, "models.yaml"), encoding="utf-8"))
+    doc = yaml.safe_load(Path(os.path.join(home, "models.yaml")).read_text(encoding="utf-8"))
     cfg = ModelConfig.from_dict(doc["default"], doc["models"][doc["default"]])
     assert (cfg.provider, cfg.model, cfg.api_key_env) == ("openai", "gpt-5", "OPENAI_API_KEY")
     su.load_keys(home)
     assert os.environ["OPENAI_API_KEY"] == "sk-test"
-    assert "I sell candles." in open(os.path.join(home, "USER.md"), encoding="utf-8").read()
+    assert "I sell candles." in Path(os.path.join(home, "USER.md")).read_text(encoding="utf-8")
     assert su.workspace_for(home) == str(folder)
     assert _gate(home).decide("read_file", {"path": os.path.join(home, ".env")}).decision == "never"
 
@@ -68,7 +69,7 @@ def test_a_local_openai_compatible_server_needs_no_key(tmp_path):
     home = str(tmp_path / "home")
     su.setup(home, {"provider": "openai", "model": "local", "base_url": "http://localhost:8080/v1", "yes": True},
              say=lambda *_: None)
-    doc = yaml.safe_load(open(os.path.join(home, "models.yaml"), encoding="utf-8"))
+    doc = yaml.safe_load(Path(os.path.join(home, "models.yaml")).read_text(encoding="utf-8"))
     assert doc["models"]["main"]["api_key_env"] is None
 
 

@@ -1,9 +1,9 @@
 """Make a square orbit and four review stills from a trusted local GLB."""
 import argparse
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from harness import gpu  # noqa: E402
@@ -21,9 +21,9 @@ def render(source, out, ffmpeg):
     if not ff:
         raise ValueError("ffmpeg not found")
     import numpy as np
-    from PIL import Image
     import pyrender
     import trimesh
+    from PIL import Image
 
     with gpu.model_turn():
         model = trimesh.load(source, force="scene", allow_remote=False)

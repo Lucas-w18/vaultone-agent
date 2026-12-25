@@ -1,10 +1,17 @@
 """Motion per clip: mean optical-flow magnitude (px/frame at 270 px wide), split into
 whole-frame drift (camera) and what moves against it (subject)."""
-import shutil
-import os
-import glob
-import subprocess, sys, numpy as np, cv2
-FF = (shutil.which("ffmpeg") or next(iter(glob.glob(os.path.join(os.environ.get("VAULTONE_AI_DIR", "C:/ai"), "ffmpeg", "*", "bin", "ffmpeg*"))), "ffmpeg"))
+import subprocess
+import sys
+from itertools import pairwise
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4]))
+from harness.paths import find_ffmpeg  # noqa: E402
+
+FF = find_ffmpeg() or "ffmpeg"
 
 def frames(path, seconds=None):
     cmd = [FF, "-v", "error", "-i", path] + (["-t", str(seconds)] if seconds else []) + [
@@ -22,7 +29,7 @@ def frames(path, seconds=None):
 def motion(path, seconds=None):
     f = frames(path, seconds)
     cam, subj = [], []
-    for a, b in zip(f[:-1], f[1:]):
+    for a, b in pairwise(f):
         fl = cv2.calcOpticalFlowFarneback(a, b, None, 0.5, 3, 15, 3, 5, 1.2, 0)
         med = np.median(fl.reshape(-1, 2), axis=0)
         cam.append(np.linalg.norm(med))

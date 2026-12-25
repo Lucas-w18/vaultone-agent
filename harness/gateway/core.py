@@ -16,6 +16,7 @@ sets model, mode, role, workspace, tools and permissions. permissions: auto
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import secrets
@@ -25,20 +26,23 @@ from dataclasses import dataclass, field
 
 from delegation import paths as P
 
-from . import agent_editor, dashboard, studio
-from .. import live, notify
-from ..checkpoints import checkpoint
-from ..gpu import model_turn
+from .. import board, digest, gpu, inbox, live, notify
 from ..app import Project
+from ..checkpoints import checkpoint
+from ..gpu import in_use, model_turn
 from ..loop import MODES
 from ..models.types import ToolCall
+from ..scheduler import DAY
 from ..sessions import Session
 from ..tools import Dispatcher, ToolResult
+from . import agent_editor, dashboard, studio, terminal
 
 APPROVAL_TIMEOUT = 300.0
 SID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
+TO_AGENT_RE = re.compile(r"@([A-Za-z0-9][\w-]*)[:,]?\s+(\S.*)", re.S)       # "@agent text" typed in any chat
 MAX_EVENTS = 5000
 TOOL_CONTENT_CHARS = 2000
+TERMINAL_WAIT = 20.0         # seconds a request for terminal output waits for some
 
 
 class GatewayError(Exception):
@@ -118,7 +122,13 @@ class Live:
             if self.base + len(self.events) <= after:
                 self.cond.wait(timeout)
             self.seen = time.monotonic()
-            return [e for e in self.events[max(0, after - self.base):]]
+            return list(self.events[max(0, after - self.base):])
+
+
+class _ChatStudio:
+    """The studio queue for a chat: the same checks and the same folder as the buttons under Media."""
+    def __init__(self, gw: Gateway):
+        self.submit_reel, self.submit_quick, self.list = gw.studio_reel, gw.studio_quick, gw.studio_jobs
 
 
 class Gateway:
@@ -137,6 +147,7 @@ class Gateway:
         self._lock = threading.RLock()
         self._busy = threading.Lock()         # one turn at a time
         self.studio = studio.Studio(project.home, self._ws)
+        self.terminal = terminal.Terminal(project.home)
 
     # ── models / sessions ────────────────────────────────────────────────────
     def models(self) -> list[dict]:
@@ -202,7 +213,7 @@ class Gateway:
         if not self._busy.acquire(blocking=False):
             raise GatewayError("the model is busy with a chat; try again when it has answered", 409)
         try:
-            with model_turn(self.project.home):
+            with model_turn(self.project.home, who="The agent editor", doing="Filling in an agent", owner=True):
                 client = self._client_for(self.registry.resolve(self.registry.default))
                 return agent_editor.draft(client, self.registry, text)
         except agent_editor.FormError as e:
@@ -239,7 +250,11 @@ class Gateway:
 
     def _prompt(self, name: str, mode: str) -> str:
         a = self._agent(name)
-        return self.project.for_agent(a).system_prompt(self._skills(a), mode, a) + self._model_block(name)
+        try:
+            ctx = self.registry.get(self._model_of(name)).context_length
+        except (KeyError, ValueError):
+            ctx = None
+        return self.project.for_agent(a).system_prompt(self._skills(a), mode, a, ctx) + self._model_block(name)
 
     def _model_block(self, name: str) -> str:
         """Tells the model what it actually is, so it never has to guess."""
@@ -277,6 +292,8 @@ class Gateway:
         d = self.project.for_agent(agent).dispatcher(self._skills(agent), agent=agent, cls=GuardedDispatcher)
         d.approve = lambda call, reason: self._approve(live_ref[0], call, reason)
         d.secret_path = self.project.gateway_token_path
+        if agent is None:
+            d.studio = _ChatStudio(self)
         return d
 
     def _wrap(self, session: Session) -> Live:
@@ -340,9 +357,8 @@ class Gateway:
             raise GatewayError("a turn is running; wait for it to finish", 409)
         old = self._agent(live.session.model)
         a = self._agent(self._check_model(model))
-        if (a and a.isolated) or (old and old.isolated):
-            if a is not old:
-                raise GatewayError("an isolated agent keeps its own conversations: start a new chat with it", 409)
+        if ((a and a.isolated) or (old and old.isolated)) and a is not old:
+            raise GatewayError("an isolated agent keeps its own conversations: start a new chat with it", 409)
         live.session.set_model(model)
         if a or old:                          # switching to/from an agent: role, workspace, tools, permissions
             ref = [live]
@@ -367,6 +383,10 @@ class Gateway:
             raise GatewayError("empty message")
         if text.startswith("/") and not images:
             return self._command(live, text)
+        to = TO_AGENT_RE.match(text)
+        if to and not images and to.group(1).lower() in self.project.agents()[0]:
+            live.emit("info", {"text": self.message_agent(to.group(1), {"text": to.group(2)})["text"]})
+            return {"started": False}
         if not self._busy.acquire(blocking=False):
             raise GatewayError("a turn is already running", 409)
         live.emit("user", {"text": text, **({"images": len(images)} if images else {})})
@@ -400,7 +420,8 @@ class Gateway:
                 self._busy.release()
         else:
             live.emit("info", {"text": "commands here: /mode [chat|agent], /model [name|@agent], /auto [on|off], "
-                                       "/undo (put files back as they were before the last turn)"})
+                                       "/undo (put files back as they were before the last turn); "
+                                       "@agent text leaves a message for that agent's next run"})
         return {"started": False}
 
     def _client_for(self, name: str):
@@ -416,8 +437,9 @@ class Gateway:
 
     def _turn(self, live: Live, text: str, images: list | None = None) -> None:
         try:
-            with model_turn(self.project.home, on_wait=lambda: live.emit(
-                    "info", {"text": "waiting for the model: a scheduled agent is using it"})):
+            name = live.session.model
+            with model_turn(self.project.home, who=f"Your chat with {name}", doing="Answering your message", owner=True,
+                            on_wait=lambda: live.emit("info", {"text": in_use(self.project.home)})):
                 self._run_turn(live, text, images)
         except Exception as e:  # a turn failure is an event, never a dead server
             live.emit("error", {"error": f"{type(e).__name__}: {e}"})
@@ -443,7 +465,7 @@ class Gateway:
                                          "call": data["call"]})
             live.emit(kind, data)
 
-        res = live.session.run_turn(client, None if chat else live.dispatcher, text, images=images, on_event=on_event,
+        res = live.session.run_turn(client, None if chat else live.dispatcher, text, images=images, on_event=on_event, stream=True,
                                     handoff_path=self._proj(live.session.model).handoff_path)
         live.emit("done", {"stop": res.stop_reason, "reason": res.reason, "text": res.text})
 
@@ -588,6 +610,88 @@ class Gateway:
             raise GatewayError(f"{name} has no schedule", 404) from None
         return {"ok": True, "job": job, "running": self.scheduler.running}
 
+    def digest(self) -> dict:
+        """The last 24 hours, plus the approvals open right now (they expire before any digest is sent)."""
+        with self._lock:
+            asks = [{**self._pending_view(p), "session": p.sid} for p in self._pending.values()]
+        return {**digest.collect(self.project.home, time.time() - DAY), "approvals": asks}
+
+    # ── messages: agents to you, and you to agents ───────────────────────────
+    def messages(self) -> dict:
+        return {"messages": inbox.unread(self.project.home, inbox.YOU)}
+
+    def _mailed(self, name: str, wake: bool) -> dict:
+        scheduled = self.project.agents()[0][name].every
+        when = ("as soon as the model is free" if wake or not scheduled else "at its next run")
+        if self.scheduler is None:
+            when += ", once scheduled agents are running"
+        return {"ok": True, "text": f"@{name} reads it {when}"}
+
+    def message_agent(self, name: str, form: dict) -> dict:
+        wake = form.get("wake") is True
+        try:
+            inbox.write(self.project.home, self.project.agents()[0], name, str(form.get("text") or ""), wake=wake)
+        except inbox.MailError as e:
+            raise GatewayError(str(e)) from None
+        return self._mailed(inbox.address(name), wake)
+
+    def answer_message(self, mid: str, form: dict) -> dict:
+        """form: {text}, {option: index into the question's options}, or {dismiss: true}."""
+        m = next((m for m in self.messages()["messages"] if m["id"] == mid), None)
+        if m is None:
+            raise GatewayError("that message is gone or already answered", 404)
+        if form.get("dismiss") is True:
+            inbox.mark_read(self.project.home, inbox.YOU, [mid])
+            return {"ok": True, "text": "dismissed"}
+        text, n, wake = str(form.get("text") or ""), form.get("option"), form.get("wake") is True
+        if n is not None:
+            if type(n) is not int or not 0 <= n < len(m.get("options", [])):
+                raise GatewayError("no such option")
+            text = m["options"][n]
+        try:
+            to = inbox.answer(self.project.home, self.project.agents()[0], mid, text, wake=wake)["to"]
+        except inbox.MailError as e:
+            raise GatewayError(str(e)) from None
+        return self._mailed(to, wake)
+
+    # ── the board: tasks agents and you share ────────────────────────────────
+    def board(self) -> dict:
+        return {"tasks": board.view(self.project.home)}
+
+    def board_add(self, form: dict) -> dict:
+        return {"ok": True, "text": f"added as {self._boarded(board.add, str(form.get('text') or ''))}"}
+
+    def board_reopen(self, tid: str, form: dict) -> dict:
+        """form: {text}, your answer or remark for the next agent; it may be empty."""
+        self._boarded(board.reopen, tid, str(form.get("text") or ""))
+        return {"ok": True, "text": f"{tid} is open again"}
+
+    def _boarded(self, fn, *args):
+        try:
+            return fn(self.project.home, *args)
+        except board.BoardError as e:
+            raise GatewayError(str(e)) from None
+
+    # ── the owner's terminal ─────────────────────────────────────────────────
+    def terminal_output(self, after: int) -> dict:
+        return self._terminal(self.terminal.output, after, TERMINAL_WAIT)
+
+    def terminal_open(self, cols: int, rows: int) -> dict:
+        return self._terminal(self.terminal.open, cols, rows)
+
+    def terminal_input(self, text: str) -> dict:
+        return self._terminal(self.terminal.write, text)
+
+    def terminal_stop(self) -> dict:
+        return self.terminal.close()
+
+    @staticmethod
+    def _terminal(fn, *args) -> dict:
+        try:
+            return fn(*args)
+        except terminal.TerminalError as e:
+            raise GatewayError(str(e), 409) from None
+
     # ── Studio: ads made from the phone ──────────────────────────────────────
     def _studio(self, fn, *args):
         try:
@@ -631,8 +735,40 @@ class Gateway:
     def studio_train(self, form: dict) -> dict:
         return self._studio(self.studio.submit_train, {**form, "to": self._studio_target(form.get("to"))})
 
+    def studio_film(self, form: dict) -> dict:
+        return self._studio(self.studio.film_step, form)
+
+    def studio_plan(self, form: dict) -> dict:
+        return self._studio(self.studio.plan_edit, form)
+
+    def studio_brief(self, form: dict) -> dict:
+        return self._studio(self.studio.brief, form)
+
+    @staticmethod
+    def words(q: str) -> dict:
+        """What's the word for ...? The trade's terms for plain words, with a picture where there is one."""
+        from .. import lexicon
+        shown = os.path.join(os.path.dirname(__file__), "static", "book")
+        rows = []
+        whole = lexicon.ALL.get(q[1:]) if q.startswith("#") else None      # "#light": the whole shelf, to look through
+        for group, name, see, use in [(q[1:], n, *v) for n, v in whole.items()] if whole else lexicon.find(q[:200], 12):
+            pic = f"{group}-{name.replace(' ', '-').replace(chr(39), '')}.jpg"
+            rows.append({"group": group, "name": name, "see": see, "use": use, "pic": pic if os.path.isfile(os.path.join(shown, pic)) else ""})
+        return {"words": rows}
+
+    @staticmethod
+    def word_picture(name: str) -> tuple[str, str]:
+        path = os.path.join(os.path.dirname(__file__), "static", "book", name)
+        if not re.fullmatch(r"[a-z0-9-]+\.jpg", name) or not os.path.isfile(path):
+            raise GatewayError("no such picture", 404)
+        return path, "image/jpeg"
+
+    def studio_reel(self, form: dict) -> dict:
+        return self._studio(self.studio.submit_reel, {**form, "to": self._studio_target(form.get("to"))})
+
     def studio_quick(self, form: dict) -> dict:
         return self._studio(self.studio.submit_quick, {**form, "to": self._studio_target(form.get("to"))})
+
 
     def game_file(self, job: str, rel: str) -> tuple[str, str]:
         try:
@@ -644,11 +780,61 @@ class Gateway:
         return self._studio(self.studio.posted, str(form.get("job") or ""), str(form.get("file") or ""),
                             str(form.get("platform") or ""), str(form.get("url") or ""))
 
+
     def system_status(self) -> dict:
-        s = self.scheduler
-        return {**dashboard.system(self.project.home),
-                "jobs": [{"name": j.name, "every": j.every, "next": s.next_run(j)} for j in s.jobs] if s else [],
+        s, now = self.scheduler, gpu.using(self.project.home)
+        if now and s and s.running == now["who"]:          # a scheduled agent: the step it is on
+            agent = self.project.agents()[0].get(s.running.lstrip("@"))
+            now["doing"] = live.now(live.read(self.project.home, s.running),
+                                    live.latest_stage(agent.workspace) if agent and agent.workspace else None)
+        return {**dashboard.system(self.project.home), "using": now, "paused": gpu.paused(self.project.home), "spent": gpu.spent(self.project.home),
+                "huggingface": bool(os.environ.get("HF_TOKEN")),
+                "jobs": [{"name": j.name, "every": j.every, "next": s.next_run(j), "gpu": j.gpu} for j in s.jobs] if s else [],
                 "running": s.running if s else None, "runs": dashboard.runs(self.project.home, None, 40)}
+
+    def connect_huggingface(self, form: dict) -> dict:
+        """Save the owner's Hugging Face token, once it answers: models behind an "Agree" page need it."""
+        import httpx
+
+        from ..setup import save_key
+        token = str(form.get("token") or "").strip()
+        if not re.fullmatch(r"hf_[A-Za-z0-9]{20,100}", token):
+            raise GatewayError("a Hugging Face token starts with hf_", 400)
+        try:
+            r = httpx.get("https://huggingface.co/api/whoami-v2", headers={"Authorization": f"Bearer {token}"}, timeout=30)
+        except httpx.HTTPError as e:
+            raise GatewayError(f"Hugging Face did not answer: {type(e).__name__}", 502) from None
+        if r.status_code != 200:
+            raise GatewayError("Hugging Face refused this token", 400)
+        save_key(self.project.home, "HF_TOKEN", token)
+        os.environ["HF_TOKEN"] = token
+        return {"connected": r.json().get("name") or "Hugging Face"}
+
+    def rules(self, change: dict | None = None) -> dict:
+        """The owner's gates; with `change`, one of them set. Agents have no way to call this: it needs the login."""
+        from . import rules
+        try:
+            return (rules.view(self.project.home) if change is None
+                    else rules.change(self.project.home, str(change.get("label")), str(change.get("to"))))
+        except (OSError, ValueError) as e:
+            raise GatewayError(str(e)) from None
+
+    def pause_gpu(self, on: bool) -> dict:
+        """Hold agents and scripts back, or let them go on where they stopped."""
+        home = self.project.home
+        gpu.pause(on, home)
+        if on and gpu.using(home) is None:            # nobody is mid-step, so nobody else empties the card
+            threading.Thread(target=self._empty_gpu, daemon=True).start()
+        elif not on and self.scheduler:
+            self.scheduler.wake()
+        return {"paused": gpu.paused(home), "using": gpu.using(home)}
+
+    def _empty_gpu(self) -> None:
+        from .. import media
+        with contextlib.suppress(TimeoutError), model_turn(self.project.home, timeout=0, who="Pause", owner=True):
+            media.unload_llms()
+            if cfg := media.config(self.project.home):
+                media.Comfy(cfg).free()
 
     def shutdown(self) -> None:
         with self._lock:

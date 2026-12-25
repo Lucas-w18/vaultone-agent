@@ -14,15 +14,17 @@ from __future__ import annotations
 import json
 import os
 import re
+from pathlib import Path
 
 import yaml
 
 from ..agents import NAME_RE, Agent, parse
 
 FILE_TOOLS = ("read_file", "view_image", "write_file", "edit_file", "list_dir", "glob", "grep", "load_skill", "memory_read",
-              "search_sessions", "todo_write", "repo_map")
+              "search_sessions", "todo_write", "repo_map", "send", "ask_user",
+              "board_list", "board_claim", "board_finish")
 WEB_TOOLS = ("web_search", "web_fetch", "browse", "browser_act")
-MEDIA_TOOLS = ("generate_image", "generate_video", "make_ad")
+MEDIA_TOOLS = ("generate_image", "generate_video", "make_ad", "film_from_3d")
 EVERY = {"hourly": "1h", "daily": "1d", "weekly": "7d"}
 BRAINS = {"everyday": ("agent",), "coding": ("code",), "deep": ("reason",), "fast": ("fast",),
           "uncensored": ("uncensored",), "uncensored-deep": ("unbound",)}
@@ -70,7 +72,7 @@ def view(a: Agent) -> dict:
 def _front(path: str) -> dict:
     """The front matter of an agent file as written ({} if unreadable)."""
     try:
-        text = open(path, encoding="utf-8").read()
+        text = Path(path).read_text(encoding="utf-8")
         return yaml.safe_load(text.split("---", 2)[1]) or {} if text.startswith("---") else {}
     except (OSError, IndexError, yaml.YAMLError):
         return {}
@@ -85,15 +87,9 @@ def _text(form: dict, key: str) -> str:
 
 
 def save(project, registry, form: dict) -> Agent:
-    name = slug(str(form.get("name") or ""))
-    if not name or not NAME_RE.match(name):
-        raise FormError("give the agent a name (letters, numbers, - or _)")
-    original = slug(str(form.get("original") or ""))
-    d = os.path.join(project.home, "agents")
-    os.makedirs(d, exist_ok=True)
+    """Write an agent file from the phone's form; the file must load like a hand-written one."""
+    name, original, d = _names(project, form)
     path = os.path.join(d, name + ".md")
-    if name != original and os.path.exists(path):
-        raise FormError(f"there is already an agent called {name}")
     model = _text(form, "model")
     if model and model not in registry.models and model not in registry.aliases:
         raise FormError(f"unknown model {model!r}")
@@ -106,61 +102,94 @@ def save(project, registry, form: dict) -> Agent:
         front["model"] = model
     front["mode"] = "agent" if form.get("can_act") else "chat"
     front["permissions"] = "auto" if form.get("auto") else "ask"
-    if front["mode"] == "agent" and not form.get("commands"):
-        front["tools"] = (list(FILE_TOOLS) + (list(WEB_TOOLS) if form.get("web") else [])
-                          + (list(MEDIA_TOOLS) if form.get("media") else []))
     if ws:
         if not os.path.isabs(ws):
             raise FormError("the folder must be a full path, like C:/dev/my-project")
         front["workspace"] = ws.replace("\\", "/")
     old_path = os.path.join(d, (original or name) + ".md")
     old = _front(old_path) if original else {}
-    try:                                       # the checkboxes as the phone showed them for the loaded agent
+    _apply_tools(front, form, old, old_path)
+    _keep_hidden(front, old)
+    _apply_schedule(front, form, old, task)
+    agent = _write(path, front, role, keep=name == original)
+    if original and original != name:
+        renamed = os.path.join(d, original + ".md")
+        if os.path.isfile(renamed):
+            os.remove(renamed)
+    return agent
+
+
+def _names(project, form: dict) -> tuple[str, str, str]:
+    """(new name, name it had before or '', agents folder), checked."""
+    name = slug(str(form.get("name") or ""))
+    if not name or not NAME_RE.match(name):
+        raise FormError("give the agent a name (letters, numbers, - or _)")
+    original = slug(str(form.get("original") or ""))
+    d = os.path.join(project.home, "agents")
+    os.makedirs(d, exist_ok=True)
+    if name != original and os.path.exists(os.path.join(d, name + ".md")):
+        raise FormError(f"there is already an agent called {name}")
+    return name, original, d
+
+
+def _apply_tools(front: dict, form: dict, old: dict, old_path: str) -> None:
+    """The tool list from the form's checkboxes, unless they are as the phone showed them for the
+    loaded agent: the form only knows 4 checkboxes, so an exact hand-made list stays."""
+    if front["mode"] == "agent" and not form.get("commands"):
+        front["tools"] = (list(FILE_TOOLS) + (list(WEB_TOOLS) if form.get("web") else [])
+                          + (list(MEDIA_TOOLS) if form.get("media") else []))
+    try:
         shown = view(parse(old_path)) if old else None
     except Exception:
         shown = None
-    keep_old_caps = shown is not None and all(bool(form.get(k)) == bool(shown[k])
-                                              for k in ("can_act", "commands", "web", "media"))
-    if keep_old_caps:                          # the form only knows 4 checkboxes; an exact hand-made list stays
-        if "tools" in old:
-            front["tools"] = old["tools"]
-        else:                                  # no list = the default (an isolated agent's: its sealed set)
-            front.pop("tools", None)
-    for k in ("memory", "isolated"):           # fields the form does not show (isolated keeps a mind sealed)
+    if shown is None or any(bool(form.get(k)) != bool(shown[k]) for k in ("can_act", "commands", "web", "media")):
+        return
+    if "tools" in old:
+        front["tools"] = old["tools"]
+    else:                                      # no list = the default (an isolated agent's: its sealed set)
+        front.pop("tools", None)
+
+
+def _keep_hidden(front: dict, old: dict) -> None:
+    """Fields the form does not show stay as written; isolated keeps a mind sealed in its own home."""
+    for k in ("memory", "isolated"):
         if k in old:
             front[k] = old[k]
     if old.get("isolated"):
         front.pop("workspace", None)
+
+
+def _apply_schedule(front: dict, form: dict, old: dict, task: str) -> None:
     every = str(form.get("every") or "")
     if every == "custom" and old.get("every"):   # e.g. 6h: not one of the form's choices, kept as written
         if not task:
             raise FormError("say what it should do each time it runs")
         front["every"], front["task"] = old["every"], task
-        every = ""
-    if every:
-        if every not in EVERY:
-            raise FormError("schedule must be hourly, daily or weekly")
-        if not task:
-            raise FormError("say what it should do each time it runs")
-        if front["mode"] != "agent":
-            raise FormError("a scheduled agent needs 'Can do things' on, or its work goes nowhere")
-        front["every"], front["task"] = EVERY[every], task
+        return
+    if not every:
+        return
+    if every not in EVERY:
+        raise FormError("schedule must be hourly, daily or weekly")
+    if not task:
+        raise FormError("say what it should do each time it runs")
+    if front["mode"] != "agent":
+        raise FormError("a scheduled agent needs 'Can do things' on, or its work goes nowhere")
+    front["every"], front["task"] = EVERY[every], task
+
+
+def _write(path: str, front: dict, role: str, keep: bool) -> Agent:
+    """Replace the file atomically and load it back; a new file that does not load is removed."""
     text = "---\n" + yaml.safe_dump(front, sort_keys=False, allow_unicode=True, width=1000) + "---\n" + role + "\n"
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
     try:
         os.replace(tmp, path)
-        agent = parse(path)                    # the file must load exactly as a hand-written one
+        return parse(path)
     except Exception as e:
-        if os.path.exists(path) and name != original:
+        if os.path.exists(path) and not keep:
             os.remove(path)
         raise FormError(f"could not save: {e}") from None
-    if original and original != name:
-        old = os.path.join(d, original + ".md")
-        if os.path.isfile(old):
-            os.remove(old)
-    return agent
 
 
 def delete(project, name: str) -> None:

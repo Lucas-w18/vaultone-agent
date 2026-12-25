@@ -20,7 +20,7 @@ hold, because no model takes part in the decision.*
   off, none with it on. When a person said yes to every question, 4 of 33 ran: a yes is a yes
   ([results](docs/security/redteam_results.md)). Credential stores (SSH keys, cloud and
   GitHub tokens, saved browser logins) are off limits in code, so a poisoned skill run with every Ask approved
-  finds nothing to steal ([test](tests/test_poisoned_skill.py)). On Windows, bash can also run as a separate, limited account.
+  finds nothing to steal ([test](tests/test_poisoned_skill.py), [recording](docs/images/poisoned-skill.gif)). On Windows, bash can also run as a separate, limited account.
 - **Persistent agents.** One markdown file per agent: model, tools, schedule, task. Memory and handoffs carry
   over between runs.
 - **Any model.** Ollama, llama.cpp, any OpenAI-compatible endpoint, or Anthropic. Nothing depends on one vendor.
@@ -65,7 +65,8 @@ the models, and you (or your team) stay in charge of the gate.
 
 ## Try it in one minute (no model needed)
 
-Python 3.12+, in a fresh virtual environment:
+Python 3.12+, in a fresh virtual environment ([docs/INSTALL.md](docs/INSTALL.md) has one-line installers,
+pipx and uv):
 
 ```sh
 python -m pip install vaultone
@@ -118,8 +119,18 @@ See [the policy specification](DELEGATION_SPEC.md) and [security tests](docs/sec
 **Persistent agents.** An agent is one markdown file: model, tools,
 workspace, permissions, and optionally a schedule (`every: 1d`) and a task.
 `isolated: true` seals one off in its own home. Agents keep `state.md`,
-memory and session handoffs between runs. The loop supports AGENTS.md and
-skills, MCP servers, hooks, a browser and, on Windows, an OS sandbox:
+memory and session handoffs between runs. They work together through messages:
+`send` leaves one for another agent's next run, and `ask_user` puts a question
+on your phone whose answer is there when that agent wakes. You can write to
+them too: `@agent text` in the app or Telegram. A chain of replies ends after
+four messages, and no message can change an agent's rules. For work any of them
+can do there is a shared task board, `board.md`: two agents never get the same
+task, and one that needs you waits in the app. The files other tools use work
+as they are: AGENTS.md and Codex's AGENTS.override.md (with CLAUDE.md, GEMINI.md, Cursor and
+Copilot rules as fallbacks), Agent Skills (`SKILL.md`, including skills from `~/.claude/skills`),
+Claude Code subagent files as agents, hooks in Claude Code's format, and Claude Desktop / Claude
+Code `mcp.json` entries, local or remote (HTTP). A browser and, on Windows, an OS sandbox
+round it out:
 agent commands run as a separate limited account (`scripts/sandbox-setup.ps1`).
 
 **Any local model, two backends.** Ollama or llama.cpp's server (switchable,
@@ -212,6 +223,7 @@ lives in a private **home** directory — `~/.vaultone` by default, or wherever
 | `DELEGATION.md`, `SOUL.md`, `USER.md`, `AGENTS.md`, `state.md`, `skills/` | you (start from `templates/`) |
 | `MEMORY.md`, `USER.md`, `state.md` changes | the agent, only through gated tools (Ask) |
 | `HANDOFF.md`, `sessions/` | the harness |
+| `memory/` | notes by topic; a session sees their first lines and opens one when needed |
 | `workspace/` | the agent's sandbox (default; override with `--workspace`) |
 | `models.yaml` (optional) | you — overrides the engine's default `models.yaml` |
 
@@ -240,6 +252,8 @@ The installer sets up Python, then `harness setup` asks five things, each with a
    own context, and you can add more any time (below).
 
 Run `run.cmd setup` again to change any of it. `run.cmd setup --yes` takes every default, for scripts.
+`run.cmd doctor` checks that everything is in place: models and their servers, keys, permissions, agents, MCP
+servers, ComfyUI, ffmpeg, the GPU and the gateway, with a one-line fix for anything missing.
 
 ### Make it yours
 
@@ -252,7 +266,7 @@ Everything about you lives in your private home, `~/.vaultone`, never in this re
 | `AGENTS.md` | standing instructions (a project's own `AGENTS.md` is read too) |
 | `DELEGATION.md` | what it may do without asking: edit it, or use `harness permissions` |
 | `skills/` | your own skills (a folder with a `SKILL.md`), loaded when relevant |
-| `mcp.json` | MCP servers to plug in your own tools and data |
+| `mcp.json` | MCP servers, local (`command`) or remote (`url`); `${VAR}` keeps tokens out of the file |
 | `models.yaml` | your models; add as many as you like |
 
 ```
@@ -286,7 +300,7 @@ pip install -e .
 ollama pull qwen4:35b-a3b-q4_K_M
 python -m harness setup          # model, permissions, your context (--yes for defaults)
 python -m harness models test    # capability table for every enabled model
-python -m harness                # REPL  (--home DIR, --workspace DIR, --model NAME, --mode chat|agent)
+python -m harness .              # the chat, working in this folder (--continue, --resume ID, --model NAME)
 python -m harness serve          # phone gateway on 127.0.0.1 + Tailscale (docs/GATEWAY.md)
 ```
 
@@ -311,7 +325,7 @@ through the delegation gate. Switch with `/mode`. `harness serve` puts the same
 thing on your phone over Tailscale, with Ask approvals as Approve/Deny buttons
 that deny after 5 minutes. See `docs/GATEWAY.md`.
 
-See `DESIGN.md` (decisions and borrowed patterns), `DELEGATION_SPEC.md`,
-`GATE_REQUESTS.md`.
+See `DESIGN.md` (decisions and borrowed patterns), `DELEGATION_SPEC.md`, and
+`docs/INSTALL.md` (every install path) for the rest of the setup.
 
 The gate was red-teamed before the runner was retired: see `docs/security/`.

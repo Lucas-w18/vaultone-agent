@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from pathlib import Path
 
 SECTIONS = {"goals": "Active goals", "tasks": "Open tasks", "blockers": "Blockers"}
 HARNESS_SECTION = "Last session"
@@ -31,13 +32,13 @@ def parse(text: str) -> dict[str, str]:
 
 def read(path: str) -> dict[str, str]:
     """Model-maintained sections keyed by short name (goals/tasks/blockers)."""
-    text = open(path, encoding="utf-8").read() if os.path.isfile(path) else ""
+    text = Path(path).read_text(encoding="utf-8") if os.path.isfile(path) else ""
     by_title = parse(text)
     return {k: by_title.get(t, EMPTY) or EMPTY for k, t in SECTIONS.items()}
 
 
 def render(sections: dict[str, str], *, model: str = "", session: str = "", stop: str = "", reason: str = "") -> str:
-    ts = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    ts = datetime.now(UTC).isoformat(timespec="seconds")
     lines = ["# state.md", "",
              f"What is true now. Overwritten at every session end (history lives in HANDOFF.md). Updated {ts}.", ""]
     for k, title in SECTIONS.items():
@@ -59,7 +60,7 @@ def update_section(path: str, section: str, content: str) -> str:
         raise ValueError(f"section must be one of {list(SECTIONS)}")
     if len(content) > MAX_SECTION_CHARS:
         raise ValueError(f"section content over {MAX_SECTION_CHARS} chars")
-    text = open(path, encoding="utf-8").read() if os.path.isfile(path) else ""
+    text = Path(path).read_text(encoding="utf-8") if os.path.isfile(path) else ""
     by_title = parse(text)
     sections = read(path)
     sections[section] = content.strip() or EMPTY
@@ -77,7 +78,7 @@ def write_snapshot(path: str, *, model: str, session: str, stop: str = "", reaso
 def prompt_block(path: str) -> str:
     if not os.path.isfile(path):
         return ""
-    body = open(path, encoding="utf-8").read()
+    body = Path(path).read_text(encoding="utf-8")
     body = re.split(r"(?m)^## Last session\b", body)[0].strip()   # harness bookkeeping, not context
     return ("# Current state (state.md)\nThis is what is true right now. Update goals/tasks/blockers with "
             "state_update when they change (the user approves each change).\n\n" + body) if body else ""

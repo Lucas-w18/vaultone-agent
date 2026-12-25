@@ -4,6 +4,7 @@ video_wan2_2_5B_ti2v). Model files live in ComfyUI/models/; see docs/MEDIA.md.
 """
 from __future__ import annotations
 
+import os
 import random
 
 Z_IMAGE = ("z_image_turbo_nvfp4.safetensors", "qwen_3_4b_fp8_mixed.safetensors", "ae.safetensors")
@@ -117,10 +118,17 @@ def video(cfg: dict, prompt: str, seconds: int = 5, width=1280, height=704, imag
 
 
 # ── the realistic ad pipeline: clean scene from the supplier photo -> 14B motion ──
-def realism(cfg: dict, image: str, prompt: str, denoise: float = 0.25) -> dict:
+Z_FULL = "z_image_turbo_bf16.safetensors"              # the same model unsqueezed, 12.3 GB, Apache-2.0
+
+
+def _z(have) -> tuple[str, ...]:
+    return (Z_FULL, *Z_IMAGE[1:]) if Z_FULL in have else Z_IMAGE
+
+
+def realism(image: str, prompt: str, denoise: float = 0.25, have=()) -> dict:
     """Z-Image Turbo over a finished still at low strength: real fur, skin and
     fabric texture instead of the smooth AI sheen; 0.25 keeps the product as is."""
-    g = _loaders(Z_IMAGE, "lumina2")
+    g = _loaders(_z(have), "lumina2")
     g |= {"load": {"class_type": "LoadImage", "inputs": {"image": image}},
           "enc": {"class_type": "VAEEncode", "inputs": {"pixels": ["load", 0], "vae": ["vae", 0]}},
           "pos": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0], "text": prompt}},
@@ -131,6 +139,47 @@ def realism(cfg: dict, image: str, prompt: str, denoise: float = 0.25) -> dict:
                   "sampler_name": "res_multistep", "scheduler": "simple", "denoise": denoise}},
           "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["run", 0], "vae": ["vae", 0]}},
           "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "vaultone"}}}
+    return g
+
+
+Z_CONTROL = "Z-Image-Turbo-Fun-Controlnet-Union-2.1-2602-8steps.safetensors"         # Apache-2.0, alibaba-pai, 6.7 GB in model_patches
+
+
+Z_LITE = "Z-Image-Turbo-Fun-Controlnet-Union-2.1-lite-2602-8steps.safetensors"       # the same on fewer layers, 2 GB
+
+
+def shaped(depth: str, prompt: str, width: int, height: int, strength: float = 0.75, until: float = 0.75, have=(), fine: str = "", over: str = "", free: float = .75) -> dict:
+    """Z-Image Turbo drawing over a depth picture (near is bright): camera, places and sizes come from it, the look from the words.
+    After `until` of the steps it is let go, so faces and cloth are not as smooth as the blocks.
+    With the light control model in `have` it holds on to the end at full strength: the only one of ten settings that kept a wide shot wide without
+    turning a close one into a mannequin (12-23). The large one ignored the plan at 0.75, and painted a ghost of it at 1.0.
+    `fine` (uploaded): what 256 greys lose, as mockup.py writes it. Without it the steps between two greys are drawn, as planks and rings."""
+    # `over` (uploaded): a rough picture to start from instead of noise, and how `free` the model is to leave it
+    w, h = _size(width, height)
+    lite = Z_LITE in have and Z_FULL in have
+    strength, until = (1.0, 1.0) if lite else (strength, until)
+    g = _loaders(_z(have), "lumina2")
+    if fine:
+        g |= {"rest": {"class_type": "LoadImage", "inputs": {"image": fine}},
+              "whole": {"class_type": "ImageBlend", "inputs": {"image1": ["load", 0], "image2": ["rest", 0], "blend_factor": 1 / 256, "blend_mode": "normal"}}}
+    g |= {"load": {"class_type": "LoadImage", "inputs": {"image": depth}},
+          "fit": {"class_type": "ImageScale", "inputs": {"image": ["whole" if fine else "load", 0], "upscale_method": "bicubic", "width": w, "height": h, "crop": "center"}},         # lanczos goes through 256 greys again
+          "patch": {"class_type": "ModelPatchLoader", "inputs": {"name": Z_LITE if lite else Z_CONTROL}},
+          "held": {"class_type": "ZImageFunControlnet", "inputs": {"model": ["unet", 0], "model_patch": ["patch", 0], "vae": ["vae", 0], "strength": strength,
+                                                                   "image": ["fit", 0], "start_percent": 0, "end_percent": until}},
+          "pos": {"class_type": "CLIPTextEncode", "inputs": {"clip": ["clip", 0], "text": prompt}},
+          "neg": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["pos", 0]}},
+          "ms": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["held", 0], "shift": 3}},
+          "latent": {"class_type": "EmptySD3LatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}},
+          "run": {"class_type": "KSampler", "inputs": {"model": ["ms", 0], "positive": ["pos", 0], "negative": ["neg", 0], "latent_image": ["latent", 0], "seed": _seed(),
+                  "steps": 8 if lite else 9, "cfg": 1, "sampler_name": "res_multistep", "scheduler": "simple", "denoise": 1}},
+          "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["run", 0], "vae": ["vae", 0]}},
+          "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "vaultone"}}}
+    if over:
+        g |= {"rough": {"class_type": "LoadImage", "inputs": {"image": over}},
+              "laid": {"class_type": "ImageScale", "inputs": {"image": ["rough", 0], "upscale_method": "lanczos", "width": w, "height": h, "crop": "center"}},
+              "latent": {"class_type": "VAEEncode", "inputs": {"pixels": ["laid", 0], "vae": ["vae", 0]}}}
+        g["run"]["inputs"]["denoise"] = free
     return g
 
 
@@ -145,16 +194,24 @@ RELAYVSR = ("relayvsr_x2_lightx2v_int8_convrot.safetensors", "relayvsr_flash_vae
 ACE_STEP = "ace_step_1.5_turbo_aio.safetensors"
 
 
-def scene(cfg: dict, image: str, prompt: str, width=768, height=1344, extra: list[str] = ()) -> dict:
+QWEN_FULL = "qwen_image_edit_2511_int8_convrot.safetensors"       # the same editor without the 4-step shortcut, which gives skin a plastic look
+EDIT_NEGATIVE = ("plastic skin, waxy skin, airbrushed, beauty filter, oversaturated, CGI, 3D render, mannequin, extra fingers, extra limbs, a copied person, "
+                 "text, watermark")
+
+
+def scene(cfg: dict, image: str, prompt: str, width=768, height=1344, extra: list[str] = (), steps: int = 4) -> dict:
     """Qwen-Image-Edit 2511 (4-step): the uploaded product photo, re-shot as a
     realistic scene. The product keeps its look; supplier text and collage go.
-    `extra`: up to two more uploaded photos of the same product (other angles)."""
+    `extra`: up to two more uploaded photos of the same product (other angles).
+    `steps` over 4: the full editor with real guidance, 20 to 40 steps, where it is installed; minutes instead of seconds, for films."""
     from .media import available_models
-    gone = missing(available_models(cfg), QWEN_EDIT)
+    have = available_models(cfg)
+    full = steps > 4 and QWEN_FULL in have
+    gone = missing(have, QWEN_EDIT[1:] if full else QWEN_EDIT)
     if gone:
         raise RuntimeError("model files not installed: " + ", ".join(gone))
     w, h = _size(width, height)
-    g = _loaders(QWEN_EDIT, "qwen_image")
+    g = _loaders((QWEN_FULL, *QWEN_EDIT[1:]) if full else QWEN_EDIT, "qwen_image")
     refs = {"image1": ["scaled", 0]}
     for j, name in enumerate(list(extra)[:2], start=2):
         g[f"img{j}"] = {"class_type": "LoadImage", "inputs": {"image": name}}
@@ -167,7 +224,7 @@ def scene(cfg: dict, image: str, prompt: str, width=768, height=1344, extra: lis
                                                                        "megapixels": 1.0, "resolution_steps": 1}},
         "pos0": {"class_type": "TextEncodeQwenImageEditPlus", "inputs": {"clip": ["clip", 0], "prompt": prompt,
                                                                           "vae": ["vae", 0], **refs}},
-        "neg0": {"class_type": "TextEncodeQwenImageEditPlus", "inputs": {"clip": ["clip", 0], "prompt": "",
+        "neg0": {"class_type": "TextEncodeQwenImageEditPlus", "inputs": {"clip": ["clip", 0], "prompt": EDIT_NEGATIVE if full else "",
                                                                           "vae": ["vae", 0], **refs}},
         "pos": {"class_type": "FluxKontextMultiReferenceLatentMethod",
                 "inputs": {"conditioning": ["pos0", 0], "reference_latents_method": "index_timestep_zero"}},
@@ -177,7 +234,7 @@ def scene(cfg: dict, image: str, prompt: str, width=768, height=1344, extra: lis
         "norm": {"class_type": "CFGNorm", "inputs": {"model": ["ms", 0], "strength": 1}},
         "latent": {"class_type": "EmptySD3LatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}},
         "run": {"class_type": "KSampler", "inputs": {"model": ["norm", 0], "positive": ["pos", 0], "negative": ["neg", 0],
-                "latent_image": ["latent", 0], "seed": _seed(), "steps": 4, "cfg": 1,
+                "latent_image": ["latent", 0], "seed": _seed(), "steps": steps if full else 4, "cfg": 4 if full else 1,
                 "sampler_name": "euler", "scheduler": "simple", "denoise": 1}},
         "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["run", 0], "vae": ["vae", 0]}},
         "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "vaultone-scene"}},
@@ -198,7 +255,7 @@ def motion(cfg: dict, image: str, prompt: str, seconds: float = 5, width=576, he
     if gone:
         raise RuntimeError("model files not installed: " + ", ".join(gone))
     high, low, te, vae, lora_hi, lora_lo = WAN14
-    # the slow-mo fix pair moves about twice as much at the same speed (A/B 2026-12-11)
+    # the slow-mo fix pair moves about twice as much at the same speed
     lora_hi, lora_lo = loras or (MOTION_FIX if not missing(have, MOTION_FIX) else (lora_hi, lora_lo))
     frames = max(17, min(int(float(seconds) * 16), 81)) // 4 * 4 + 1
     w, h = _size(width, height)
@@ -247,7 +304,7 @@ def motion(cfg: dict, image: str, prompt: str, seconds: float = 5, width=576, he
     return g | sharp
 
 
-# Tested 2026-12-11 on the same clip: SeedVR2 makes fur look oily and crunchy
+# On the same clip, SeedVR2 makes fur look oily and crunchy
 # (the "too shiny" look); RelayVSR at 0.6 detail is natural and 20x faster.
 RELAY_DETAIL = 0.6
 MOTION_FIX = ("wan2.2_i2v_lightx2v_motion_fix_high.safetensors", "wan2.2_i2v_lightx2v_motion_fix_low.safetensors")
@@ -270,7 +327,7 @@ LTX_NEGATIVE = ("slow motion, oversharpened, glossy, greasy shine, plastic, waxy
 
 
 REFINE = "ltx-2.5-22b-ic-lora-refine-details-1.0.safetensors"
-LTX_DEV = "ltx-2.5-22b-dev-transformer-comfy-int8-convrot.safetensors"   # off: A/B 12-13 (3 seeds x macro, handheld) won 1 of 6, lost 3, 2x slower
+LTX_DEV = "ltx-2.5-22b-dev-transformer-comfy-int8-convrot.safetensors"   # off: won 1 of 6 against distilled, lost 3, at 2x the time
 REFINE_LOOK = ("sharp photographic detail, crisp faces and clothing texture, natural grain, "
                "high resolution footage, real phone video")
 REFINE_NEGATIVE = ("blurry, soft focus, shallow depth of field, bokeh, motion blur, low resolution, painting, "
@@ -335,7 +392,7 @@ def refine(cfg: dict, video: str, frames: int, width: int = 1088, height: int = 
 
 def ltx(cfg: dict, image: str, prompt: str, seconds: float = 5, width=704, height=1280,
         audio: str | None = None, last: str | None = None, hold: float = 0.7, seed: int | None = None,
-        dev: bool = False) -> dict:
+        dev: bool = False, follow: str | None = None, freedom: float = 0.975) -> dict:
     """LTX-2.5 22B distilled image-to-video (Lightricks; free under $10M a year), the
     ComfyUI template: half size in 8 steps, latent 2x upscale, 3 refining steps, at
     24 fps. It makes sound too; the ad uses its own voice and music instead.
@@ -343,7 +400,10 @@ def ltx(cfg: dict, image: str, prompt: str, seconds: float = 5, width=704, heigh
     voice is held fixed while the picture is made (ComfyUI's ia2v template).
     `last` (an uploaded image): the clip must end on it, as in ComfyUI's LTX-2.5 first/last-frame
     template (an LTXVAddGuide at frame -1, cropped off again before decoding). Pinned at both ends,
-    the product cannot drift into another shape mid-shot, the way it did in every unpinned clip."""
+    the product cannot drift into another shape mid-shot, the way it did in every unpinned clip.
+    `follow` (an uploaded clip, same length, 24 fps): the picture is painted over that clip instead of over noise, so
+    its camera, positions and timing stay. `freedom` is the noise it starts from: at 0.985 the clip's camera is lost,
+    at 0.96 its flat light and plain walls come through."""
     from .media import available_models
     gone = missing(available_models(cfg), LTX)
     if gone:
@@ -370,6 +430,9 @@ def ltx(cfg: dict, image: str, prompt: str, seconds: float = 5, width=704, heigh
                 f"{name}_split": {"class_type": "LTXVSeparateAVLatent", "inputs": {"av_latent": [name, 0]}}}
 
     end = bool(last) and not audio
+    sigmas = [1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0]
+    if follow:
+        sigmas = [freedom] + [x for x in sigmas if x < freedom]
 
     def guide(name, latent, strength):            # the end frame, appended as a keyframe at -1
         return {name: {"class_type": "LTXVAddGuide", "inputs": {
@@ -404,12 +467,20 @@ def ltx(cfg: dict, image: str, prompt: str, seconds: float = 5, width=704, heigh
         "fit": {"class_type": "ImageScale", "inputs": {"image": ["img", 0], "upscale_method": "lanczos",
                                                         "width": w, "height": h, "crop": "center"}},
         "pre": {"class_type": "LTXVPreprocess", "inputs": {"image": ["fit", 0], "img_compression": 18}},
-        "empty": {"class_type": "EmptyLTXVLatentVideo", "inputs": {"width": w // 2, "height": h // 2,
-                                                                   "length": frames, "batch_size": 1}},
+        **({"clip_in": {"class_type": "LoadVideo", "inputs": {"file": follow}},
+            "clip_parts": {"class_type": "GetVideoComponents", "inputs": {"video": ["clip_in", 0]}},
+            "clip_fit": {"class_type": "ImageScale", "inputs": {"image": ["clip_parts", 0], "upscale_method": "lanczos",
+                                                                "width": w // 2, "height": h // 2, "crop": "center"}},
+            "empty": {"class_type": "VAEEncode", "inputs": {"pixels": ["clip_fit", 0], "vae": ["vae", 0]}}} if follow else
+           {"empty": {"class_type": "EmptyLTXVLatentVideo", "inputs": {"width": w // 2, "height": h // 2,
+                                                                       "length": frames, "batch_size": 1}}}),
         "first": {"class_type": "LTXVImgToVideoInplace", "inputs": {"vae": ["vae", 0], "image": ["pre", 0],
                   "latent": ["empty", 0], "strength": hold, "bypass": False}},
         **({"wav": {"class_type": "LoadAudio", "inputs": {"audio": audio}},
-            "cut": {"class_type": "TrimAudioDuration", "inputs": {"audio": ["wav", 0], "start_index": 0,
+            # a voice that ends before the clip does pulls the lips out of time (sync 2 instead of 8): silence comes after it
+            "quiet": {"class_type": "EmptyAudio", "inputs": {"duration": frames / 24, "sample_rate": 44100, "channels": 2}},
+            "long": {"class_type": "AudioConcat", "inputs": {"audio1": ["wav", 0], "audio2": ["quiet", 0], "direction": "after"}},
+            "cut": {"class_type": "TrimAudioDuration", "inputs": {"audio": ["long", 0], "start_index": 0,
                                                                   "duration": frames / 24}},   # exactly the video's length
             "heard": {"class_type": "LTXVAudioVAEEncode", "inputs": {"audio": ["cut", 0], "audio_vae": ["avae", 0]}},
             "keep": {"class_type": "SolidMask", "inputs": {"value": 0, "width": 1024, "height": 1024}},
@@ -420,7 +491,7 @@ def ltx(cfg: dict, image: str, prompt: str, seconds: float = 5, width=704, heigh
         **guide("g1", ["first", 0], 0.7),
         "av1": {"class_type": "LTXVConcatAVLatent", "inputs": {"video_latent": ["g1", 2] if end else ["first", 0],
                                                                "audio_latent": ["sound", 0]}},
-        **run("s1", seed, "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0", ["av1", 0],
+        **run("s1", seed, ", ".join(str(x) for x in sigmas), ["av1", 0],
               "g1" if end else "cond", full=dev),
         **crop("c1", "g1", ["s1_split", 0]),
         "big": {"class_type": "LTXVLatentUpsampler", "inputs": {"samples": ["c1", 2] if end else ["s1_split", 0],
@@ -449,6 +520,57 @@ def ltx(cfg: dict, image: str, prompt: str, seconds: float = 5, width=704, heigh
         "save": {"class_type": "SaveVideo", "inputs": {"video": ["video", 0], "filename_prefix": "vaultone-ltx",
                                                        "format": "mp4", "codec": "h264"}},
     }
+
+
+LTX_DETAIL = "ltx-2.5-22b-ic-lora-pixel-spatial-upscaler-x2-1.0.safetensors"
+
+
+def ltx_fine(g: dict, have) -> dict:
+    """Lightricks' production recipe (DFR) laid over a graph of `ltx`: the half-size draft stays in view of the full-size pass as its reference, and
+    one sharp keyframe a second is drawn with it. Bodies and objects keep their shape: with the plain second pass a seated man stood up and a
+    coffee pot melted into a cup (12-23, 3 shots, same seeds). About half as long again. Not with a fixed last frame."""
+    if LTX_DETAIL not in have or "g1" in g:
+        return g
+    node = lambda kind, **inputs: {"class_type": kind, "inputs": inputs}                                    # noqa: E731
+    keys = lambda src, latent, **k: node("LTXVAddGeneratedKeyframes", positive=[src, 0], negative=[src, 1], vae=["vae", 0], latent=latent, interval_frames=24,      # noqa: E731
+                                         frame_indices="", **k)
+    apart = lambda src, latent: node("LTXVSeparateGeneratedKeyframes", positive=[src, 0], negative=[src, 1], latent=latent, keyframes_to_batch=False)               # noqa: E731
+    g |= {"k1": keys("cond", ["first", 0]), "sep": apart("k1", ["s1_split", 0]),
+          "bigk": node("LTXVLatentUpsampler", samples=["sep", 3], upscale_model=["up", 0], vae=["vae", 0]),
+          "k2": keys("sep", ["again", 0], keyframes=["bigk", 0]),
+          "ref": node("LTXVAddLatentGuide", positive=["k2", 0], negative=["k2", 1], vae=["vae", 0], latent=["k2", 2], guiding_latent=["sep", 2], latent_idx=0, strength=1.0),
+          "detail": node("LoraLoaderModelOnly", model=["unet", 0], lora_name=LTX_DETAIL, strength_model=1.0),
+          "sep2": apart("ref", ["s2_split", 0]), "crop2": node("LTXVCropGuides", positive=["sep2", 0], negative=["sep2", 1], latent=["sep2", 2])}
+    for name, change in (("av1", {"video_latent": ["k1", 2]}), ("s1_guide", {"positive": ["k1", 0], "negative": ["k1", 1]}), ("s1_sampler", {"sampler_name": "euler"}),
+                         ("big", {"samples": ["sep", 2]}), ("av2", {"video_latent": ["ref", 2]}),
+                         ("s2_guide", {"model": ["detail", 0], "positive": ["ref", 0], "negative": ["ref", 1]}), ("s2_sampler", {"sampler_name": "euler"}),
+                         ("s2_sigmas", {"sigmas": "0.909375, 0.725, 0.421875, 0.0"}), ("decode", {"samples": ["crop2", 2]})):
+        g[name]["inputs"] |= change
+    return g
+
+
+LTX_CAST = "LTX-2.5-Licon-MSR-V2.safetensors"            # Apache-2.0, 2.2 GB; its nodes: github.com/liconstudio/ComfyUI-LTX2.5-MSR, Apache-2.0
+
+
+def ltx_cast(g: dict, people: list[str], place: str = "") -> dict:
+    """The faces of the people (uploaded, four at most) and the empty place stay in view of the video model over a whole shot of `ltx` that has a first
+    frame. Without them it forgets who is who as soon as the camera moves: after 4 s the waitress was an older woman with a name badge (12-23). Never without a
+    first frame: then it stages the shot itself, with one man twice. The words must say who is on which picture ("Image 1: ...")."""
+    node = lambda kind, **inputs: {"class_type": kind, "inputs": inputs}                                    # noqa: E731
+    g["cast"] = node("ComfyUILTX25MSRICLoRALoader", model=["unet", 0], lora_name=LTX_CAST, strength_model=1.0)
+    who = {}
+    for i, name in enumerate(people[:4]):
+        g[f"who{i}"], who[f"pic{i + 1}"] = node("LoadImage", image=name), [f"who{i}", 0]
+    if place:
+        g["where"], who["background"] = node("LoadImage", image=place), ["where", 0]
+    for k, latent, split in (("1", "first", "s1_split"), ("2", "again", "s2_split")):
+        g[f"in{k}"] = node("ComfyUILTX25MSRMultiReferenceGuide", positive=["cond", 0], negative=["cond", 1], vae=["vae", 0], latent=[latent, 0], msr_parameters=["cast", 1],
+                           strength=1.0, reference_frames="33", use_tiled_encode=False, tile_size=256, tile_overlap=64, **who)
+        g[f"out{k}"] = node("LTXVCropGuides", positive=[f"in{k}", 0], negative=[f"in{k}", 1], latent=[split, 0])
+        g[f"av{k}"]["inputs"]["video_latent"] = [f"in{k}", 2]
+        g[f"s{k}_guide"]["inputs"] |= {"model": ["cast", 0], "positive": [f"in{k}", 0], "negative": [f"in{k}", 1]}
+    g["big"]["inputs"]["samples"], g["decode"]["inputs"]["samples"] = ["out1", 2], ["out2", 2]
+    return g
 
 
 def seedvr2(images: list, width: int, height: int) -> dict:
@@ -590,6 +712,35 @@ def cutout_mask(image: str, model: str = CUTTER) -> dict:
             "save": {"class_type": "SaveImage", "inputs": {"images": ["pic", 0], "filename_prefix": "vaultone-mask"}}}
 
 
+FLUX3 = ("flux3-image-klein-bf16.safetensors", "qwen3vl_4b_bf16.safetensors", "flux2-vae.safetensors")
+
+
+def flux3_ok(cfg: dict | None = None) -> bool:
+    """FLUX 3 Klein has a licence with conditions, so it is an explicit switch, off by default: VAULTONE_FLUX3=on, or "flux3": true in <home>/media.json."""
+    return os.environ.get("VAULTONE_FLUX3", "").lower() in ("on", "1", "true") or (cfg or {}).get("flux3") is True
+
+
+def flux3(images: list[str], prompt: str, width: int, height: int, seed: int | None = None) -> dict:
+    """FLUX 3 Klein: the first uploaded picture edited, with people or things from the others. It sets a known person into a picture better than any other
+    editor here, but it does not read a 3D plan: the camera comes from whatever photograph it is given."""
+    unet, te, vae = FLUX3
+    n = lambda kind, **i: {"class_type": kind, "inputs": i}                                     # noqa: E731
+    g = {"unet": n("UNETLoader", unet_name=unet, weight_dtype="default"), "clip": n("CLIPLoader", clip_name=te, type="flux3", device="default"),
+         "vae": n("VAELoader", vae_name=vae), "pos": n("CLIPTextEncode", clip=["clip", 0], text=prompt)}
+    last = ["pos", 0]
+    for i, image in enumerate(images):
+        g |= {f"img{i}": n("LoadImage", image=image),
+              f"fit{i}": n("ImageScaleToTotalPixels", image=[f"img{i}", 0], upscale_method="lanczos", megapixels=1.0, resolution_steps=16),
+              f"enc{i}": n("VAEEncode", pixels=[f"fit{i}", 0], vae=["vae", 0]), f"ref{i}": n("ReferenceLatent", conditioning=last, latent=[f"enc{i}", 0])}
+        last = [f"ref{i}", 0]
+    return g | {
+        "latent": n("EmptyFlux2LatentImage", width=width, height=height, batch_size=1), "sigmas": n("Flux2Scheduler", steps=16, width=width, height=height),
+        "guide": n("BasicGuider", model=["unet", 0], conditioning=last), "sampler": n("KSamplerSelect", sampler_name="euler"),
+        "noise": n("RandomNoise", noise_seed=_seed() if seed is None else seed),
+        "run": n("SamplerCustomAdvanced", noise=["noise", 0], guider=["guide", 0], sampler=["sampler", 0], sigmas=["sigmas", 0], latent_image=["latent", 0]),
+        "decode": n("VAEDecode", samples=["run", 0], vae=["vae", 0]), "save": n("SaveImage", images=["decode", 0], filename_prefix="vaultone-flux3")}
+
+
 def ideogram_clean(cfg: dict, image: str) -> dict:
     """Ideogram 4.6 as a precise editor: the supplier photo with every bit of
     text, badge, arrow and inset removed, everything else kept (its Snapback
@@ -620,7 +771,7 @@ def ideogram_scene(cfg: dict, image: str, prompt: str, width=768, height=1344, e
         raise RuntimeError("model files not installed: " + ", ".join(gone))
     unet, te, vae, lora = IDEOGRAM
     w, h = _size(width, height, step=16)
-    refs = [image] + list(extra)[:2]
+    refs = [image] * bool(image) + list(extra)[:2]           # no picture: drawn from the words alone
     g = {"unet": {"class_type": "UNETLoader", "inputs": {"unet_name": unet, "weight_dtype": "default"}},
          "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": te, "type": "ideogram4", "device": "default"}},
          "vae": {"class_type": "VAELoader", "inputs": {"vae_name": vae}}}
@@ -652,4 +803,7 @@ def ideogram_scene(cfg: dict, image: str, prompt: str, width=768, height=1344, e
         "decode": {"class_type": "VAEDecode", "inputs": {"samples": ["run", 0], "vae": ["vae", 0]}},
         "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": "vaultone-ideogram"}},
     }
+    if not refs:
+        g.pop("refl")
+        g["guide"]["inputs"]["conditioning"] = ["pos", 0]
     return g

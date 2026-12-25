@@ -1,0 +1,3 @@
+prompt: >-
+  Implement merge() in merge.py exactly as its docstring specifies, and test every rule.
+tags: [implement, spec, hard]

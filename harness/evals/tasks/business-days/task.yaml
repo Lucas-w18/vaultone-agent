@@ -1,0 +1,4 @@
+prompt: >-
+  Customers get the wrong delivery date: add_business_days() in shipping.py is off in some cases. Read its
+  docstring, find every case where it is wrong, fix it, and add tests that cover those cases.
+tags: [debug, dates, hard]

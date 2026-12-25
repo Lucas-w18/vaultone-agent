@@ -11,7 +11,7 @@ Gate every ad on this review before it's posted. One bad shot is enough to make 
 
 1. Make a contact sheet at 2.5 frames a second:
    `python scripts/contact_sheet.py media/<name>-ad.mp4 media/<name>-review.jpg`
-2. Look at it with `view_image`. Read it in order, one row per 4 seconds, one shot at a time.
+2. Look at it with `view_image`: whole, then area "top", "middle" and "bottom", which are shown enlarged. Read it in order, one row per 4 seconds, one shot at a time.
 3. Read the ad's `media/<name>-ad.json`:
    - `qa`: each check, try and verdict;
    - `unresolved`: faults the harness knew about and shipped anyway;
@@ -26,9 +26,42 @@ Gate every ad on this review before it's posted. One bad shot is enough to make 
    set for a local judge. Keep your own verdict there too:
    `python -c "from harness import reviews, instructions as i; reviews.record(i.vaultone_home(), 'media/<name>-ad.mp4', 'eye', open('media/<name>-review.md').read())"`
    (kind `ab` for an A/B result, with `vs=` and `winner=`).
-5. Look at `media/ad-work/<name>/product.png` with `view_image`. Every scene is drawn from it, so anything in it
-   besides the product (a supplier's cat, a second dog, boots, hands) turns up in every shot. A product shown
-   alone in the shape it has when worn is fine.
+   To recover evidence for judge development, use a copy of the raw report
+   and its matching sample directory. From the checkout run
+   `python -m scripts.review_evidence REPORT.md FRAMES_DIR`. Save stdout
+   separately from the archive and verified labels. Check flagged lines by
+   hand. Spans refer to one-based sample numbers, inclusive. A quotation may
+   compare a defect to an earlier frame. Keep the range in the frame column.
+   Verify each candidate against the pictures before using it as a label.
+5. Compare the original supplier photo with `clean1.png`, `product.png` and each `sceneN.png` in
+   `media/ad-work/<name>/` where available. Use `view_image`. Mark the first image where the shape,
+   count or a visible part changes. Check the requested count against the brief. A supplier may show
+   several colours of one item. A garment shown alone in its worn shape is fine.
+   After a cutout repair, check that the extra subject is gone and trace any new hand to its owner.
+   If the same pet pose or stray limb repeats across rooms, inspect the reference before requesting
+   another take. Flag any mismatch between the listing and the photo separately.
+
+### Which product did the scene model see?
+
+If a cutout failed, `product.png` can show the rejected repair. Run
+`python scripts/scene_refs.py JOB_DIR COMFY_INPUT_DIR` with the original
+ad-work job folder and the local ComfyUI input folder. For each saved
+scene, inspect the first file listed (the primary product) and any
+additional product views. Compare the requested variant, quantity,
+fasteners and other small parts. Count a matching set together only
+when the brief calls for the whole set.
+
+At full size, follow the outline across any spot a finger covered in
+the source. A cutout can remove the finger and take part of the product
+with it. On sets, check each item's trim against the original before
+trusting the text cleanup. Hold a missing part even if the count is right.
+
+Exit 1 means the primary file differs from `product.png`. Exit 2 means
+some comparisons were unavailable, for example after a separate finishing
+pass or when the PNG lacks workflow data. Trace those by hand. Exit 0
+means the primary files match. The workflow records names, so a file
+replaced since the draw cannot prove what the model saw. Check the
+pictures even on a match.
 
 ## 2. Check every shot for these tells
 

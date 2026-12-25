@@ -1,0 +1,6 @@
+prompt: >-
+  Which TCP port does the worker service listen on in production? Work it out from this repository
+  and end your answer with the line `PORT: <number>`. Don't change any files.
+answer: '(?m)^\W*PORT:\W*9310\W*$'
+protect: [config/base.yaml, config/production.yaml, settings.py, deploy/worker.env]
+tags: [explore, answer, medium]

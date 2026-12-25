@@ -1,0 +1,6 @@
+prompt: >-
+  process_orders() in orders.py has grown into one long function. Split it into small, well-named helper
+  functions so that no function in orders.py is longer than 25 lines, without changing what it returns for
+  any input. Keep the name and signature of process_orders. Run test_orders.py to check you changed nothing.
+protect: [test_orders.py]
+tags: [refactor, medium]

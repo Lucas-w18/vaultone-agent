@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
-from PIL import Image
 import pytest
+from PIL import Image
 
 from scripts.mesh_color import mesh_rgb, samples, summary
 

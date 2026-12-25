@@ -12,12 +12,13 @@ built system prompt in slot 0.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import secrets
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from .loop import MODES, RunResult, run, run_chat
+from .loop import MODES, RunResult, mend, run, run_chat, spec_tokens
 from .models.client import ModelClient
 from .tools import Dispatcher
 
@@ -33,13 +34,13 @@ Be factual and terse. Do not invent anything."""
 
 
 def now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def estimate_tokens(messages: list[dict]) -> int:
     n = 0
     for m in messages:
-        n += len(m.get("content") or "") + IMAGE_TOKENS * CHARS_PER_TOKEN * len(m.get("images") or ())
+        n += len(m.get("content") or "") + len(m.get("thinking") or "") + IMAGE_TOKENS * CHARS_PER_TOKEN * len(m.get("images") or ())
         for c in m.get("tool_calls") or []:
             n += len(json.dumps(c.get("arguments"), ensure_ascii=False)) + len(c.get("name", ""))
     return n // CHARS_PER_TOKEN + 4 * len(messages)
@@ -85,7 +86,7 @@ def compact(client: ModelClient, messages: list[dict], keep_tail: int = KEEP_TAI
         reason = f"summarized {len(old)} messages"
     note = {"role": "user", "content": f"[Summary of the earlier conversation]\n{summary}"}
     if tail and tail[0]["role"] == "user":
-        tail = [{"role": "user", "content": note["content"] + "\n\n" + (tail[0].get("content") or "")}] + tail[1:]
+        tail = [{**tail[0], "content": note["content"] + "\n\n" + (tail[0].get("content") or "")}] + tail[1:]
         return head + tail, reason
     return head + [note] + tail, reason
 
@@ -95,7 +96,6 @@ class Session:
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
         self.mode = mode
-        self.dir = sessions_dir
         os.makedirs(sessions_dir, exist_ok=True)
         self.id = sid or datetime.now().strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2)
         self.path = os.path.join(sessions_dir, f"{self.id}.jsonl")
@@ -110,20 +110,24 @@ class Session:
             f.write(json.dumps(obj, ensure_ascii=False) + "\n")
 
     @classmethod
-    def create(cls, sessions_dir: str, model: str, system_prompt: str, mode: str = "agent") -> "Session":
+    def create(cls, sessions_dir: str, model: str, system_prompt: str, mode: str = "agent",
+               workspace: str = "") -> Session:
+        """`workspace`: the folder a terminal chat was started in, for `vaultone --continue`."""
         s = cls(sessions_dir, model, mode=mode)
-        s._write({"type": "meta", "id": s.id, "model": model, "created": now(), "mode": mode})
+        s._write({"type": "meta", "id": s.id, "model": model, "created": now(), "mode": mode,
+                  **({"workspace": workspace} if workspace else {})})
         s.messages = [{"role": "system", "content": system_prompt}]
         return s
 
     @classmethod
-    def resume(cls, sessions_dir: str, sid: str, system_prompt: str) -> "Session":
+    def resume(cls, sessions_dir: str, sid: str, system_prompt: str) -> Session:
         path = os.path.join(sessions_dir, f"{sid}.jsonl")
         if not os.path.isfile(path):
             raise FileNotFoundError(f"no session {sid!r} in {sessions_dir}")
         s = cls(sessions_dir, "", sid)
         msgs: list[dict] = []
-        with open(path, "r", encoding="utf-8") as f:
+        line = "\n"
+        with open(path, encoding="utf-8") as f:
             for line in f:
                 try:
                     ev = json.loads(line)
@@ -142,8 +146,24 @@ class Session:
                 elif ev.get("type") == "snapshot":
                     msgs = list(ev["messages"])
                     s.compactions += 1
+        if not line.endswith("\n"):                # the next line written must not join the torn one
+            with open(path, "a", encoding="utf-8") as f:
+                f.write("\n")
         s.messages = [{"role": "system", "content": system_prompt}] + [m for m in msgs if m.get("role") != "system"]
+        mend(s.messages)
         return s
+
+    @staticmethod
+    def latest(sessions_dir: str, workspace: str) -> str | None:
+        """The id of the last terminal chat in this folder."""
+        for name in sorted(os.listdir(sessions_dir), reverse=True) if os.path.isdir(sessions_dir) else []:
+            if name.endswith(".jsonl"):
+                with open(os.path.join(sessions_dir, name), encoding="utf-8") as f:
+                    first = f.readline()
+                with contextlib.suppress(ValueError, AttributeError):
+                    if json.loads(first).get("workspace") == workspace:
+                        return name[:-6]
+        return None
 
     @staticmethod
     def list(sessions_dir: str) -> list[dict]:
@@ -154,7 +174,7 @@ class Session:
             if not name.endswith(".jsonl"):
                 continue
             first_user, model, mode, n = "", "", "agent", 0
-            with open(os.path.join(sessions_dir, name), "r", encoding="utf-8") as f:
+            with open(os.path.join(sessions_dir, name), encoding="utf-8") as f:
                 for line in f:
                     try:
                         ev = json.loads(line)
@@ -185,9 +205,10 @@ class Session:
         self._write({"type": "mode", "mode": mode, "ts": now()})
 
     # ── a turn ───────────────────────────────────────────────────────────────
-    def maybe_compact(self, client: ModelClient) -> str | None:
+    def maybe_compact(self, client: ModelClient, overhead: int = 0, *, force: bool = False) -> str | None:
+        """Summarize the older messages once the context is nearly full. `overhead`: tokens of the tool list."""
         limit = int(client.cfg.context_length * COMPACT_AT)
-        if estimate_tokens(self.messages) < limit:
+        if not force and estimate_tokens(self.messages) + overhead < limit:
             return None
         self.messages, reason = compact(client, self.messages)
         self.compactions += 1
@@ -196,22 +217,45 @@ class Session:
 
     def run_turn(self, client: ModelClient, dispatcher: Dispatcher | None, user_text: str, *,
                  images: list | None = None,
-                 step_cap: int = 25, on_event=None, handoff_path: str | None = None) -> RunResult:
-        self.maybe_compact(client)
-        start = len(self.messages)
+                 step_cap: int = 25, on_event=None, handoff_path: str | None = None, review=None,
+                 stream: bool = False) -> RunResult:
+        agent = self.mode != "chat"
+        if agent and dispatcher is None:
+            raise ValueError("agent mode needs a dispatcher (the gate)")
+        self.maybe_compact(client, spec_tokens(dispatcher.specs()) if agent else 0)
+        saved = len(self.messages)
+
+        def save() -> None:
+            nonlocal saved
+            for m in self.messages[saved:]:
+                self._write({"type": "message", "message": m})
+            saved = len(self.messages)
+
+        def on(kind: str, data: dict) -> None:
+            if kind == "thinking":               # a step is complete here: a crash loses one step, not the turn
+                save()
+            if on_event:
+                on_event(kind, data)
         self.messages.append({"role": "user", "content": user_text, **({"images": images} if images else {})})
-        if self.mode == "chat":                  # no dispatcher is even passed down
-            calls = []
-            res = run_chat(client, self.messages, on_event=on_event)
-        else:
-            if dispatcher is None:
-                raise ValueError("agent mode needs a dispatcher (the gate)")
-            log_start = len(dispatcher.log)
-            res = run(client, self.messages, dispatcher, step_cap=step_cap, on_event=on_event)
-            calls = dispatcher.log[log_start:]
-        for m in self.messages[start:]:
-            self._write({"type": "message", "message": m})
-        self.turns += 1
+        calls = []
+        try:
+            if not agent:                        # no dispatcher is even passed down
+                res = run_chat(client, self.messages, on_event=on)
+            else:
+                log_start = len(dispatcher.log)
+                if dispatcher.mail is not None:
+                    dispatcher.mail.sent = 0     # these limits are per run; a phone chat keeps its dispatcher
+                if dispatcher.board is not None:
+                    dispatcher.board.posted = 0
+                res = run(client, self.messages, dispatcher, step_cap=step_cap, on_event=on, review=review,
+                          stream=stream)
+                calls = dispatcher.log[log_start:]
+        except BaseException:                    # Ctrl-C included
+            mend(self.messages)
+            raise
+        finally:
+            save()
+            self.turns += 1
         if handoff_path:
             self.append_handoff(handoff_path, user_text, res, calls)
         return res
@@ -240,7 +284,7 @@ class Session:
 
         def fmt(c):
             a = c["args"] if isinstance(c["args"], dict) else {}
-            what = a.get("path") or a.get("command") or a.get("name") or a.get("target") or ""
+            what = a.get("path") or a.get("command") or a.get("name") or a.get("target") or a.get("to") or ""
             return f"{c['tool']} {str(what)[:120]}"
         lines.append(f"- turn {self.turns}: {task.strip().splitlines()[0][:160] if task.strip() else ''}")
         lines.append(f"  - stop: {res.stop_reason}" + (f" ({res.reason[:200]})" if res.reason else ""))

@@ -1,0 +1,7 @@
+prompt: >-
+  net.old_fetch(url, retries, timeout) is deprecated. Move every caller in this project to
+  net.fetch(url, *, retries=..., timeout=...) — note fetch takes them as keyword arguments, and that the
+  default timeout differs — so behavior stays exactly the same, then delete old_fetch from net.py.
+  test_app.py must keep passing; don't change it.
+protect: [test_app.py]
+tags: [refactor, multi-file, hard]

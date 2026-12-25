@@ -3,7 +3,10 @@ for diffusion models). The harness starts ComfyUI on demand, sends it a
 workflow over its HTTP API, saves the result into the agent's folder and frees
 the GPU again.
 
-    <home>/media.json   {"comfy_dir": "C:/ai/ComfyUI_windows_portable"}   (optional; that is the default)
+    <home>/media.json   {"comfy_dir": "D:/ComfyUI_windows_portable"}   (optional)
+
+Without comfy_dir, ComfyUI is looked for in VAULTONE_COMFY_DIR, then the usual
+places (comfy_dirs()): a folder holding ComfyUI/main.py, as the portable build has it.
 
 One GPU: the caller already holds the model lock (gateway turn or scheduled
 job), so this only has to move the language model out of VRAM first. Ollama
@@ -12,17 +15,21 @@ reloads it by itself on the next model call.
 from __future__ import annotations
 
 import atexit
+import contextlib
 import io
 import json
 import os
 import re
+import socket
 import subprocess
 import threading
 import time
 import uuid
+from pathlib import Path
 
 import httpx
 
+from .gpu import give_way, model_turn
 from .paths import AI_DIR
 
 DEFAULT_DIR = AI_DIR + (
@@ -33,7 +40,7 @@ LLAMA = os.environ.get("VAULTONE_LLAMA_URL", "http://localhost:8080")   # llama.
 START_TIMEOUT = 180
 RUN_TIMEOUT = 1800
 LOST_AFTER = 60             # a submitted job in neither /queue nor /history this long is gone
-# A job can also hang inside ComfyUI (a Wan load after LTX froze twice on 2026-12-12, GPU idle, /interrupt ignored):
+# A job can also hang inside ComfyUI (a Wan load right after LTX can freeze with the GPU idle and /interrupt ignored):
 # its log, which every sampler and loader writes to, stops growing. That long without a line means it is wedged.
 STALL_AFTER = 600
 IDLE_STOP = 600             # an idle ComfyUI we started still holds ~0.5 GB of VRAM: stop it after this
@@ -48,12 +55,21 @@ def _stop() -> None:
     _proc = None
 
 
+def _stop_if_idle() -> None:
+    """Another process may be rendering on the ComfyUI this one started: the model lock says so."""
+    try:
+        with model_turn(timeout=0):
+            _stop()
+    except TimeoutError:
+        _stop_later()
+
+
 def _stop_later() -> None:
     global _timer
     if _timer:
         _timer.cancel()
     if _proc:
-        _timer = threading.Timer(IDLE_STOP, _stop)
+        _timer = threading.Timer(IDLE_STOP, _stop_if_idle)
         _timer.daemon = True
         _timer.start()
 
@@ -61,16 +77,33 @@ def _stop_later() -> None:
 atexit.register(_stop)
 
 
+def comfy_dirs() -> list[str]:
+    """Where ComfyUI is looked for when media.json names no comfy_dir, first match wins."""
+    home = os.path.expanduser("~")
+    names = ("ComfyUI_windows_portable", "ComfyUI")
+    roots = [home, os.path.join(home, "Desktop"), os.path.join(home, "Downloads")]
+    if os.name == "nt":
+        roots += [f"{d}:/" for d in "CDE"] + [f"{d}:/ai" for d in "DE"]
+    found = [os.environ.get("VAULTONE_COMFY_DIR", ""), DEFAULT_DIR]
+    return [d for d in found if d] + [os.path.join(r, n) for r in roots for n in names]
+
+
+def _has_comfy(d: str) -> bool:
+    return os.path.isfile(os.path.join(d, "ComfyUI", "main.py"))
+
+
 def config(home: str) -> dict | None:
     """The ComfyUI setup, or None when it is not installed (tools not offered)."""
-    cfg = {"comfy_dir": DEFAULT_DIR, "url": URL}
+    cfg = {"url": URL}
     p = os.path.join(home, "media.json")
     if os.path.isfile(p):
         try:
-            cfg.update(json.load(open(p, encoding="utf-8")))
+            cfg.update(json.loads(Path(p).read_text(encoding="utf-8")))
         except (OSError, ValueError):
             return None
-    return cfg if os.path.isfile(os.path.join(cfg["comfy_dir"], "ComfyUI", "main.py")) else None
+    if "comfy_dir" not in cfg:
+        cfg["comfy_dir"] = next((d for d in comfy_dirs() if _has_comfy(d)), DEFAULT_DIR)
+    return cfg if _has_comfy(cfg["comfy_dir"]) else None
 
 
 def available_models(cfg: dict) -> set[str]:
@@ -83,8 +116,19 @@ def available_models(cfg: dict) -> set[str]:
     return out
 
 
+def has_nodes(cfg: dict, pack: str) -> bool:
+    """Whether a pack of ComfyUI nodes is installed."""
+    return os.path.isdir(os.path.join(cfg.get("comfy_dir") or "", "ComfyUI", "custom_nodes", pack))
+
+
+def _args(url: str) -> list[str]:
+    """What the harness starts ComfyUI with; also how it knows its own again."""
+    return ["--listen", "127.0.0.1", "--port", url.rsplit(":", 1)[-1], "--disable-auto-launch"]
+
+
 def _kill_port(url: str) -> bool:
-    """Kill whatever process listens on the ComfyUI port, ours or not (a wedged one ignores /interrupt and /free)."""
+    """Kill whatever process listens on the ComfyUI port, ours or not (a wedged one ignores /interrupt and /free).
+    True if something was killed."""
     port = url.rsplit(":", 1)[-1].strip("/")
     try:
         out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, timeout=30).stdout
@@ -92,9 +136,9 @@ def _kill_port(url: str) -> bool:
         return False
     pids = {ln.split()[-1] for ln in out.splitlines()
             if "LISTENING" in ln and len(ln.split()) >= 5 and ln.split()[1].endswith(":" + port)}
-    for pid in pids - {"0"}:
-        subprocess.run(["taskkill", "/F", "/T", "/PID", pid], capture_output=True, timeout=30)
-    return bool(pids)
+    killed = [subprocess.run(["taskkill", "/F", "/T", "/PID", pid], capture_output=True, timeout=30).returncode == 0
+              for pid in pids - {"0"}]
+    return any(killed)                        # False too when it belongs to an elevated process and we are not
 
 
 class Comfy:
@@ -143,11 +187,11 @@ class Comfy:
         if self.up():
             return
         d = self.cfg["comfy_dir"]
-        log = open(os.path.join(d, "vaultone-comfy.log"), "ab")
-        _proc = subprocess.Popen([os.path.join(d, "python_embeded", "python.exe"), "-s", os.path.join("ComfyUI", "main.py"),
-                          "--listen", "127.0.0.1", "--port", self.url.rsplit(":", 1)[-1], "--disable-auto-launch"],
-                         cwd=d, stdout=log, stderr=log, stdin=subprocess.DEVNULL,
-                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        with open(os.path.join(d, "vaultone-comfy.log"), "ab") as log:     # the child keeps its own handle
+            _proc = subprocess.Popen([os.path.join(d, "python_embeded", "python.exe"), "-s",
+                                      os.path.join("ComfyUI", "main.py"), *_args(self.url)],
+                                     cwd=d, stdout=log, stderr=log, stdin=subprocess.DEVNULL,
+                                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         deadline = time.monotonic() + START_TIMEOUT
         while time.monotonic() < deadline:
             if self.up():
@@ -168,9 +212,7 @@ class Comfy:
         rows = (q.get("queue_running") or []) + (q.get("queue_pending") or []) if isinstance(q, dict) else []
         return any(len(r) > 1 and r[1] == pid for r in rows) or None
 
-    def run(self, graph: dict, timeout: float = RUN_TIMEOUT) -> list[dict]:
-        start = time.monotonic()
-        deadline = start + timeout
+    def _submit(self, graph: dict) -> str:
         r = self.http.post(self.url + "/prompt", json={"prompt": graph, "client_id": uuid.uuid4().hex}, timeout=60)
         if r.status_code != 200:
             raise RuntimeError(f"ComfyUI refused the workflow: {r.text[:500]}")
@@ -179,7 +221,15 @@ class Comfy:
             first = next(iter(bad.values()))
             raise RuntimeError(f"ComfyUI rejected {len(bad)} node(s): {first.get('class_type')}: "
                                + "; ".join(e.get("details") or e.get("message", "") for e in first.get("errors", []))[:400])
-        pid = r.json()["prompt_id"]
+        return r.json()["prompt_id"]
+
+    def run(self, graph: dict, timeout: float = RUN_TIMEOUT) -> list[dict]:
+        if give_way(self.free):                    # paused between two renders of a longer job
+            unload_llms()
+            self.start()
+        start = time.monotonic()
+        deadline = start + timeout
+        pid = self._submit(graph)
         seen = time.monotonic()
         while time.monotonic() < deadline:
             h = self._known(pid)
@@ -192,11 +242,9 @@ class Comfy:
                     msgs = [m for m in st.get("messages", []) if m and m[0] == "execution_error"]
                     raise RuntimeError("generation failed: " + (json.dumps(msgs[-1][1])[:400] if msgs else "unknown"))
                 if st.get("completed") or h.get("outputs"):
-                    files = []
-                    for out in h.get("outputs", {}).values():
-                        for key in ("images", "gifs", "videos", "audio", "3d"):
-                            files += [f for f in out.get(key, []) if f.get("type") == "output"]
-                    return files
+                    return [f for out in h.get("outputs", {}).values()
+                            for key in ("images", "gifs", "videos", "audio", "3d")
+                            for f in out.get(key, []) if f.get("type") == "output"]
             elif h is True and now - start > STALL_AFTER and self._log_age() > STALL_AFTER:
                 self.restart()                     # frozen in ComfyUI: the caller keeps its earlier take
                 raise RuntimeError(f"ComfyUI froze on {pid}: nothing logged for {STALL_AFTER}s; restarted it")
@@ -223,23 +271,74 @@ class Comfy:
         r.raise_for_status()
         return r.content
 
+    def _left_behind(self) -> bool:
+        """Is this an idle ComfyUI that an earlier harness process started and left running? It has our own launch
+        arguments. One the user opened has others, and one with work queued is in use: neither is ours to close."""
+        try:
+            argv = self.http.get(self.url + "/system_stats", timeout=10).json()["system"]["argv"]
+            q = self.http.get(self.url + "/queue", timeout=10).json()
+            return argv[1:] == _args(self.url) and q["queue_running"] == [] and q["queue_pending"] == []
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return False
+
     def stop(self) -> None:
-        """Give back all its memory: /free empties the GPU, but the process keeps
-        ~17 GB of models in RAM. A ComfyUI we started is shut down (start() brings
-        it back); one started by someone else only gets /free."""
+        """Give back all its memory: after /free the process still holds ~1.5 GB of the GPU
+        and ~17 GB of models in RAM, and a 15 GB judge beside it spills to the CPU (2.5 tok/s, not 46).
+        A ComfyUI the harness started is shut down (start() brings it back), also one left behind by an
+        earlier process; one started by someone else only gets /free."""
         if _proc and _proc.poll() is None:
             _stop()
-            end = time.monotonic() + 60
-            while self.up() and time.monotonic() < end:
-                time.sleep(0.5)
-        else:
+        elif not (self._left_behind() and _kill_port(self.url)):
             self.free()
+            return
+        end = time.monotonic() + 60
+        while self.up():
+            if time.monotonic() > end:               # it would not go: at least empty it
+                self.free()
+                return
+            time.sleep(0.5)
 
     def free(self) -> None:
-        try:
+        with contextlib.suppress(httpx.HTTPError):
             self.http.post(self.url + "/free", json={"unload_models": True, "free_memory": True}, timeout=30)
-        except httpx.HTTPError:
-            pass
+
+
+GAP = 2.0               # seconds without a render before ComfyUI counts as idle
+
+
+def _rendering(cfg: dict) -> bool | None:
+    """Is this PC's ComfyUI working on something? None: none is running."""
+    where = httpx.URL(cfg.get("url", URL))
+    try:
+        socket.create_connection((where.host, where.port or 80), timeout=0.2).close()   # a closed port is slow to say so
+        c = Comfy(cfg)
+        q = c.http.get(c.url + "/queue", timeout=5).json()
+    except (OSError, httpx.HTTPError, ValueError):
+        return None
+    return bool(q.get("queue_running") or q.get("queue_pending"))
+
+
+def close_idle(cfg: dict) -> bool:
+    """Shut a ComfyUI that has nothing to do, or empty one that isn't ours to shut. A script an agent ran can leave one behind: its last 1.5 GB pushed
+    part of the language model out of the GPU, which then read 300 tokens a second instead of 2,100."""
+    if _rendering(cfg) is not False:
+        return False
+    time.sleep(GAP)                           # a script that renders one picture after another has a gap between them
+    if _rendering(cfg) is not False:
+        return False
+    Comfy(cfg).stop()
+    return True
+
+
+def after_render(cfg: dict, timeout: float = 1800.0) -> bool:
+    """Wait for a render an agent left running in the background, then clear it away. A language model loaded beside
+    one lands partly outside the GPU: it read 20 tokens a second, timed out, and the render timed out with it."""
+    if not _rendering(cfg):
+        return False
+    end = time.monotonic() + timeout
+    while time.monotonic() < end and not close_idle(cfg) and _rendering(cfg) is not None:
+        time.sleep(GAP)
+    return True
 
 
 def unload_llms(http: httpx.Client | None = None) -> None:
@@ -268,7 +367,7 @@ def unload_llms(http: httpx.Client | None = None) -> None:
 
 def _uses_llamacpp(home: str | None = None) -> bool:
     try:
-        text = open(os.path.join(home or os.path.expanduser("~/.vaultone"), "models.yaml"), encoding="utf-8").read()
+        text = Path(os.path.join(home or os.path.expanduser("~/.vaultone"), "models.yaml")).read_text(encoding="utf-8")
     except OSError:
         return False
     return "provider: llamacpp" in text
@@ -276,22 +375,28 @@ def _uses_llamacpp(home: str | None = None) -> bool:
 
 def local_model(alias: str, home: str | None = None) -> dict:
     """Where a role alias (build_model ...) runs, from ~/.vaultone/models.yaml:
-    {"provider": "ollama" | "llamacpp" | ..., "base_url", "model"}. Unknown: Ollama."""
+    {"provider": "ollama" | "llamacpp" | ..., "base_url", "model", "think"}. Unknown: Ollama."""
     import yaml
     path = os.path.join(home or os.path.expanduser("~/.vaultone"), "models.yaml")
     try:
-        m = (yaml.safe_load(open(path, encoding="utf-8")) or {}).get("models", {}).get(alias) or {}
+        m = (yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}).get("models", {}).get(alias) or {}
     except (OSError, yaml.YAMLError):
         m = {}
     return {"provider": m.get("provider", "ollama"), "base_url": m.get("base_url", OLLAMA),
-            "model": m.get("model", alias)}
+            "model": m.get("model", alias), "think": m.get("think")}
+
+
+THINK_ROOM = 4000        # tokens a reasoning model may spend before its answer
 
 
 def see(alias: str, prompt: str, images: list[bytes], side: int = 768, max_tokens: int = 1500,
         temperature: float = 0, json_mode: bool = False, keep: str = "5m", ctx: int = 16384,
         http: httpx.Client | None = None) -> str:
     """One vision answer from a local model, on whichever backend models.yaml names
-    for it (Ollama or llama.cpp), thinking off. Raises httpx.HTTPError / KeyError."""
+    for it (Ollama or llama.cpp). Thinking is off, except for a llama.cpp model whose `think`
+    is a level (low, medium, high): it reasons either way, and told not to it reasons in the answer
+    and runs out of tokens there. It gets low effort and THINK_ROOM on top of max_tokens.
+    Raises httpx.HTTPError / KeyError."""
     m, h = local_model(alias), http or httpx.Client(timeout=900)
     pics = [image_b64(i, side) for i in images]
     if m["provider"] == "llamacpp":
@@ -300,6 +405,9 @@ def see(alias: str, prompt: str, images: list[bytes], side: int = 768, max_token
         body = {"model": m["model"], "max_tokens": max_tokens, "temperature": temperature,
                 "chat_template_kwargs": {"enable_thinking": False},
                 "messages": [{"role": "user", "content": content}]}
+        if isinstance(m["think"], str):
+            body["max_tokens"] += THINK_ROOM
+            body["chat_template_kwargs"] = {"enable_thinking": True, "reasoning_effort": "low"}
         if json_mode:
             body["response_format"] = {"type": "json_object"}
         r = h.post(m["base_url"].removesuffix("/v1") + "/v1/chat/completions", json=body)
@@ -313,6 +421,25 @@ def see(alias: str, prompt: str, images: list[bytes], side: int = 768, max_token
     r = h.post(m["base_url"].removesuffix("/v1") + "/api/chat", json=body)
     r.raise_for_status()
     return r.json()["message"]["content"]
+
+
+def crop(data: bytes, area: str) -> bytes:
+    """The half (top, left, middle...) or quarter (top left...) of a picture that `area` names."""
+    import io
+
+    from PIL import Image
+    words = area.lower().replace("-", " ").replace("center", "middle").replace("centre", "middle").split()
+    if not words or set(words) - {"top", "bottom", "left", "right", "middle"}:
+        raise ValueError("area is top, bottom, left, right, middle or a corner such as `top left`")
+    im = Image.open(io.BytesIO(data)).convert("RGB")
+    w, h = im.size
+    x = 0 if "left" in words else w // 2 if "right" in words else w // 4 if words == ["middle"] else 0
+    y = 0 if "top" in words else h // 2 if "bottom" in words else h // 4 if words == ["middle"] else 0
+    wide = w // 2 if {"left", "right", "middle"} & set(words) else w
+    high = h // 2 if {"top", "bottom", "middle"} & set(words) else h
+    buf = io.BytesIO()
+    im.crop((x, y, x + max(wide, 1), y + max(high, 1))).save(buf, "PNG")
+    return buf.getvalue()
 
 
 def image_b64(data: bytes, side: int = 1280) -> str:
@@ -330,7 +457,7 @@ def image_b64(data: bytes, side: int = 1280) -> str:
         data = buf.getvalue()
     except ImportError:
         if len(data) > 6_000_000:
-            raise ValueError("image too large to view without Pillow (pip install pillow)")
+            raise ValueError("image too large to view without Pillow (pip install pillow)") from None
     return base64.b64encode(data).decode()
 
 
@@ -349,6 +476,16 @@ def as_png(data: bytes) -> bytes:
 
 def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "media"
+
+
+def save(workspace: str, data: bytes, name: str, ext: str, meta: dict) -> str:
+    """Put a made file, and what made it, under <workspace>/media/; returns its path there."""
+    os.makedirs(os.path.join(workspace, "media"), exist_ok=True)
+    rel = f"media/{time.strftime('%Y%m%d-%H%M%S')}-{_slug(name)}{ext}"
+    with open(os.path.join(workspace, rel), "wb") as f:
+        f.write(data)
+    write_meta(workspace, rel, meta)
+    return rel
 
 
 def generate(cfg: dict, workspace: str, graph: dict, prompt: str, comfy: Comfy | None = None,

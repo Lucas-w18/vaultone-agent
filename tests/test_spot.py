@@ -103,6 +103,7 @@ def test_clean_export_requires_disclosure_and_complete_audio():
 
 def test_gallery_exports_only_completed_drafts(tmp_path):
     import json
+
     from harness.gateway import dashboard
 
     out = tmp_path / "review"

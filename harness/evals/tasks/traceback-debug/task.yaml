@@ -1,0 +1,5 @@
+prompt: >-
+  The order importer crashed in production; the traceback is in error.log. Find out why and fix
+  importer.py so that import like it works. Orders with a bad line should be skipped and counted, not crash
+  the import.
+tags: [debug, logs, medium]

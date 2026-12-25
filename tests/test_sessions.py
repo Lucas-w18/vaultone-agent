@@ -41,7 +41,10 @@ def test_resume_survives_torn_last_line(project):
     s._write({"type": "message", "message": {"role": "user", "content": "hi"}})
     with open(s.path, "a", encoding="utf-8") as f:
         f.write('{"type": "message", "mess')
-    assert Session.resume(project.sessions_dir, s.id, "SYS").messages[-1]["content"] == "hi"
+    again = Session.resume(project.sessions_dir, s.id, "SYS")
+    assert again.messages[1]["content"] == "hi"
+    again._write({"type": "message", "message": {"role": "user", "content": "next"}})
+    assert "next" in json.dumps(Session.resume(project.sessions_dir, s.id, "SYS").messages)
 
 
 def test_compaction_keeps_tail_and_no_orphan_tool_results():
@@ -75,7 +78,7 @@ def test_session_compacts_near_context_limit_and_persists_snapshot(project):
     d = project.dispatcher(project.skills())
     s.run_turn(fc, d, "next question")
     assert s.compactions == 1 and len(s.messages) < 15
-    lines = [json.loads(l) for l in open(s.path, encoding="utf-8")]
+    lines = [json.loads(l) for l in Path(s.path).read_text(encoding="utf-8").splitlines()]
     assert any(l["type"] == "snapshot" for l in lines)
     r = Session.resume(project.sessions_dir, s.id, "SYS")
     assert "SUMMARY" in json.dumps(r.messages) and r.messages[-1]["content"] == "answer"
@@ -115,3 +118,70 @@ def test_handoff_is_append_only_per_session(project):
     assert text.startswith(first)                              # append-only
     assert f"## Session {s.id}" in text and f"## Session {s2.id}" in text
     assert "did: write_file x.py" in text and "stop: blocked" in text and "[never]" in text
+
+
+def _stopped(project, tool):
+    """A session whose turn is cut short while `tool` runs, after one finished step."""
+    d = project.dispatcher(project.skills(), approve=lambda c, r: True)
+    s = Session.create(project.sessions_dir, "fake", "SYS")
+    fc = FakeClient([Response(tool_calls=[ToolCall("write_file", {"path": "a.txt", "content": "hi"})]),
+                     Response(tool_calls=[ToolCall("list_dir", {"path": "."}), ToolCall("list_dir", {"path": "."})])])
+    d._t_list_dir = tool
+    return s, fc, d
+
+
+def _well_formed(messages):
+    calls = [c["id"] for m in messages for c in m.get("tool_calls") or []]
+    return calls == [m["tool_call_id"] for m in messages if m["role"] == "tool"] and messages[-1]["role"] == "assistant"
+
+
+def test_ctrl_c_keeps_the_work_and_leaves_a_usable_chat(project):
+    def stop(path="."):
+        raise KeyboardInterrupt
+    s, fc, d = _stopped(project, stop)
+    with pytest.raises(KeyboardInterrupt):
+        s.run_turn(fc, d, "write a.txt")
+    assert _well_formed(s.messages)
+    again = Session.resume(project.sessions_dir, s.id, "SYS")
+    assert again.messages[1:] == s.messages[1:] and "a.txt" in json.dumps(again.messages)
+
+
+def test_a_crash_loses_one_step_and_not_the_turn(project):
+    seen = []
+
+    def crash(path="."):
+        seen.append(Session.resume(project.sessions_dir, s.id, "SYS"))      # what is on disk at this moment
+        raise KeyboardInterrupt
+    s, fc, d = _stopped(project, crash)
+    with pytest.raises(KeyboardInterrupt):
+        s.run_turn(fc, d, "write a.txt")
+    assert _well_formed(seen[0].messages) and "a.txt" in json.dumps(seen[0].messages)
+
+
+def test_the_tool_list_counts_towards_a_full_context(project):
+    s = Session.create(project.sessions_dir, "fake", "SYS")
+    fc = FakeClient([Response(text="summary")])
+    s.messages += [{"role": r, "content": "x" * 400} for r in ("user", "assistant") * 10]
+    assert s.maybe_compact(fc) is None
+    assert s.maybe_compact(fc, overhead=fc.cfg.context_length) and s.compactions == 1
+
+
+def test_a_session_starts_with_the_map_and_opens_notes_when_needed(project):
+    p = project
+    d = p.dispatcher(p.skills(), approve=lambda c, r: True)
+
+    def note(tool, **args):
+        return d.execute(ToolCall(tool, args))
+    note("memory_write", target="shop-suppliers", action="add", content="Suppliers for the shop: prices and limits.")
+    note("memory_write", target="shop-suppliers", action="add", content="The API key page moved to Settings.")
+    (Path(p.workspace) / "reports").mkdir()
+    (Path(p.workspace) / "plan.md").write_text("secret plan")
+    prompt = p.system_prompt(p.skills())
+    assert "- shop-suppliers: Suppliers for the shop: prices and limits." in prompt and "moved to Settings" not in prompt
+    assert "reports/, plan.md" in prompt and "secret plan" not in prompt
+    assert "moved to Settings" in note("memory_read", target="shop-suppliers").content
+    missing = note("memory_read", target="shop")
+    assert missing.is_error and "shop-suppliers" in missing.content
+    for bad in ("../SOUL", "a/b", "Shop", ""):
+        assert note("memory_write", target=bad, action="add", content="x").is_error
+    assert note("write_file", path="../memory/shop-suppliers.md", content="x").decision == "never"

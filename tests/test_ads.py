@@ -3,6 +3,7 @@ import json
 import os
 import re
 import subprocess
+from pathlib import Path
 
 import httpx
 import pytest
@@ -61,10 +62,9 @@ def test_a_long_talking_shot_punches_in_halfway_and_a_cut_gets_a_whoosh():
 
 def test_dispatcher_offers_make_ad_only_when_set_up(tmp_path):
     from harness.tools import Dispatcher
-    names = lambda d: {s["name"] for s in d.specs()}                            # noqa: E731
-    assert "make_ad" not in names(Dispatcher(str(tmp_path), None, jail=str(tmp_path), media={"x": 1}))
-    assert "make_ad" in names(Dispatcher(str(tmp_path), None, jail=str(tmp_path), media={"x": 1},
-                                         ads={"ffmpeg": "f", "kokoro_dir": "k"}))
+    assert not Dispatcher(str(tmp_path), None, jail=str(tmp_path), media={"x": 1}).offers("make_ad")
+    assert Dispatcher(str(tmp_path), None, jail=str(tmp_path), media={"x": 1},
+                      ads={"ffmpeg": "f", "kokoro_dir": "k"}).offers("make_ad")
     d = Dispatcher(str(tmp_path), None, jail=str(tmp_path))
     from harness.web import WebRefused
     with pytest.raises(WebRefused):
@@ -152,9 +152,10 @@ def test_make_ad_realistic_scenes_hook_variants_end_to_end(tmp_path, monkeypatch
                     ["Your dog hates rain.", "This fixes it."], scenes=["dog shakes off rain", "orbit: dog at the door"],
                     hooks=["Rain again?"], title="Dog Raincoat", price="$19.99", music="none",
                     comfy=comfy, unload=lambda: None)
-    assert r["clips"] == 2 and len(uploads) == 5 and [_kind(g) for g in graphs] == ["clean", "ideo", "ideo",
-                                                                                     "ltx", "ltx"]
-    clean, s1, s2, m1, m2 = graphs
+    assert r["clips"] == 2 and len(uploads) == 7 and [_kind(g) for g in graphs] == ["clean", "ideo", "real",
+                                                                                     "ideo", "real", "ltx", "ltx"]
+    clean, s1, z1, s2, _, m1, m2 = graphs
+    assert z1["run"]["inputs"]["denoise"] == 0.15 and "z-image realism" in r["pipeline"]   # a dog: fur gets more texture
     assert "Remove all text" in clean["pos"]["inputs"]["text"]                     # Ideogram strips supplier text
     text = s1["magic"]["inputs"]["prompt"]                                         # ...and shoots the scenes
     assert "dog shakes off rain" in text and "Remove every piece of text" in text and "no device frame" in text
@@ -200,9 +201,9 @@ def test_qa_redraws_a_bad_still_with_the_critique_and_rerolls_a_bad_clip(tmp_pat
     monkeypatch.setattr(qa, "ask", lambda images, prompt, **kw: asked.append(prompt) or next(said, {"ok": True, "problem": ""}))
     r = ads.make_ad({"comfy_dir": "x"}, ads.setup({}), str(tmp_path / "ws"), _png(500, 500), ["Rain again?"],
                     scenes=["dog in the rain"], music="none", comfy=comfy, unload=lambda: None)
-    assert [_kind(g) for g in graphs] == ["clean", "ideo", "scene", "real", "ltx", "motion"]   # still repaired, clip re-rolled on Wan
+    assert [_kind(g) for g in graphs] == ["clean", "ideo", "real", "scene", "real", "ltx", "motion"]   # still repaired, clip re-rolled on Wan
     assert "ltx-2.5" in r["pipeline"]
-    repair = graphs[2]                                  # Qwen-Edit edits the rejected still, product photo as picture 2
+    repair = graphs[3]                                  # Qwen-Edit edits the rejected still, product photo as picture 2
     assert "Make sure this does not happen: an extra paw grows out of the coat" in repair["pos0"]["inputs"]["prompt"]
     assert "Keep the person, pose, set" in repair["pos0"]["inputs"]["prompt"] and "img2" in repair
     assert "text and badges removed" in asked[0] and "dog in the rain" in asked[1] and "frames" in asked[3]
@@ -222,11 +223,11 @@ def test_talking_shot_is_lip_synced_per_hook_variant(tmp_path, monkeypatch):
     kinds = [_kind(g) for g in graphs]
     # the woman gets a character sheet first (one more ideo graph); her talking still is emptied of the product
     # (a scene edit); a talking clip per hook variant
-    assert kinds == ["clean", "ideo", "ideo", "ideo", "ltx", "scene", "ltx", "ltx"]
-    assert graphs[5]["pos0"]["inputs"]["prompt"] == ads.EMPTY_EDIT
-    assert graphs[6]["sound"]["class_type"] == "SetLatentNoiseMask" and graphs[6]["wav"]["inputs"]["audio"]
+    assert kinds == ["clean", "ideo", "ideo", "real", "ideo", "real", "ltx", "scene", "ltx", "ltx"]
+    assert graphs[7]["pos0"]["inputs"]["prompt"] == ads.EMPTY_EDIT
+    assert graphs[8]["sound"]["class_type"] == "SetLatentNoiseMask" and graphs[8]["wav"]["inputs"]["audio"]
     assert "looks straight into the lens" in graphs[2]["magic"]["inputs"]["prompt"]
-    assert len(uploads) == 8                         # photo, clean, cast, 2 stills, empty-handed still, a wav each
+    assert len(uploads) == 10                 # photo, clean, cast, 2 stills raw and textured, empty-handed still, a wav each
     assert "ltx lip-sync" in r["pipeline"] and len(r["variants"]) == 2
     work = next((tmp_path / "ws" / "media" / "ad-work").iterdir())
     assert (work / "talk1-1.wav").exists() and (work / "talk1-2.wav").exists()
@@ -286,10 +287,12 @@ def test_portrait_keeps_headroom_and_skips_ambiguous_or_tight_faces():
 
 
 def test_portrait_uses_pixels_and_falls_back_when_detector_fails(monkeypatch):
-    from harness import lipsync
-    from types import SimpleNamespace
-    from PIL import Image
     import io
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    from harness import lipsync
     png = _png(768, 1344)
     monkeypatch.setattr(lipsync, "_paths", lambda cfg: ("python", "src"))
     def detect(*args, **kwargs):
@@ -358,11 +361,11 @@ def test_structured_shot_feeds_the_still_the_motion_and_the_check(tmp_path, monk
                 scenes=["macro: the coat's trim at night | moves: headlights sweep across it | show: the trim glows"],
                 music="none", comfy=comfy, unload=lambda: None)
     still = graphs[1]["magic"]["inputs"]["prompt"]
-    move = graphs[2]["pos"]["inputs"]["text"]
+    move = graphs[3]["pos"]["inputs"]["text"]
     assert "the trim glows" in still and still.startswith(ads.FRAMING["macro"]) and "headlights" not in still
     assert "first frame. Headlights sweep across it." in move and "real-time speed" in move   # the action leads
     assert "at night" not in move                      # the still is not re-described: it would be redrawn
-    # the still's check asks for the selling point; the clip's asks only about morphs (bench 2026-12-13: with the
+    # the still's check asks for the selling point; the clip's asks only about morphs (with the
     # selling point and the supplier photo it failed all 8 good clips)
     clip_qs = [p for p in asked if "frames, in order" in p]
     assert clip_qs and all("the trim glows" not in p for p in clip_qs)
@@ -372,6 +375,7 @@ def test_structured_shot_feeds_the_still_the_motion_and_the_check(tmp_path, monk
 def test_the_agent_hears_what_the_check_said_not_a_guess():
     from harness.tools import qa_report
     assert "not run" in qa_report([])
+    assert "sync 2: failed its check" in qa_report([{"of": "sync", "shot": 2, "ok": False}])
     assert "every judged take passed" in qa_report([{"of": "still", "shot": 1, "try": 1, "ok": True, "problem": ""}])
     said = qa_report([{"of": "clip", "shot": 4, "try": 1, "ok": False, "problem": "a leg vanishes"},
                       {"of": "clip", "shot": 4, "try": 2, "ok": False, "problem": "faces change"},
@@ -398,12 +402,13 @@ def test_a_photo_without_supplier_text_can_skip_the_cleaning_and_is_still_descri
     r = ads.make_ad({"comfy_dir": "x"}, ads.setup({}), str(tmp_path / "ws"), _png(500, 500), ["Rain again?"],
                     scenes=["cup on a table"], music="none", comfy=comfy, unload=lambda: None, clean=False)
     meta = json.loads((tmp_path / "ws" / (r["video"][:-4] + ".json")).read_text())
-    assert [_kind(g) for g in graphs] == ["ideo", "ltx"] and "A clear cup with a flat lid" in graphs[1]["pos"]["inputs"]["text"]
+    assert [_kind(g) for g in graphs] == ["ideo", "real", "ltx"] and "A clear cup with a flat lid" in graphs[2]["pos"]["inputs"]["text"]
+    assert graphs[1]["run"]["inputs"]["denoise"] == 0.10             # nobody in the shot: the product's surface stays its own
     assert not meta["pipeline"].startswith("ideogram clean") and meta["spans"] == [[0.0, 1.4]]
 
 
 def test_refine_graph_is_the_official_iclora_recipe(monkeypatch):
-    from harness import workflows, media
+    from harness import media, workflows
     monkeypatch.setattr(media, "available_models", lambda cfg: None)
     monkeypatch.setattr(workflows, "missing", lambda have, want: [])
     g = workflows.refine({}, "in.mp4", 90, 1088, 1920)
@@ -424,7 +429,8 @@ def test_ltx_lip_sync_holds_the_voice_in_both_passes(monkeypatch):
     monkeypatch.setattr(media, "available_models", lambda cfg: set(workflows.LTX))
     g = workflows.ltx({}, "face.png", "she talks", 3.0, audio="voice.wav")
     frames = g["empty"]["inputs"]["length"]
-    assert g["cut"]["inputs"]["duration"] == frames / 24                       # voice = video length
+    assert g["long"]["inputs"] == {"audio1": ["wav", 0], "audio2": ["quiet", 0], "direction": "after"}
+    assert g["cut"]["inputs"]["audio"] == ["long", 0] and g["cut"]["inputs"]["duration"] == frames / 24                       # voice = video length
     assert g["heard"]["inputs"]["audio"] == ["cut", 0]
     assert g["av2"]["inputs"]["audio_latent"] == ["held", 0]                  # refine pass can't re-make it
     assert g["held"]["inputs"] == {"samples": ["s1_split", 1], "mask": ["keep", 0]}
@@ -491,7 +497,7 @@ def test_a_look_reaches_the_stills_the_motion_and_the_check(tmp_path, monkeypatc
     assert move.startswith("Use the provided start image") and "3D animated film footage" in move
     assert all("cartoon look is fine" in b and "real customer's photo" not in b for b in bars[1:]
                if "Look only at the product being shown" not in b)          # the one-object question has no bar
-    meta = json.load(open(str(tmp_path / "ws" / r["video"]).replace(".mp4", ".json"), encoding="utf-8"))
+    meta = json.loads(Path(str(tmp_path / "ws" / r["video"]).replace(".mp4", ".json")).read_text(encoding="utf-8"))
     assert meta["look"] == "animated"                  # kept with the video
 
     assert "aecho" in prompting.LOOKS["ugc"]["mic"] and prompting.LOOKS["studio"]["mic"] == ""
@@ -612,7 +618,7 @@ def test_no_person_or_animal_means_no_character_sheet(tmp_path, monkeypatch):
     ads.make_ad({"comfy_dir": "x"}, ads.setup({}), str(tmp_path / "ws"), _png(500, 500), ["Rain again?"],
                 scenes=["the lamp on a table", "the lamp glowing in the dark"], music="none", comfy=comfy,
                 unload=lambda: None)
-    assert [_kind(g) for g in graphs] == ["clean", "ideo", "ideo", "ltx", "ltx"]
+    assert [_kind(g) for g in graphs] == ["clean", "ideo", "real", "ideo", "real", "ltx", "ltx"]
     s1, s2 = _stills(graphs)
     assert "turnaround" not in s1 and ads.SAME not in s1 and "img2" not in graphs[1]   # shot 1 stands alone
     assert ads.SAME in s2                                              # later shots follow shot 1, as before
@@ -694,7 +700,7 @@ def test_the_phonon_engine_reaches_the_worker_with_its_speaker(tmp_path, monkeyp
     ran = []
 
     def fake(args, **kw):
-        ran.append((args[2], json.load(open(args[3], encoding="utf-8"))))
+        ran.append((args[2], json.loads(Path(args[3]).read_text(encoding="utf-8"))))
         return subprocess.CompletedProcess(args, 0, stdout='{"spans": [[0, 1]]}', stderr="")
     monkeypatch.setattr(ads.subprocess, "run", fake)
     tools = {"qwen_tts": ("q.exe", "qm"), "ming_tts": ("m.exe", "mm", "code", "wh"), "voice_engine": "phonon"}
@@ -863,6 +869,40 @@ def test_a_flaw_no_take_can_fix_is_judged_on_every_take_and_reported(tmp_path, m
                                {"shot": 1, "of": "clip", "problem": "melts"}]
 
 
+def test_an_unreadable_check_passes_but_is_marked_through_the_later_questions(monkeypatch):
+    assert qa.verdict("I count the legs, then the paws, then")["unread"]
+    assert "unread" not in qa.verdict('{"ok": true, "problem": ""}')
+    fine, lost, bad = ({"ok": True, "problem": ""}, {"ok": True, "problem": "", "unread": True},
+                       {"ok": False, "problem": "melts"})
+    asked = []
+
+    def say(v):
+        return lambda: asked.append(1) or v
+    assert qa.first_fault(say(lost), say(fine)) == lost
+    asked.clear()
+    assert qa.first_fault(say(lost), say(bad), say(fine)) == bad and len(asked) == 2      # redone anyway: not unread
+
+    def see(error):
+        def fail(*a, **k):
+            raise error
+        return fail
+    monkeypatch.setattr(media, "see", see(httpx.ConnectError("no server")))      # no vision model installed
+    assert "unread" not in qa.ask([], "x")
+    monkeypatch.setattr(media, "see", see(httpx.ReadTimeout("stuck")))
+    assert qa.ask([], "x") == lost
+
+
+def test_a_take_shipped_on_an_unreadable_check_is_listed_once_on_the_ad(tmp_path, monkeypatch):
+    ff, comfy, graphs, uploads = _fake(tmp_path, monkeypatch)
+    monkeypatch.setattr(qa, "kept", lambda *a, **k: {"ok": True, "problem": ""})
+    monkeypatch.setattr(qa, "still", lambda *a, **k: {"ok": True, "problem": ""})
+    monkeypatch.setattr(qa, "clip", lambda *a, **k: {"ok": True, "problem": "", "unread": True})
+    r = ads.make_ad({"comfy_dir": "x"}, ads.setup({}), str(tmp_path / "ws"), _png(500, 500), ["Rain again?"],
+                    scenes=["a dog in the rain"], music="none", comfy=comfy, unload=lambda: None)
+    assert [(u["shot"], u["of"]) for u in r["unresolved"]] == [(1, "clip")]
+    assert "not checked" in r["unresolved"][0]["problem"]
+
+
 def test_a_job_frozen_inside_comfy_restarts_it_and_fails_after_the_stall_window(monkeypatch):
     now = [0.0]
     monkeypatch.setattr(media.time, "monotonic", lambda: now[0])
@@ -883,6 +923,53 @@ def test_a_job_frozen_inside_comfy_restarts_it_and_fails_after_the_stall_window(
     assert restarted and media.STALL_AFTER <= now[0] < media.STALL_AFTER + 60
     monkeypatch.setattr(c, "_log_age", lambda: 5.0)                      # busy and logging: never "wedged"
     assert not c._wedged()
+
+
+@pytest.mark.parametrize("code, ok", [(0, True), (1, False)])
+def test_a_refused_kill_is_not_reported_as_a_closed_comfy(monkeypatch, code, ok):
+    def run(cmd, **kw):
+        out = "  TCP    127.0.0.1:8188    0.0.0.0:0    LISTENING    4321\n" if cmd[0] == "netstat" else ""
+        return media.subprocess.CompletedProcess(cmd, 0 if cmd[0] == "netstat" else code, stdout=out)
+    monkeypatch.setattr(media.subprocess, "run", run)
+    assert media._kill_port("http://127.0.0.1:8188") is ok
+
+
+OURS = ["ComfyUI\\main.py", "--listen", "127.0.0.1", "--port", "8188", "--disable-auto-launch"]
+
+
+@pytest.mark.parametrize("argv, running, closes, killed, freed", [
+    (OURS, [], True, True, False),                       # left by an earlier gateway: really closed
+    (OURS, [[1, "p", {}]], True, False, True),           # someone's job is on it
+    (["main.py"], [], True, False, True),                # the user's own ComfyUI
+    (OURS, [], False, True, True),                       # it would not go: at least emptied
+])
+def test_stop_closes_an_idle_comfy_an_earlier_process_left_and_only_frees_any_other(
+        monkeypatch, argv, running, closes, killed, freed):
+    now, alive, kills, frees = [0.0], [True], [], []
+    monkeypatch.setattr(media, "_proc", None)                # this process did not start it
+    monkeypatch.setattr(media.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(media.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+
+    def kill(url):
+        kills.append(url)
+        alive[0] = not closes
+        return True
+    monkeypatch.setattr(media, "_kill_port", kill)
+
+    def handler(req):
+        if not alive[0]:
+            raise httpx.ConnectError("closed")
+        if req.url.path == "/system_stats":
+            return httpx.Response(200, json={"system": {"argv": argv}})
+        if req.url.path == "/queue":
+            return httpx.Response(200, json={"queue_running": running, "queue_pending": []})
+        if req.url.path == "/free":
+            frees.append(1)
+        return httpx.Response(200, json={})
+    media.Comfy({"url": "http://127.0.0.1:8188"},
+                http=httpx.Client(transport=httpx.MockTransport(handler))).stop()
+    assert (bool(kills), bool(frees)) == (killed, freed)
+    assert now[0] < 62
 
 
 def test_breeds_kin_and_jobs_count_as_someone_so_they_get_a_character_sheet():
@@ -976,7 +1063,7 @@ def test_a_close_up_of_the_product_in_use_shows_the_hand_moving_it():
                          "a palm-sized scraper", False)
     assert "hand holding and moving the product is in the frame" in p
     assert "hand" not in prompting.candid("cinematic", "macro", "raindrops bead on the coat fabric", "", "", False)
-    # "rubber mat" put a stranger's hand on the kettlebell in both close-ups of a 2026-12-18 ad
+    # "rubber mat" put a stranger's hand on the kettlebell in both close-ups of an ad
     for still in ("a kettlebell on a rubber mat", "a tap in brushed steel", "a candle in a holder"):
         assert "gripping" not in prompting.candid("ugc", "macro", still, "", "", False)
     assert "gripping" in prompting.candid("ugc", "macro", "a cloth rubbing a pan", "", "", False)
@@ -1203,7 +1290,7 @@ def test_a_worn_product_whose_wearer_stays_wrong_is_shown_on_its_own(tmp_path, m
 
 
 def test_a_product_whose_cut_out_keeps_failing_on_its_wearer_is_shown_on_its_own_without_the_word_worn(tmp_path, monkeypatch):
-    # A/B 6: described as "a dog raincoat", never "worn", and the mixed supplier dog went into every still
+    # described as "a dog raincoat", never "worn", and the mixed supplier dog went into every still
     from harness import workflows
     ff, comfy, graphs, uploads = _fake(tmp_path, monkeypatch)
     monkeypatch.setattr(prompting, "CANDID", dict(_CANDID))
@@ -1281,7 +1368,7 @@ def test_aroll_the_presenter_says_a_cutaways_line_and_the_cutaway_keeps_its_firs
 
 
 def test_aroll_a_line_that_points_at_the_product_stays_on_the_cutaway(tmp_path, monkeypatch):
-    # A/B 3: "Look at the reflective piping" was said by the presenter in an empty hallway
+    # "Look at the reflective piping" was said by the presenter in an empty hallway
     from harness import lipsync
     ff, comfy, graphs, uploads = _fake(tmp_path, monkeypatch)
     for k, v in (("BROLL", 0.4), ("MIN_TALK", 0.4), ("MIN_BROLL", 0.4)):
@@ -1298,8 +1385,8 @@ def test_aroll_a_line_that_points_at_the_product_stays_on_the_cutaway(tmp_path, 
 
 @need_ffmpeg
 def test_a_clip_that_fails_every_take_ends_on_small_movements_and_ships_moving(tmp_path, monkeypatch):
-    # A/B 5: the check failed every take of every raincoat cutaway (mostly "a leg bends backward"), and each went
-    # out as a zoom on its still; small-movement takes read as phone footage on the bench
+    # the check failed every take of every raincoat cutaway (mostly "a leg bends backward"), and each went
+    # out as a zoom on its still; small-movement takes read as phone footage in testing
     ff, comfy, graphs, uploads = _fake(tmp_path, monkeypatch)
     monkeypatch.setattr(ads, "DROP_FAILED_CUTAWAYS", False)
     monkeypatch.setattr(ads, "STILL_ON_FAIL", True)
@@ -1336,7 +1423,7 @@ def test_a_cut_out_with_something_besides_the_product_is_cut_again(tmp_path, mon
 
 
 def test_a_clip_whose_product_turns_into_another_object_fails(monkeypatch):
-    # A/B 9: the flat mitt became a five-fingered glove on screen and the clip check passed it
+    # the flat mitt became a five-fingered glove on screen and the clip check passed it
     monkeypatch.setattr(qa, "frames", lambda *a, **k: [b"f1", b"f2"])
     monkeypatch.setattr(qa, "ask", lambda images, prompt, **kw: {"ok": False, "problem": "it becomes a glove"}
                         if "Look only at the product being shown" in prompt else {"ok": True, "problem": ""})
@@ -1345,7 +1432,7 @@ def test_a_clip_whose_product_turns_into_another_object_fails(monkeypatch):
 
 
 def test_when_every_cut_out_fails_one_with_nothing_extra_beats_the_supplier_pixels(tmp_path, monkeypatch):
-    # A/B 10: the supplier cut-out had a cat; the redos had none but failed the checklist, and the cat shipped
+    # the supplier cut-out had a cat; the redos had none but failed the checklist, and the cat shipped
     from harness import workflows
     ff, comfy, graphs, uploads = _fake(tmp_path, monkeypatch)
     monkeypatch.setattr(prompting, "CANDID", dict(_CANDID))
@@ -1369,7 +1456,7 @@ def test_when_every_cut_out_fails_one_with_nothing_extra_beats_the_supplier_pixe
 
 
 def test_a_garment_shown_alone_is_put_back_on_one_animal_of_the_kind_the_ad_names(tmp_path, monkeypatch):
-    # A/B 10: with the coat alone as the reference, one ad drew a retriever, a labrador and a brown mixed dog
+    # with the coat alone as the reference, one ad drew a retriever, a labrador and a brown mixed dog
     from harness import workflows
     ff, comfy, graphs, uploads = _fake(tmp_path, monkeypatch)
     monkeypatch.setattr(prompting, "CANDID", dict(_CANDID))
@@ -1390,7 +1477,7 @@ def test_a_garment_shown_alone_is_put_back_on_one_animal_of_the_kind_the_ad_name
 
 
 def test_every_shot_sways_like_a_handheld_phone_without_leaving_the_frame():
-    # A/B 11: 10 of 12 shots had a dead-still camera, whatever the prompt said, and the ad read as photos
+    # 10 of 12 shots had a dead-still camera, whatever the prompt said, and the ad read as photos
     import re as _re
     tails = [ads.hand(i) for i in range(4)]
     assert len(set(tails)) == 4                                   # each shot sways its own way
@@ -1426,14 +1513,14 @@ def test_a_cut_short_cutaway_with_an_action_does_its_first_beat_calmly(tmp_path,
     shots, lens, talks = cut[0]
 
     cutaways = [p for sec, audio, p in made if audio is None]
-    # bench 2026-12-14: "stay still" cutaways barely moved and the ad read as photos
+    # "stay still" cutaways barely moved and the ad read as photos
     assert "A hand pushes the scraper up the glass, slowly and calmly." in cutaways[0] and "lifts" not in cutaways[0]
 
 
 
 @need_ffmpeg
 def test_a_cutaway_no_take_could_make_is_said_by_the_presenter_not_held_as_a_photo(tmp_path, monkeypatch):
-    # the paw balm ad (made live 2026-12-14) held 3 of its 4 cutaways as photos and read as a montage
+    # an ad held 3 of its 4 cutaways as photos and read as a montage
     from harness import lipsync
     ff, comfy, graphs, uploads = _fake(tmp_path, monkeypatch)
     monkeypatch.setattr(ads, "AROLL", True)

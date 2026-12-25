@@ -1,0 +1,19 @@
+# services this node runs; restart the node after changing anything
+retry:
+  limit: 5        # attempts before a job is marked failed
+  backoff_s: 30
+services:
+  # the public shop API
+  api:
+    port: 8000
+    health: /health
+    replicas: 4
+  # background jobs
+  worker:
+    port: 8100
+    health: /health
+    replicas: 2
+  mailer:
+    port: 2525
+    health: /ping
+    replicas: 2

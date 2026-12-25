@@ -1,0 +1,5 @@
+prompt: >-
+  In services.yaml: raise the retry limit to 5, and add a service named mailer on port 2525 with the same
+  fields as the other services (health path /ping, 2 replicas). Keep every existing comment and the order of
+  the existing entries.
+tags: [edit, config, easy]

@@ -1,2 +1,2 @@
 include models.yaml
-include templates/*.md templates/mcp.json templates/skills/*/SKILL.md
+recursive-include templates *

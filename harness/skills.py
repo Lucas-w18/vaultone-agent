@@ -137,7 +137,7 @@ class Skill:
         root = os.path.realpath(self.path)
         if os.path.normcase(os.path.commonpath([target, root])) != os.path.normcase(root):
             raise PermissionError("resource path escapes the skill directory")
-        with open(target, "r", encoding="utf-8", errors="replace") as f:
+        with open(target, encoding="utf-8", errors="replace") as f:
             return f.read()[:60_000]
 
     def render(self) -> str:
@@ -188,7 +188,7 @@ def _skill_files(root: str):
 
 
 def load_skill_dir(skill_md: str, trusted: bool, warnings: list | None = None) -> Skill:
-    with open(skill_md, "r", encoding="utf-8", errors="replace") as f:
+    with open(skill_md, encoding="utf-8", errors="replace") as f:
         meta, body = split_frontmatter(f.read())
     d = os.path.dirname(os.path.realpath(skill_md))
     errs, warns = validate(meta, os.path.basename(d))

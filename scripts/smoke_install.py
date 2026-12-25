@@ -1,10 +1,10 @@
 """Verify the installed CLI and its JSON contract using a loopback model stub."""
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
-from pathlib import Path
 import subprocess
 import tempfile
 import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 
 class Model(BaseHTTPRequestHandler):

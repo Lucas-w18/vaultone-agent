@@ -1,0 +1,6 @@
+# shared defaults
+api:
+  port: 8000
+worker:
+  port: 8100
+  threads: 4

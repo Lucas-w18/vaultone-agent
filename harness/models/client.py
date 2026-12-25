@@ -17,11 +17,15 @@ import time
 import httpx
 import yaml
 
+from ..gpu import give_way
 from .parse import parse_prompted_tool_calls, validate_calls
 from .providers import PROVIDER_CLASSES, Provider
 from .types import ModelConfig, ModelError, Response
 
 MAX_RETRIES = 2
+# HTTP 500 bodies that mean the model wrote a broken tool call: retried like a bad call
+BROKEN_CALL_ERRORS = ("error parsing tool call",                 # Ollama
+                      "does not match the expected peg-native format")  # llama.cpp
 
 PROMPTED_TOOLS_TEMPLATE = """You can call tools. Available tools (JSON schema for arguments):
 
@@ -76,12 +80,14 @@ class ModelClient:
     def unload(self) -> None:
         self.provider.unload()
 
-    def _once(self, messages, tools) -> Response:
+    def _once(self, messages, tools, on_delta=None) -> Response:
         if tools and not self.cfg.native_tools:
             r = self.provider.complete(_prompted_messages(messages, tools), None)
             text, calls = parse_prompted_tool_calls(r.text)
             r.text, r.tool_calls = text, calls
             return r
+        if on_delta:
+            return self.provider.stream(messages, on_delta, tools or None)
         return self.provider.complete(messages, tools or None)
 
     def stream(self, messages: list[dict], on_delta) -> Response:
@@ -96,32 +102,37 @@ class ModelClient:
         r.usage = dict(r.usage or {}, seconds=round(time.monotonic() - t0, 2))
         return r
 
-    def complete(self, messages: list[dict], tools: list[dict] | None = None) -> Response:
+    def complete(self, messages: list[dict], tools: list[dict] | None = None, on_delta=None) -> Response:
+        """One reply. With on_delta its text is also passed on as it arrives (not for prompted tools, whose
+        calls are written as text)."""
+        if give_way(self.unload):               # paused between two steps; the owner may have used another model
+            self.activate()
         tools = tools or []
         msgs = list(messages)
         last_errs: list[str] = []
         for attempt in range(1, MAX_RETRIES + 2):
             t0 = time.monotonic()
             try:
-                r = self._once(msgs, tools)
+                r = self._once(msgs, tools, on_delta)
             except ModelError as e:
-                # Ollama answers HTTP 500 when the model wrote broken tool-call JSON: retry like a bad call
-                if "error parsing tool call" not in str(e) or attempt > MAX_RETRIES:
+                if not any(m in str(e) for m in BROKEN_CALL_ERRORS) or attempt > MAX_RETRIES:
                     return Response(error=str(e), attempts=attempt)
-                last_errs = ["the tool-call arguments were not valid JSON"]
-                msgs = msgs + [{"role": "user", "content": "Your last tool call was not valid JSON "
-                                          "and was NOT executed. Call the tool again with valid JSON arguments."}]
+                last_errs = ["the tool call was malformed"]
+                msgs = msgs + [{"role": "user", "content": "Your last tool call was malformed and was NOT executed. "
+                                          "Call the tool again with valid JSON arguments, or answer in plain text."}]
                 continue
             r.attempts = attempt
             r.usage = dict(r.usage or {}, seconds=round(time.monotonic() - t0, 2))
             if r.error or not r.tool_calls:
                 return r
             last_errs = validate_calls(r.tool_calls, tools)
-            if not last_errs:
-                return r
+            if not last_errs or attempt > MAX_RETRIES:       # still wrong: the tool says so in the conversation, and
+                return r                                     # the model works on from there. A run never ends on it
             msgs = msgs + [{"role": "user", "content":
                             "Your last tool call was invalid and was NOT executed:\n- "
                             + "\n- ".join(last_errs)
+                            + (f"\nThe reply was cut off at the limit of {self.cfg.max_tokens} tokens. Write a long file in parts: "
+                               "write_file for the first, then write_file with append: true." if r.cut else "")
                             + "\nCall the tool again with arguments that match its schema exactly, "
                               "or answer in plain text without a tool call."}]
         return Response(text=r.text, error=f"malformed tool call after {MAX_RETRIES + 1} attempts: "
@@ -137,8 +148,8 @@ class Registry:
         self.aliases = aliases or {}
 
     @classmethod
-    def load(cls, path: str) -> "Registry":
-        with open(path, "r", encoding="utf-8") as f:
+    def load(cls, path: str) -> Registry:
+        with open(path, encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
         models = {n: ModelConfig.from_dict(n, d or {}) for n, d in (data.get("models") or {}).items()}
         default = data.get("default")

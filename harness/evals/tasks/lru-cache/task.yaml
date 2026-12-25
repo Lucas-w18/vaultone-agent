@@ -1,0 +1,4 @@
+prompt: >-
+  Implement the LRUCache class in lru.py as its docstring describes. Write tests for the edge cases
+  you can think of and make them pass.
+tags: [implement, algorithm, medium]

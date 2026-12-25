@@ -1,4 +1,6 @@
 import json
+import time
+from pathlib import Path
 
 import pytest
 
@@ -37,12 +39,12 @@ def test_runs_when_due_and_persists_across_restart(tmp_path):
     assert s2.tick() == []
     clock.t += 3600
     assert [r["job"] for r in s2.tick()] == ["a", "b"]
-    recs = [json.loads(x) for x in open(log, encoding="utf-8")]
+    recs = [json.loads(x) for x in Path(log).read_text(encoding="utf-8").splitlines()]
     assert recs[0]["result"] == "did a" and all(r["ok"] for r in recs)
 
 
 def test_a_run_cut_short_by_a_restart_is_not_started_again(tmp_path):
-    # 2026-12-11: "Run now", then a gateway restart mid-shift started the shift over each time
+    # "Run now", then a gateway restart mid-shift started the shift over each time
     clock, st = Clock(1_000_000.0), str(tmp_path / "s.json")
 
     def killed():
@@ -107,7 +109,7 @@ def test_run_forever_sleeps_until_the_next_job(tmp_path):
 
 
 def test_a_failing_on_run_display_does_not_stop_the_schedule(tmp_path):
-    # 2026-12-10: printing a result with "→" to a cp1252 log raised and killed the scheduler thread
+    # printing a result with "→" to a cp1252 log raised and killed the scheduler thread
     clock, sleeps, ran = Clock(), [], []
 
     def sleep(sec):
@@ -189,3 +191,42 @@ def test_model_turn_is_one_at_a_time_across_handles(tmp_path):
         with model_turn(str(tmp_path)):
             with model_turn(str(tmp_path), timeout=0.1, poll=0.02):
                 pass
+
+
+def test_a_chat_gets_the_model_between_two_steps_of_a_scheduled_run(tmp_path, monkeypatch):
+    import threading
+
+    from harness.gpu import model_turn, using
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "DELEGATION.md").write_text("## Do\n- read_file: **\n")
+    order, waiting, owner = [], threading.Event(), []
+
+    def chat():
+        with model_turn(str(home), timeout=20, on_wait=waiting.set, owner=True):
+            order.append("chat")
+
+    class Slow(FakeClient):
+        def complete(self, messages, tools=None):
+            order.append("step")
+            if len(order) == 1:
+                owner.append(using(str(home))["who"])
+                threading.Thread(target=chat).start()
+                assert waiting.wait(10)
+                time.sleep(1)                                   # long enough for the chat to say it is waiting
+            return super().complete(messages, tools)
+    fake = Slow([Response(tool_calls=[ToolCall("read_file", {"path": "x.txt"})]), Response(text="done")])
+    monkeypatch.setattr(Project, "client", lambda self, model=None: fake)
+    assert prompt_job(Project.at(str(home)), "@night", "1h", "read x.txt").fn().startswith("done")
+    assert order == ["step", "chat", "step"] and owner == ["@night"]
+
+
+def test_a_pause_holds_gpu_jobs_back_and_lets_the_rest_run(tmp_path):
+    ran, on = [], [True]
+    s = Scheduler([Job("@builder", 60, lambda: ran.append("builder"), gpu=True), Job("digest", 60, lambda: ran.append("digest"))],
+                  str(tmp_path / "s.json"), clock=Clock(), paused=lambda: on[0])
+    s.tick()
+    assert ran == ["digest"]
+    on[0] = False
+    s.tick()
+    assert ran == ["digest", "builder"]

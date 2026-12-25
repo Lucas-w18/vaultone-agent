@@ -47,6 +47,77 @@ In agent mode:
   If nobody answers within 5 minutes, the action is **denied**.
 - **Never**: a red notice explains what was blocked.
 
+## Messages
+
+Agents leave each other messages with `send`, and ask you things with `ask_user`. What they send you is at the top
+of the **Agents** tab: tap an option, answer in your own words, or dismiss it. With notifications set up a question
+also reaches your phone as a push, and so does a message marked urgent. In Telegram the options are buttons, and
+replying to the question answers it.
+
+To write to an agent, open its page and use **Leave a message**, or type `@agent text` in any chat or in Telegram.
+An agent with a schedule reads it when its next run starts (or right away with **Send and run now**). One without
+a schedule starts on it as soon as the model is free. Like every scheduled run, that run has nobody to approve an
+Ask, so Asks are denied unless the agent has `permissions: auto`.
+
+Rules that hold in code:
+- Only the harness writes inbox files (`<home>/agent-inbox/`), so an agent can't pose as another one or as you.
+- A chain of replies between agents ends after 4 messages, and one run sends at most 10.
+- Agents can't start an agent that has no schedule; that takes you, or `delegate`, which is an Ask by default.
+- Isolated and chat-only agents have no inbox.
+- `send` and `ask_user` go through DELEGATION.md. `- send: coder` under `## Never` closes one inbox to agents.
+
+A home created before this version has no rules for the two tools, so they are Ask. To allow them, add `- send: *`
+and `- ask_user: *` under `## Do`. An agent with its own `tools:` list also needs them in that list.
+
+A run that fails leaves its messages unread, so the retry sees them again.
+
+## The board
+
+Tasks any agent can pick up are in `<home>/board.md`, and on the **Agents** tab under **Board**. Add one there, or type
+a line like `open: find three lid suppliers` into the file; it gets its number on the next use. Your other lines in the
+file are kept, and you can delete old tasks. Save the file soon after opening it: an agent may have changed it since.
+
+| Tool | What it does |
+| --- | --- |
+| `board_list` | open tasks, who is on the others, and the last 5 done |
+| `board_claim` | takes an open task, one at a time |
+| `board_finish` | closes it with a one-line note: `done`, `waiting` (it needs you) or `open` (someone else can try) |
+| `board_post` | adds a task for another agent; only for agents whose `tools:` list names it |
+
+A waiting task is in the digest until you open it again, with your answer if it needs one. **Take it back** frees a task
+an agent is working on; that agent can then no longer close it.
+
+Rules that hold in code:
+- Claims go through a file lock, so two agents never get the same task, even in different processes.
+- Only the agent that claimed a task can close it. If its run is cut short, its next run starts with that task.
+- A claim ends after 2 days, and the task is open again.
+- One run posts at most 5 tasks. At 50 unfinished tasks agents can't add more; you can.
+- Only the harness writes who did what. A task is information: it can't change an agent's rules or approve anything.
+- Isolated agents and delegated runs don't see the board.
+
+The board starts no agents. Give one a schedule and a task such as "Take an open task from the board that fits your role
+and do it." Give `board_post` only to an agent whose job is to find work: in tests, agents that worked through the board
+and could also post made up tasks once it was empty. The tools appear once there is a board. An agent with its own `tools:` list needs them in that list, and a
+home created before this version needs `- board_*: *` under `## Do`.
+
+## Notifications and the daily digest
+
+Put an ntfy topic or a Telegram bot in `<home>/notify.json` (the formats are in `harness/notify.py`). Pushed at once:
+an approval that is waiting while the app is closed, a question from an agent, a message an agent marks urgent, and
+the heartbeat. Everything else comes in one message a day at 08:00:
+
+- **Waiting for you**: open questions, waiting tasks, posts to approve and unread messages. They stay in every digest until you deal
+  with them.
+- **Failed**: runs that failed, were blocked or hit the step limit, per agent, and whether the agent works again.
+- **Done**: what each agent last reported.
+
+The harness writes it from its own records, without a model. If the PC was off at 08:00 it goes out at the next start,
+and if no service accepts it, it is tried again. The same summary of the last 24 hours is at the top of the **Agents**
+tab, and `/digest` sends it in Telegram.
+
+`"digest": "18:30"` in `notify.json` changes the time and `"digest": false` goes back to a push for every result. To
+get one job's answer at once, give it `push: now` in `schedule.yaml`.
+
 ## Security model
 
 - **Bind:** only `127.0.0.1`/`::1` and Tailscale addresses (`100.64.0.0/10`,

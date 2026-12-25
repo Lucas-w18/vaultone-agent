@@ -1,0 +1,6 @@
+prompt: >-
+  Add a --json flag to stock.py. With it, print the same rows as one JSON list of objects with keys "sku",
+  "qty" and "low" (a boolean); without it, keep today's text output exactly as it is. Also make the tool
+  exit with code 2 and a message on stderr when the file does not exist, instead of a traceback.
+protect: [stock.csv]
+tags: [implement, cli, medium]

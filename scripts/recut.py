@@ -12,10 +12,10 @@ or --product-take FILE --frames 114 --voice-only 1.5 for no presenter
 """
 import argparse
 import math
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from harness import ads, gpu  # noqa: E402

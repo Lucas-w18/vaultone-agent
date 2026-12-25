@@ -9,18 +9,25 @@ In the chat:
     /new [model|@agent] -> start a fresh session
     /yes  /no         -> answer the approval the agent is waiting on
     /mode, /model, /auto, /undo -> as in the phone app
+    /digest           -> the last 24 hours: what waits for you, what failed, what got done
+    @agent text       -> a message for that agent's next run
+An agent's question arrives with its options as buttons. Tap one, or use
+Telegram's reply on the question to answer in your own words.
 """
 from __future__ import annotations
 
+import contextlib
+import re
 import threading
 import time
 
 import httpx
 
-from .. import notify
+from .. import digest, notify
 
 POLL = 50
 CHUNK = 3900
+MESSAGE_ID = re.compile(r"^(?:question|message) from @\S+ \((m[0-9a-f]{8})\)\n")       # as inbox.Mailbox titles them
 
 
 class TelegramBridge:
@@ -37,14 +44,12 @@ class TelegramBridge:
     def say(self, text: str) -> None:
         text = text.strip() or "(empty)"
         for i in range(0, len(text), CHUNK):
-            try:
+            with contextlib.suppress(httpx.HTTPError):
                 self.http.post(self.api + "sendMessage", json={"chat_id": self.chat, "text": text[i:i + CHUNK]})
-            except httpx.HTTPError:
-                pass
 
     def updates(self) -> list[dict]:
         r = self.http.get(self.api + "getUpdates", params={"timeout": POLL, "offset": self.offset,
-                                                             "allowed_updates": '["message"]'})
+                                                             "allowed_updates": '["message","callback_query"]'})
         r.raise_for_status()
         out = r.json().get("result") or []
         if out:
@@ -57,12 +62,39 @@ class TelegramBridge:
             self.live = self.gw.create(None, "agent")
         return self.live
 
+    def on_update(self, u: dict) -> None:
+        tap = u.get("callback_query") or {}
+        m = tap.get("message") or u.get("message") or {}
+        if str((m.get("chat") or {}).get("id")) != self.chat:
+            return
+        if tap:
+            kind, _, rest = (tap.get("data") or "").partition(":")
+            mid, _, n = rest.partition(":")
+            if kind == "answer" and n.isdigit():
+                self.answer(mid, {"option": int(n)})
+            with contextlib.suppress(httpx.HTTPError):  # stops the button's spinner; the answer is already in
+                self.http.post(self.api + "answerCallbackQuery", json={"callback_query_id": tap.get("id")})
+        elif m.get("text"):
+            replied = m.get("reply_to_message") or {}
+            about = MESSAGE_ID.match(replied.get("text") or "") if (replied.get("from") or {}).get("is_bot") else None
+            if about:
+                self.answer(about.group(1), {"text": m["text"]})
+            else:
+                self.handle(m["text"])
+
+    def answer(self, mid: str, form: dict) -> None:
+        try:
+            self.say(self.gw.answer_message(mid, form)["text"])
+        except Exception as e:                       # noqa: BLE001
+            self.say(str(e))
+
     def handle(self, text: str) -> None:
         text = text.strip()
         cmd, _, arg = text.partition(" ")
         if cmd in ("/yes", "/no"):
             if not self.waiting:
-                return self.say("nothing is waiting for approval")
+                self.say("nothing is waiting for approval")
+                return
             try:
                 self.gw.resolve(self.waiting.pop(0), cmd == "/yes")
             except Exception as e:                   # noqa: BLE001
@@ -70,18 +102,24 @@ class TelegramBridge:
             return
         if cmd == "/new":
             self.live = self.gw.create(arg.strip() or None, "agent")
-            return self.say(f"new session: {self.live.session.model}")
+            self.say(f"new session: {self.live.session.model}")
+            return
         if cmd == "/start":
-            return self.say("Connected. Send a message to start; /new @agent to talk to one of your agents.")
+            self.say("Connected. Send a message to start; /new @agent to talk to one of your agents.")
+            return
+        if cmd == "/digest":
+            self.say(digest.render(self.gw.digest()) or "nothing in the last 24 hours")
+            return
         live = self.session()
         after = live.next_id()
         try:
             started = self.gw.send(live, text).get("started")
         except Exception as e:                       # noqa: BLE001  (busy, bad command)
-            return self.say(str(e))
+            self.say(str(e))
+            return
         if not started:                              # a /command: its answer is already there
-            return self.say("\n".join(e["data"].get("text", "") for e in live.wait_events(after, 0)
-                                      if e["kind"] == "info"))
+            self.say("\n".join(e["data"].get("text", "") for e in live.wait_events(after, 0) if e["kind"] == "info"))
+            return
         threading.Thread(target=self.relay, args=(live, after), daemon=True, name="tg-relay").start()
 
     def relay(self, live, after: int) -> None:
@@ -106,9 +144,7 @@ class TelegramBridge:
         while not self.stop.is_set():
             try:
                 for u in self.updates():
-                    m = u.get("message") or {}
-                    if str((m.get("chat") or {}).get("id")) == self.chat and m.get("text"):
-                        self.handle(m["text"])
+                    self.on_update(u)
             except Exception:                        # noqa: BLE001  network blips: wait and retry
                 self.stop.wait(15)
 

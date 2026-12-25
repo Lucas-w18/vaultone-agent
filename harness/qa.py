@@ -8,9 +8,9 @@ and says what is wrong so the take can be redone with that in mind.
 It is best-effort: no Ollama or no vision model means every take passes."""
 from __future__ import annotations
 
+import io
 import json
 import os
-import io
 import re
 import subprocess
 
@@ -72,7 +72,7 @@ CLIP = ("These are {n} frames, in order, from one AI-generated video clip for a 
 
 
 def verdict(text: str) -> dict:
-    """The last JSON object in the model's answer; anything unreadable passes."""
+    """The last JSON object in the model's answer. Anything unreadable passes, marked `unread`."""
     for m in reversed(list(re.finditer(r"\{[^{}]*\}", text or ""))):
         try:
             v = json.loads(m.group(0))
@@ -82,19 +82,40 @@ def verdict(text: str) -> dict:
             problem = str(v.get("problem") or "").strip()
             out = {"ok": v["ok"] is not False, "problem": "" if problem.lower() in ("none", "n/a") else problem}
             return out | ({"fix": str(v["fix"]).strip()} if str(v.get("fix") or "").strip() else {})
-    return {"ok": True, "problem": ""}
+    return {"ok": True, "problem": "", "unread": True}
+
+
+def first_fault(*asks) -> dict:
+    """Ask in turn and stop at the first fault. A pass stays marked `unread` if any answer on the way was."""
+    v, unread = {"ok": True, "problem": ""}, False
+    for ask_one in asks:
+        v = ask_one()
+        if not v["ok"]:
+            return v
+        unread = unread or bool(v.get("unread"))
+    return v | ({"unread": True} if unread else {})
+
+
+def unchecked(checks: list[dict]) -> list[dict]:
+    """Takes that shipped on an answer nobody could read, as `unresolved` entries: a checker that can't be read
+    once passed every clip for a day without a trace."""
+    seen = {(c["shot"], c["of"]) for c in checks if c.get("unread")}
+    return [{"shot": shot, "of": of, "problem": "not checked: the judge's answer could not be read"}
+            for shot, of in sorted(seen)]
 
 
 def ask(images: list[bytes], prompt: str, model: str = VLM, http: httpx.Client | None = None) -> dict:
-    """One vision-model verdict: {"ok": bool, "problem": str}. Passes when the
-    model cannot be reached, so QA never blocks an ad. The model stays loaded
+    """One vision-model verdict: {"ok": bool, "problem": str}. Passes when there is
+    no model to reach, so QA never blocks an ad; a server that is there and fails is marked `unread`. The model stays loaded
     for a batch; call unload() before ComfyUI needs the memory again. Runs on
     Ollama or llama.cpp, whichever ~/.vaultone/models.yaml names for the model."""
     from .media import see
     try:
         return verdict(see(model, prompt, images, side=1024, http=http))   # small background faults need pixels
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
+    except httpx.ConnectError:
         return {"ok": True, "problem": ""}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
+        return {"ok": True, "problem": "", "unread": True}
 
 
 # The selling point has to be on screen, not just free of glitches.
@@ -184,15 +205,11 @@ def still(png: bytes, scene: str, show: str = "", product: bytes | None = None, 
     v = framed(png) if scene_photo else {"ok": True}   # a product cut-out is meant to sit on white
     if not v["ok"]:
         return v
-    v = bodies(png, **kw)                        # the narrow question first; its fix is the one that matters
-    if not v["ok"]:
-        return v
-    if product:
-        v = placed(product, png, **kw)
-        if not v["ok"]:
-            return v
     prompt = STILL.format(scene=scene, must=_must(show) + (SAME_PRODUCT if product else ""), bar=bar)
-    return ask([product, png] if product else [png], prompt, **kw)
+    return first_fault(                          # the narrow questions first; their fix is the one that matters
+        lambda: bodies(png, **kw),
+        *([lambda: placed(product, png, **kw)] if product else []),
+        lambda: ask([product, png] if product else [png], prompt, **kw))
 
 
 DESCRIBE = ("This is a product photo. Start with how big it really is, what it is and who or what it is made for "
@@ -293,8 +310,8 @@ PHYSICS = ("These are {n} frames, in order, from one video clip. Look only at th
            'touches what, what falls"}}')
 
 
-# Asked on its own: with the supplier photo inside the clip checklist every take failed (4 of 16 agreed with eye
-# labels), and without it the gloves' flat mitt became a five-fingered glove on screen (A/B 9). Labelled clips:
+# Asked on its own: with the supplier photo inside the clip checklist every take failed (4 of 16 agreed with human
+# labels), and without it a flat mitt could turn into a five-fingered glove unnoticed. Labelled clips:
 # 13 of 14 agree, the same both times asked; generic wording without examples agreed on 10, and naming the
 # product from its description passed everything
 ONE_OBJECT = ("These are {n} frames, in order, from one short video. Look only at the product being shown or used.\n"
@@ -321,17 +338,14 @@ def clip(ffmpeg: str, video: str, seconds: float, scene: str, show: str = "", ba
     shots = frames(ffmpeg, video, seconds, n=8)
     if not shots:
         return {"ok": True, "problem": ""}
-    v = physics(shots, **kw)                     # the narrow questions first, as for stills
-    if not v["ok"]:
-        return v
-    v = one_object(frames(ffmpeg, video, seconds, n=6), **kw)   # calibrated on 6 frames across the clip
-    if not v["ok"]:
-        return v
     prompt = CLIP.format(n=len(shots), scene=scene, must=_must(show) + (CLIP_PRODUCT if product else ""), bar=bar)
-    return ask(([product] if product else []) + shots, prompt, **kw)
+    return first_fault(                          # the narrow questions first, as for stills
+        lambda: physics(shots, **kw),
+        lambda: one_object(frames(ffmpeg, video, seconds, n=6), **kw),   # calibrated on 6 frames across the clip
+        lambda: ask(([product] if product else []) + shots, prompt, **kw))
 
 
-def unload(model: str = VLM) -> None:
+def unload() -> None:
     """Hand the VRAM back to ComfyUI."""
     from .media import unload_llms
     unload_llms()

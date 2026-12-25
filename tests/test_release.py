@@ -1,7 +1,7 @@
 """Exercise the export against a small repository with real Git paths."""
 import importlib.util
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -17,6 +17,7 @@ def test_export_omits_internal_files_even_on_failure(tmp_path, swap_fails):
     source, out = tmp_path / "dev", tmp_path / "snapshot"
     subprocess.run(["git", "init", "-q", str(source)], check=True)
     private = {"docs/agents/VISION.md", "docs/agents/nested/notes.md", "scripts/astra_loop.ps1",
+               "scripts/cloud_drill.py", "tests/test_cloud_drill.py",
                "scripts/release.py", "redteam_results.jsonl", "docs/ROADMAP.md"}
     public = {"docs/agents-guide.md", "docs/MEDIA.md", "scripts/check_public.py", "README.md"}
     for name in private | public:

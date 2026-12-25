@@ -24,7 +24,9 @@ for NVIDIA (`ComfyUI_windows_portable_nvidia.7z`, version 0.48 or newer) from
 <https://github.com/Comfy-Org/ComfyUI/releases> and extract it to
 `C:\ai\ComfyUI_windows_portable`.
 
-Put it somewhere else? Create `~/.vaultone/media.json`:
+Put it somewhere else? The harness also looks in your home folder, Desktop and
+Downloads, the root of C:, D: and E:, and the folder in `VAULTONE_COMFY_DIR`.
+Anywhere else, create `~/.vaultone/media.json`:
 
 ```json
 {"comfy_dir": "D:/tools/ComfyUI_windows_portable"}

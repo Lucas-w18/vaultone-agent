@@ -10,11 +10,11 @@ Hugging Face and a token in HF_TOKEN."""
 from __future__ import annotations
 
 import os
-import shutil
 
 import httpx
 
 from . import workflows as wf
+from .paths import find_ffmpeg
 
 HF = "https://huggingface.co/"
 WAN22 = "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/"
@@ -56,6 +56,11 @@ SOURCES = {
     "qwen3vl_8b_int8_convrot.safetensors": ("text_encoders", "Comfy-Org/Qwen3-VL/resolve/main/text_encoders/qwen3vl_8b_int8_convrot.safetensors"),
     "flux2-vae.safetensors": ("vae", "Comfy-Org/flux2-dev/resolve/main/split_files/vae/flux2-vae.safetensors"),
     "qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors": ("loras", "ideogram-ai/Ideogram-4.6-dev-Comfy/resolve/main/loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors"),
+    "z_image_turbo_bf16.safetensors": ("diffusion_models", "Comfy-Org/z_image_turbo/resolve/main/split_files/diffusion_models/z_image_turbo_bf16.safetensors"),
+    "Z-Image-Turbo-Fun-Controlnet-Union-2.1-lite-2602-8steps.safetensors": ("model_patches", "alibaba-pai/Z-Image-Turbo-Fun-Controlnet-Union-2.1/resolve/main/Z-Image-Turbo-Fun-Controlnet-Union-2.1-lite-2602-8steps.safetensors"),
+    "LTX-2.5-Licon-MSR-V2.safetensors": ("loras", "LiconStudio/LTX-2.5-Multiple-Subject-Reference/resolve/main/LTX-2.5-Licon-MSR-V2.safetensors"),
+    "flux3-image-klein-bf16.safetensors": ("diffusion_models", "black-forest-labs/flux-3-image-klein-comfy/resolve/main/diffusion_models/flux3-image-klein-bf16.safetensors"),
+    "qwen3vl_4b_bf16.safetensors": ("text_encoders", "black-forest-labs/flux-3-image-klein-comfy/resolve/main/text_encoders/qwen3vl_4b_bf16.safetensors"),
 }
 
 # name, what it does, files, license note (gated = accept the license on Hugging Face first)
@@ -71,6 +76,10 @@ PIECES = [
     ("music", "ads: music bed (ACE-Step)", (wf.ACE_STEP,), "MIT"),
     ("upscale", "ads: sharper 1080x1920 (RelayVSR, else SeedVR2)", wf.RELAYVSR, "Apache-2.0"),
     ("talk", "lip-sync fallback when LTX is missing (InfiniteTalk)", wf.TALK, "Apache-2.0"),
+    ("film", "films: stills that keep to the 3D plan", (wf.Z_FULL, wf.Z_LITE), "Apache-2.0"),
+    ("film_cast", "films: the cast and the place stay the same while the camera moves (needs the ComfyUI-LTX2.5-MSR nodes)", (wf.LTX_CAST,), "Apache-2.0"),
+    ("film_actors", 'films: the same face and clothes in every still; off until "flux3": true is in media.json', wf.FLUX3,
+     "FLUX 3 Klein: own licence with a revenue limit, its pictures must not train other models; gated"),
     ("refine", "optional detail pass, 4K masters (needs ComfyUI-LTXVideo nodes)", (wf.REFINE,),
      "LTX-2 Community; gated"),
 ]
@@ -87,7 +96,7 @@ def tools_status(cfg: dict | None) -> list[tuple[str, bool, str]]:
     """ffmpeg and the voice, which live outside ComfyUI."""
     from . import ads, lipsync
     t = ads.setup(cfg) if cfg else None
-    ff = bool(t) or bool(shutil.which("ffmpeg"))
+    ff = bool(t) or find_ffmpeg(cfg) is not None
     win = os.name == "nt"
     return [("ComfyUI", bool(cfg), "https://github.com/Comfy-Org/ComfyUI/releases (Windows: the portable build)"
              if win else "https://github.com/Comfy-Org/ComfyUI, then set comfy_dir in media.json"),

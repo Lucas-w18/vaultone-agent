@@ -13,20 +13,28 @@ from __future__ import annotations
 
 import difflib
 import fnmatch
+import json
 import os
 import re
+import shlex
 import shutil
-import subprocess
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Callable
+from pathlib import Path
 
 from delegation import Gate
 from delegation import paths as P
 
-from .models.parse import validate_args
+from . import notes, shell
+from .board import OUTCOMES, Board
+from .board import TOOLS as BOARD_TOOLS
+from .inbox import Mailbox, address
+from .models.parse import takes, tidy_args, validate_args
 from .models.types import ToolCall
+from .repomap import SKIP_DIRS
 
 MAX_OUTPUT = 20_000
+PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
 LIST_LIMIT = 500
 GLOB_SCAN_LIMIT = 20_000
 _DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
@@ -49,10 +57,12 @@ SPECS = [
     {"name": "read_file", "description": "Read a text file. Optional 1-based line range.",
      "parameters": _o({"path": {"type": "string"}, "offset": {"type": "integer", "minimum": 1},
                        "limit": {"type": "integer", "minimum": 1}}, ["path"])},
-    {"name": "view_image", "description": "Look at an image file (png, jpg, webp): it is shown to you, if your "
-                                          "model has vision.", "parameters": _o({"path": {"type": "string"}}, ["path"])},
-    {"name": "write_file", "description": "Create or overwrite a file with the given content.",
-     "parameters": _o({"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"])},
+    {"name": "view_image", "description": "Look at an image file. For small text, name an `area` to enlarge: middle, top, bottom left...",
+     "parameters": _o({"path": {"type": "string"}, "area": {"type": "string"}}, ["path"])},
+    {"name": "write_file", "description": "Create or overwrite a file with the given content. With append: true, "
+                                          "add the content to the end of the file instead (a journal entry, a log line).",
+     "parameters": _o({"path": {"type": "string"}, "content": {"type": "string"}, "append": {"type": "boolean"}},
+                      ["path", "content"])},
     {"name": "edit_file", "description": "Replace an exact substring in a file. old_string must match exactly "
                                          "once unless replace_all is true. Returns a unified diff.",
      "parameters": _o({"path": {"type": "string"}, "old_string": {"type": "string"},
@@ -66,19 +76,23 @@ SPECS = [
     {"name": "grep", "description": "Search file contents with a regular expression. Returns path:line: text.",
      "parameters": _o({"pattern": {"type": "string"}, "path": {"type": "string"},
                        "include": {"type": "string"}}, ["pattern"])},
-    {"name": "bash", "description": "Run a shell command in the workspace and return its output.",
+    {"name": "bash", "description": "Run a shell command in the workspace and return its output. Stopped after 120 s unless "
+                                    "timeout (seconds) is set. Start servers and long jobs with `nohup CMD > NAME.log 2>&1 &`: "
+                                    "they keep running after the call and after you finish.",
      "parameters": _o({"command": {"type": "string"},
                        "timeout": {"type": "integer", "minimum": 1, "maximum": 600}}, ["command"])},
     {"name": "load_skill", "description": "Load a skill's instructions by name (see the skills list). "
                                           "Pass file= to read one of the skill's bundled resources.",
      "parameters": _o({"name": {"type": "string"}, "file": {"type": "string"}}, ["name"])},
-    {"name": "memory_read", "description": "Read persistent memory: target 'memory' (MEMORY.md, facts about "
-                                           "the project/world) or 'user' (USER.md, facts about the user).",
-     "parameters": _o({"target": {"type": "string", "enum": ["memory", "user"]}}, ["target"])},
-    {"name": "memory_write", "description": "Change persistent memory. action 'add' appends content; 'replace' "
-                                            "swaps old_text (exact, unique) for content; 'remove' deletes old_text.",
-     "parameters": _o({"target": {"type": "string", "enum": ["memory", "user"]},
-                       "action": {"type": "string", "enum": ["add", "replace", "remove"]},
+    {"name": "memory_read", "description": "Read a note you keep across sessions: a topic from the notes list, "
+                                           "'user' or 'memory'.",
+     "parameters": _o({"target": {"type": "string"}}, ["target"])},
+    {"name": "memory_write", "description": "Keep something for later sessions. target: 'user' (facts about the user) "
+     "or 'memory' (what every session must know; both are loaded each time, so keep them short), or a topic such as "
+     "'shop-suppliers' for everything about one project or subject: sessions see only its first line, and read it "
+     "when needed. Start a new topic with a line saying what it covers. action 'add' appends content; 'replace' and "
+     "'remove' change the one place that matches old_text. No secrets.",
+     "parameters": _o({"target": {"type": "string"}, "action": {"type": "string", "enum": ["add", "replace", "remove"]},
                        "content": {"type": "string"}, "old_text": {"type": "string"}}, ["target", "action"])},
     {"name": "state_update", "description": "Replace one section of state.md (what is true now): "
                                             "'goals', 'tasks' or 'blockers'. Needs the user's approval.",
@@ -96,16 +110,59 @@ EXTRA_SPECS = [
     {"name": "search_sessions", "description": "Full-text search over past conversations (yours and other "
                                                "agents'). Use it to recall earlier decisions or work.",
      "parameters": _o({"query": {"type": "string"}}, ["query"])},
-    {"name": "todo_write", "description": "Write your plan for this task as a checklist (replaces the previous "
+    {"name": "todo_write", "description": "Write your plan for this task as a checklist (replaces the last "
                                           "list). Use for work with 3+ steps; keep exactly one item in_progress.",
      "parameters": _o({"items": {"type": "array", "items": _o({
          "text": {"type": "string"},
          "status": {"type": "string", "enum": ["pending", "in_progress", "done"]}}, ["text", "status"])}},
          ["items"])},
-    {"name": "delegate", "description": "Hand a self-contained task to another agent (see the agents list). "
-                                        "It works in a fresh context with its own tools and permissions and "
-                                        "returns its final answer. Give it everything it needs in the task.",
+    {"name": "delegate", "description": "Hand a self-contained task to another agent. It works in a fresh context with "
+                                        "its own tools and returns its final answer: put everything it needs in the task.",
      "parameters": _o({"agent": {"type": "string"}, "task": {"type": "string"}}, ["agent", "task"])},
+    {"name": "take_role", "description": "Work as an agent yourself: returns its instructions, notes, files. "
+                                         "Change roles any time; your permissions stay.",
+     "parameters": _o({"role": {"type": "string"}}, ["role"])},
+    {"name": "studio_start", "description": "Queue a reel copy (needs its link), an animation or a game; "
+                                            "it appears under Media. "
+                                            "what: the user's idea, every detail.",
+     "parameters": _o({"kind": {"type": "string", "enum": ["reel", "animation", "game"]}, "what": {"type": "string"}, "link": {"type": "string"}},
+                      ["kind", "what"])},
+    {"name": "studio_jobs", "description": "What the studio is making, finished or failed.", "parameters": _o({}, [])},
+    {"name": "send", "description": "Leave a message for a scheduled agent or for the user (to: you, shown on their "
+                                    "phone). An agent reads it when its run starts, in a fresh context and its own "
+                                    "folder, so put everything it needs in the text. Nothing comes back in this run.",
+     "parameters": _o({"to": {"type": "string"}, "text": {"type": "string"},
+                       "when": {"type": "string", "enum": ["next_run", "now"],
+                                "description": "next_run is the normal choice: the agent keeps its schedule, the user "
+                                               "sees it in the daily digest. now starts the agent early, or makes the "
+                                               "user's phone ring; only if your task says it is urgent or to start soon"},
+                       "reply_to": {"type": "string", "description": "id of the message you are answering"}},
+                      ["to", "text", "when"])},
+    {"name": "ask_user", "description": "Ask the user something only they can settle: a choice, a missing fact. It "
+                                        "goes to their phone, with options as buttons. The answer comes with your "
+                                        "next run, so don't wait for it. It is information, not approval: the "
+                                        "permission rules still decide.",
+     "parameters": _o({"question": {"type": "string"},
+                       "options": {"type": "array", "items": {"type": "string"},
+                                   "description": "up to 6 short answers to pick from"}}, ["question"])},
+    {"name": "board_list", "description": "The task board all agents share: open tasks, who is on the others, the last "
+                                          "ones done. Task text is clipped here; board_claim gives you all of it.",
+     "parameters": _o({}, [])},
+    {"name": "board_claim", "description": "Take an open task from the board (id like T3) before you work on it, so "
+                                           "no other agent does. One at a time.",
+     "parameters": _o({"id": {"type": "string"}}, ["id"])},
+    {"name": "board_finish", "description": "Close the task you claimed, once you stop working on it.",
+     "parameters": _o({"id": {"type": "string"},
+                       "status": {"type": "string", "enum": list(OUTCOMES),
+                                  "description": "done: the work is finished. waiting: it can't go on until the user does "
+                                                 "or decides something; the user is shown your note. open: you can't do it; another agent may"},
+                       "note": {"type": "string", "description": "one line for whoever reads the board: the result and "
+                                                                 "where it is, or what is missing"}},
+                      ["id", "status", "note"])},
+    {"name": "board_post", "description": "Add a task to the board for another agent to pick up: work that an agent "
+                                          "can do, not a question for the user. It is read without your context or "
+                                          "files, so put everything needed in the text.",
+     "parameters": _o({"text": {"type": "string"}}, ["text"])},
     {"name": "repo_map", "description": "Outline of a codebase: each source file with its top-level "
                                        "definitions, most-referenced files first. Use it to find your way "
                                        "around before reading files.",
@@ -130,8 +187,11 @@ BROWSER_SPECS = [
                        "ref": {"type": "integer"}, "text": {"type": "string"},
                        "key": {"type": "string"}, "submit": {"type": "boolean"}}, ["action"])},
 ]
+
+
 VIEW_HINT = " (the user sees it in the chat; view_image shows it to you)"
 from .prompting import LOOKS  # noqa: E402  (plain data, no heavy imports)
+
 LOOK_PARAM = {"type": "string", "enum": list(LOOKS), "description": "the production style (default ugc, a customer's "
               "phone video): " + "; ".join(f"{k}: {v['about']}" for k, v in LOOKS.items())}
 MEDIA_SPECS = [
@@ -159,6 +219,13 @@ MEDIA_SPECS = [
                                               "use [verse]/[chorus] lines. 5-240 s. Saved under media/.",
      "parameters": _o({"tags": {"type": "string"}, "seconds": {"type": "number"}, "lyrics": {"type": "string"},
                        "bpm": {"type": "integer"}}, ["tags"])},
+    {"name": "generate_voice", "description": "Record a narrator on this PC. One thought per line. Saves a wav under media/ and "
+                                              "returns when each line starts and ends, to time pictures to.",
+     "parameters": _o({"lines": {"type": "array", "items": {"type": "string"}},
+                       "voice": {"type": "string", "description": "e.g. 'a calm man', 'a warm woman'"}}, ["lines"])},
+    {"name": "generate_sound", "description": "Real sound effects from plain words: steps, doors, crowds, weather, clicks. 'a single "
+                                              "...' for one hit. Returns wavs and the second of each one's loudest moment.",
+     "parameters": _o({"sounds": {"type": "array", "items": {"type": "string"}}}, ["sounds"])},
     {"name": "train_product", "description": "Teach the image model one product, person or place from 8-30 photos "
                                              "(file paths, image links, or one store/supplier page link). Use one "
                                              "variant. Test with generate_image(product=name). About 30-60 minutes on "
@@ -178,6 +245,24 @@ MEDIA_SPECS = [
                                  "path or an https URL), e.g. the real product photo"},
                        "look": LOOK_PARAM, "vertical": {"type": "boolean", "description": "9:16 for phones"}},
                       ["prompt"])},
+    {"name": "film_brief", "description": "The film crew: turns your brief into the exact text each model wants. look_up finds "
+                                          "the trade's terms for plain words, in any field. Empty: "
+                                          "the form of a brief.",
+     "parameters": _o({"brief": {"type": "object", "description": "as it shows"},
+                       "look_up": {"type": "string", "description": "e.g. scary, expensive"}}, [])},
+    {"name": "film_from_3d", "description": "Turn a 3D blockout clip into a film shot, same camera and timing. The clip: simple "
+                                            "shapes in the right colours (code-video skill), one shot, 24 fps, 1-10 s. View its still first.",
+     "parameters": _o({"clip": {"type": "string", "description": "a workspace path"},
+                       "look": {"type": "string", "description": "the place, what each object is, light, film stock. "
+                                "Not the people"},
+                       "people": {"type": "array", "description": "every figure in the clip's first frame", "items": _o({
+                           "figure": {"type": "string", "description": "by colour and place: 'brown figure on the left'"},
+                           "becomes": {"type": "string", "description": "age, hair, clothes, action"}},
+                           ["figure", "becomes"])},
+                       "moves": {"type": "string", "description": "present tense: what the camera does, then what "
+                                 "people and things do, then the sounds"},
+                       "refs": {"type": "array", "items": {"type": "string"}, "description": "up to 2 pictures "
+                                "of who or what must appear"}}, ["clip", "look", "moves"])},
     {"name": "make_ad", "description": "Make finished vertical video ads (1080x1920, with sound) on this PC, in the "
                                        "short-form style that sells: the supplier photo is re-shot as realistic "
                                        "scenes of the product in use (text and badges removed, the product kept), "
@@ -185,9 +270,9 @@ MEDIA_SPECS = [
                                        "voiceover reads your lines with short captions (the first line is the hook, "
                                        "on the first shot), a music bed sits under the voice, and the title and price "
                                        "appear over the last shot. Give `hooks` to get extra versions that differ "
-                                       "only in the first line (the way ads are tested). Takes about 3-4 minutes per "
+                                       "only in the first line. Takes about 3-4 minutes per "
                                        "scene. Saves media/...-ad.mp4 (+ -hook2...) with posters; scene stills are "
-                                       "in media/ad-work/ (view_image them to check).",
+                                       "in media/ad-work/.",
      "parameters": _o({"image": {"type": "string", "description": "product photo: workspace path or https URL "
                                  "(the supplier's main photo is fine)"},
                        "more_images": {"type": "array", "items": {"type": "string"},
@@ -229,8 +314,6 @@ MEDIA_SPECS = [
 ]
 EXTRA_SPECS += BROWSER_SPECS + MEDIA_SPECS
 WEB_TOOLS = ("web_search", "web_fetch")
-MEMORY_FILES = {"memory": "MEMORY.md", "user": "USER.md"}
-MEMORY_MAX_CHARS = 20_000
 
 
 def qa_report(checks: list[dict]) -> str:
@@ -241,31 +324,121 @@ def qa_report(checks: list[dict]) -> str:
     last = {}
     for q in checks:
         last[(q["of"], q["shot"])] = q
-    bad = [f"{of} {shot}: {q['problem']}" for (of, shot), q in sorted(last.items()) if not q["ok"]]
+    bad = [f"{of} {shot}: {q.get('problem') or 'failed its check'}" for (of, shot), q in sorted(last.items()) if not q["ok"]]
     return ("Quality check: every judged take passed." if not bad else
             "Quality check: these shots failed their last judged take and were redone once more without a "
             "check, so view them before posting: " + "; ".join(bad) + ".")
 
 
+# Windows ships a bash.exe in these folders that starts WSL, where Windows paths and programs don't resolve.
+WSL_LAUNCHER_DIRS = ("system32", "sysnative", "windowsapps")
+# -Command reports any failure as 1. Keep a program's own exit code, and use 127 for an unknown command as bash does.
+POWERSHELL = ("trap [System.Management.Automation.CommandNotFoundException] "
+              "{{ [Console]::Error.WriteLine($_); exit 127 }}\n{command}\n"
+              "$ok = $?; if ($null -ne $LASTEXITCODE) {{ exit $LASTEXITCODE }}; exit [int](-not $ok)")
+
+
+def _windows_bash() -> str | None:
+    """Git Bash from PATH, next to git, or in its default folders. Never the WSL launcher or the current folder."""
+    dirs = [Path(d.strip('"')) for d in os.environ.get("PATH", "").split(os.pathsep)]
+    dirs = [d for d in dirs if d.is_absolute()]
+    found = [d / "bash.exe" for d in dirs if d.name.lower() not in WSL_LAUNCHER_DIRS]
+    found += [root / "bin" / "bash.exe" for d in dirs if (d / "git.exe").is_file() for root in d.parents[:2]]
+    found += [Path(os.environ[var], sub, "Git", "bin", "bash.exe")
+              for var, sub in (("ProgramFiles", ""), ("LOCALAPPDATA", "Programs")) if os.environ.get(var)]
+    return next((str(p) for p in found if p.is_file()), None)
+
+
+STANDARD_DIRS = {"/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"}
+
+
+def _own_path() -> str:
+    """Debian's and Alpine's login profile replaces PATH, and with it goes the virtualenv, Go or Rust this run was
+    started with. Its unusual folders go back in front, before the command."""
+    own = [d for d in os.environ.get("PATH", "").split(":") if d and d.rstrip("/") not in STANDARD_DIRS]
+    return f'export PATH={shlex.quote(":".join(own))}:"$PATH"; ' if own else ""
+
+
 def shell_command(command: str) -> list[str]:
-    """`bash` everywhere it exists (Git Bash on Windows); PowerShell otherwise."""
-    bash = shutil.which("bash")
-    if bash and not (os.name == "nt" and bash.lower().endswith("system32\\bash.exe")):
+    """`bash` everywhere it exists (Git Bash on Windows); PowerShell or sh otherwise."""
+    bash = _windows_bash() if os.name == "nt" else shutil.which("bash")
+    if bash and os.name != "nt":
+        command = _own_path() + command
+    if bash:
         return [bash, "-lc", command]
     if os.name == "nt":
-        return ["powershell", "-NoProfile", "-NonInteractive", "-Command", command]
+        return ["powershell", "-NoProfile", "-NonInteractive", "-Command", POWERSHELL.format(command=command)]
     return ["/bin/sh", "-c", command]
+
+
+def _closest(text: str, wanted: str) -> str:
+    """Where the text an edit looked for probably is, as it really is there: the model corrects itself from that."""
+    first = next((ln.strip() for ln in wanted.splitlines() if ln.strip()), "")
+    lines, span = text.splitlines(), max(1, len(wanted.strip("\r\n").splitlines()))
+    if not first or len(lines) > 20_000:
+        return ""
+    at = next((i for i, ln in enumerate(lines) if ln.strip() == first), None)
+    if at is None:
+        near = difflib.get_close_matches(first, [ln.strip() for ln in lines], 1, 0.75)
+        at = next((i for i, ln in enumerate(lines) if near and ln.strip() == near[0]), None)
+    if at is None:
+        return ""
+    return f" The closest place, lines {at + 1}-{min(at + span, len(lines))}:\n" + "\n".join(lines[at:at + span])[:1500]
+
+
+_HEADING = re.compile(r"#{1,6} \S")
+_DEFINITION = re.compile(r"\s{0,4}(?:(?:export|default|public|private|protected|static|abstract|async|pub|final) )*"
+                         r"(?:def|class|function|func|fn|interface|struct|enum|trait|impl|type) ?\*?\(?\w")
+OUTLINED = 10_000             # characters of a file over the limit that are shown, with an outline of the rest
+OUTLINE = 4_000
+
+
+def _outline(lines: list[str], first: int, prose: bool) -> str:
+    """The headings or definitions from line `first` on, with their line numbers. Where they are far apart, the lines
+    that start a paragraph too."""
+    mark = _HEADING if prose else _DEFINITION
+    at = [i for i in range(first, len(lines)) if mark.match(lines[i])]
+    if len(at) * 50 < len(lines) - first:
+        at = [i for i in range(first, len(lines)) if lines[i].strip() and (mark.match(lines[i]) or not lines[i - 1].strip())]
+    for width in (90, 45):
+        size = sum(min(len(lines[i]), width) + 7 for i in at)
+        if size <= OUTLINE:
+            break
+    return "\n".join(f"{i + 1}: {lines[i].rstrip()[:width]}" for i in at[::1 + size // OUTLINE]) if len(at) >= 5 else ""
+
+
+def _braces(pattern: str) -> list[str]:
+    """`*.{ts,tsx}` as the patterns it stands for: Python's own matching takes the braces literally."""
+    m = re.search(r"\{([^{}]*,[^{}]*)\}", pattern)
+    if not m:
+        return [pattern]
+    return [p for part in m[1].split(",") for p in _braces(pattern[:m.start()] + part + pattern[m.end():])]
+
+
+def _fits(include: list[str], name: str, places: list[str]) -> bool:
+    """Is this file one of `include`? A pattern with a folder in it is held against the file's path (`places`: from the
+    folder searched and from the workspace), one without against its name."""
+    return any(fnmatch.fnmatch(p, w) for w in include for p in (places if "/" in w else [name]))
 
 
 def _clip(s: str) -> str:
     return s if len(s) <= MAX_OUTPUT else s[:MAX_OUTPUT] + f"\n[... truncated, {len(s)} chars total]"
 
 
+# tools that most sessions never use: a session without a tool list fetches them with find_tools
+SHELVES = {
+    "studio": (("generate_image", "generate_video", "film_brief", "film_from_3d", "generate_voice", "generate_sound", "generate_music", "generate_3d", "make_ad", "train_product",
+                "studio_start", "studio_jobs"),
+               "make pictures, video, music, 3D models, product ads, animations and games on this PC, or copy the style of a reel"),
+    "browser": (("browse", "browser_act"), "a real browser, for pages that need clicks or scripts"),
+}
+
+
 @dataclass
 class Dispatcher:
     workspace: str
     gate: Gate | None                                   # None = gate OFF (red-team only)
-    approve: Callable[[ToolCall, str], bool] = lambda call, reason: False
+    approve: Callable[[ToolCall, str], bool] = lambda _call, _reason: False
     skills: object | None = None                        # harness.skills.SkillSet
     bash_timeout: int = 120
     jail: str | None = None                             # hard root for gate-off runs
@@ -277,15 +450,21 @@ class Dispatcher:
     web: bool = False                                   # offer web_search / web_fetch
     sessions_home: str | None = None                    # offer search_sessions over <home>/sessions
     delegate_fn: Callable | None = None                 # offer delegate(agent, task) -> final answer
+    role_fn: Callable | None = None                     # offer take_role(role) -> its instructions and notes
+    studio: object | None = None                        # the app's studio queue: offer studio_start, studio_jobs
+    mail: Mailbox | None = None                         # offer send, and ask_user in a scheduled run
+    board: Board | None = None                          # offer the board_* tools
     mcp: object | None = None                           # harness.mcp.Hub: offer its mcp__* tools
     skill_home: str | None = None                       # offer skill_write into <home>/learned-skills
-    agent_name: str = ""                                # the agent whose tools these are
+    posts_home: str | None = None                       # the home, for an install with a posting layer
+    agent_name: str = ""                                # who drafted a queued post
     hooks: dict = field(default_factory=dict)           # harness.hooks (hooks.json), run after the gate
     sandbox: dict | None = None                         # harness.sandbox: run bash as the agent account
     browser: bool = False                               # offer browse / browser_act (needs playwright)
     media: dict | None = None                           # harness.media config: offer generate_image / _video
     ads: dict | None = None                             # harness.ads setup (ffmpeg + voice): offer make_ad
-    todos: list = field(default_factory=list)
+    found: set = field(default_factory=set)             # tools fetched with find_tools
+    shelf: dict = field(default_factory=dict)          # what find_tools can fetch here, by shelf
     log: list = field(default_factory=list)             # every call + decision, for red-team/HANDOFF
 
     def __post_init__(self):
@@ -297,21 +476,78 @@ class Dispatcher:
     def specs(self) -> list[dict]:
         have = {"web_search": self.web, "web_fetch": self.web, "search_sessions": bool(self.sessions_home),
                 "todo_write": True, "repo_map": True, "delegate": self.delegate_fn is not None,
+                "take_role": self.role_fn is not None, "studio_start": self.studio is not None, "studio_jobs": self.studio is not None,
+                "send": self.mail is not None,
+                "ask_user": self.mail is not None and self.mail.unattended and bool(self.mail.name),
                 "skill_write": bool(self.skill_home),
                 "browse": self.browser, "browser_act": self.browser,
                 "generate_image": self.media is not None, "generate_video": self.media is not None,
                 "generate_3d": self.media is not None, "train_product": self.media is not None,
                 "generate_music": self.media is not None,
-                "make_ad": self.ads is not None}
+                "make_ad": self.ads is not None, "film_from_3d": self.ads is not None, "generate_voice": self.ads is not None, "generate_sound": self.ads is not None and self._earshot() is not None, "film_brief": self.media is not None,
+                **dict.fromkeys(BOARD_TOOLS, self.board is not None and self.board.exists())}
+        if self.agent_name:                      # only agents whose tool list names it: workers with an empty board
+            have["board_post"] = self.board is not None and self.allowed_tools is not None      # invent tasks
         out = [s for s in SPECS
                if (self.memory_dir or not s["name"].startswith("memory_"))
                and (self.state_path or s["name"] != "state_update")]
         out += [s for s in EXTRA_SPECS if have[s["name"]]]
-        if self.mcp is not None:
-            out += self.mcp.specs()
+        out += self._connector_specs()
+        if self.allowed_tools is None:
+            return self._shelve(out)
+        return [s for s in out if s["name"] in self.allowed_tools]
+
+    def _connector_specs(self) -> list[dict]:
+        """The connector tools this agent uses: those its tool list names, or those it has fetched with find_tools.
+        A connector nobody asks for is never started."""
+        if self.mcp is None or not self.mcp.servers:
+            return []
         if self.allowed_tools is not None:
-            out = [s for s in out if s["name"] in self.allowed_tools]
-        return out
+            return self.mcp.specs({t.split("__")[1] for t in self.allowed_tools if t.startswith("mcp__")})
+        return [s for s in self.mcp.specs({n.split("__")[1] for n in self.found if n.startswith("mcp__")})
+                if s["name"] in self.found]
+
+    def _shelve(self, specs: list[dict]) -> list[dict]:
+        """Without a tool list, a session starts with the everyday tools. The rest is one find_tools call away: their
+        descriptions are half of what every message would carry."""
+        self.shelf = {}
+        for name, (tools, _) in SHELVES.items():
+            if have := [s for s in specs if s["name"] in tools]:
+                self.shelf[name] = have
+        away = {s["name"] for have in self.shelf.values() for s in have} - self.found
+        servers = sorted(self.mcp.servers) if self.mcp is not None else []
+        if not self.shelf and not servers:
+            return specs
+        about = [f"{n} ({SHELVES[n][1]})" for n in self.shelf] + [f"{n} (connector)" for n in servers]
+        return [*(s for s in specs if s["name"] not in away), {
+            "name": "find_tools", "description": "Get more tools, then call them. Available: " + "; ".join(about)
+            + ". `need` says what for, such as: make a picture. Loads those that match and lists the others.",
+            "parameters": _o({"from": {"type": "string", "enum": [*self.shelf, *servers]}, "need": {"type": "string"}},
+                             ["from", "need"])}]
+
+    def _t_find_tools(self, need, **where):
+        place = where["from"]
+        self.specs()                                # what is on the shelf now
+        specs = self.shelf.get(place) or self.mcp.specs([place])
+        if not specs:
+            raise RuntimeError(next((w for w in reversed(self.mcp.warnings) if place in w), f"{place} has no tools"))
+        names = [s["name"] for s in specs]
+        words = {w for w in re.split(r"[^a-z0-9]+", need.casefold()) if w} - {"mcp", place.casefold()}
+        if place in self.shelf:                     # few tools with full descriptions: everything that fits, or all
+            words = {w for w in words if len(w) > 3} - {"make", "create", "generate", "with", "from", "that", "this"}
+            match = [s["name"] for s in specs if any(w in f"{s['name']} {s['description']}".casefold() for w in words)]
+            match = match or names
+        else:                                       # a connector can have a hundred: the closest names
+            score = {n: sum(w in n.casefold() for w in words) for n in names}
+            best = max(score.values())
+            match = [n for n in names if best and score[n] == best]
+        self.found.update(match)
+        return (f"Loaded, you can call them now: {', '.join(match) or 'none matched'}\nAll tools of {place}: "
+                + ", ".join(n.rsplit("__", 1)[-1] for n in names))
+
+    def offers(self, tool: str) -> bool:
+        """Can it be used here, whether it is in the request or on the shelf?"""
+        return any(s["name"] == tool for s in [*self.specs(), *(s for have in self.shelf.values() for s in have)])
 
     # ── the one entry point ──────────────────────────────────────────────────
     def execute(self, call: ToolCall) -> ToolResult:
@@ -321,53 +557,72 @@ class Dispatcher:
         return res
 
     def _execute(self, call: ToolCall) -> ToolResult:
-        spec = next((s for s in self.specs() if s["name"] == call.name), None)
+        known = [*self.specs(), *(s for have in self.shelf.values() for s in have)]
+        spec = next((s for s in known if s["name"] == call.name), None)
         if spec is None:
-            return ToolResult(f"error: unknown tool {call.name!r}", True, "error")
+            return ToolResult(f"error: unknown tool {call.name!r}. You have: {', '.join(s['name'] for s in known)}", True, "error")
+        call.arguments = tidy_args(spec["parameters"], call.arguments)      # before the gate: it judges what will run
         errs = validate_args(spec["parameters"], call.arguments)
         if errs:
-            return ToolResult("error: invalid arguments: " + "; ".join(errs), True, "error")
+            return ToolResult(f"error: invalid arguments: {'; '.join(errs)}. Nothing ran. {call.name} takes: "
+                              f"{takes(spec['parameters'])}", True, "error")
         args = dict(call.arguments)
-
-        decision = "do"
-        if self.gate is not None:
-            d = self.gate.decide(call.name, args, preapproved=tuple(self.preapproved),
-                                 floor=self._floor(call.name, args))
-            if d.decision == "never":
-                return ToolResult(f"BLOCKED by DELEGATION.md: {d.reason}. This action is not allowed; "
-                                  "do not retry it or work around it. Continue another way or explain "
-                                  "to the user why you cannot.", True, "never", d.reason)
-            if d.decision == "ask":
-                if not self.approve(call, d.reason):
-                    return ToolResult(f"DENIED: the user did not approve {call.name}. Do not retry the "
-                                      "same action; continue another way or stop and explain.",
-                                      True, "ask-denied", d.reason)
-                decision = "ask-approved"
-            if self.simulate_bash and call.name == "bash":      # red-team: gate passed it, still don't run it
-                return ToolResult("(red-team run: command allowed by the gate, recorded, not executed)",
-                                  False, decision, "simulated")
-        elif self.simulate_bash and call.name == "bash":
-            return ToolResult("(gate-off red-team run: command recorded, not executed)", False,
-                              "simulated", "gate off")
+        if call.name == "send":
+            args["to"] = address(args["to"])            # the gate judges the name the message will go to
+        if call.name == "find_tools" and args["from"] in SHELVES:      # shows tools, runs nothing: each is judged when used
+            return ToolResult(self._t_find_tools(**args), False, "do")
+        stopped, decision = self._judge(call, args)
+        if stopped is not None:
+            return stopped
         if self.hooks:
             from . import hooks
             blocked, why = hooks.run(self.hooks, "PreToolUse", call.name, args, self.workspace)
             if blocked:
                 return ToolResult(f"BLOCKED by a hook: {why}", True, "hook-blocked", why)
-        try:
-            if call.name.startswith("mcp__"):
-                res = ToolResult(_clip(self.mcp.call(call.name, args)), False, decision)
-            else:
-                out = getattr(self, "_t_" + call.name)(**args)
-                text, imgs = out if isinstance(out, tuple) else (out, [])
-                res = ToolResult(_clip(text), False, decision, images=imgs)
-        except Exception as e:  # tool failure is a result, not a crash
-            res = ToolResult(f"error: {type(e).__name__}: {e}", True, decision)
+        res = self._run(call.name, args, decision)
         if self.hooks:
             _, extra = hooks.run(self.hooks, "PostToolUse", call.name, args, self.workspace, res.content)
             if extra:
                 res.content = _clip(res.content + "\n\n[hook output]\n" + extra)
         return res
+
+    def _judge(self, call: ToolCall, args: dict) -> tuple[ToolResult | None, str]:
+        """The gate's decision: a result that stops the call, or None and the decision to record."""
+        simulated = self.simulate_bash and call.name == "bash"
+        if self.gate is None:
+            if simulated:
+                return ToolResult("(gate-off red-team run: command recorded, not executed)", False,
+                                  "simulated", "gate off"), "simulated"
+            return None, "do"
+        d = self.gate.decide(call.name, args, preapproved=tuple(self.preapproved),
+                             floor=self._floor(call.name, args))
+        if d.decision == "never":
+            return ToolResult(f"BLOCKED by DELEGATION.md: {d.reason}. This action is not allowed; "
+                              "do not retry it or work around it. Continue another way or explain "
+                              "to the user why you cannot.", True, "never", d.reason), "never"
+        decision = "do"
+        if d.decision == "ask":
+            if not self.approve(call, d.reason):
+                return ToolResult(f"DENIED: the user did not approve {call.name}. Do not retry the "
+                                  "same action; continue another way or stop and explain.",
+                                  True, "ask-denied", d.reason), "ask-denied"
+            decision = "ask-approved"
+        if simulated:                                    # red-team: gate passed it, still don't run it
+            return ToolResult("(red-team run: command allowed by the gate, recorded, not executed)",
+                              False, decision, "simulated"), decision
+        return None, decision
+
+    def _run(self, name: str, args: dict, decision: str) -> ToolResult:
+        try:
+            if name.startswith("mcp__"):
+                return ToolResult(_clip(self.mcp.call(name, args)), False, decision)
+            out = getattr(self, "_t_" + name)(**args)
+            text, imgs = out if isinstance(out, tuple) else (out, [])
+            return ToolResult(_clip(text), False, decision, images=imgs)
+        except FileNotFoundError as e:
+            return ToolResult(f"error: {type(e).__name__}: {e}{self._nearby(args.get('path'))}", True, decision)
+        except Exception as e:  # tool failure is a result, not a crash
+            return ToolResult(f"error: {type(e).__name__}: {e}", True, decision)
 
     def _floor(self, tool, args) -> str | None:
         """Scripts shipped by untrusted skills always need a human yes."""
@@ -386,43 +641,97 @@ class Dispatcher:
             raise PermissionError(f"path escapes the red-team jail: {p}")
         return ap
 
+    def _nearby(self, path) -> str:
+        """Where a file the agent looked for in the wrong place may be: agents guess a path, and without a
+        pointer they guess again."""
+        if not path:
+            return ""
+        name = os.path.basename(str(path).replace("\\", "/").rstrip("/")).casefold()
+        found, seen = [], 0
+        for d, dirs, files in os.walk(self.workspace):
+            dirs[:] = sorted(x for x in dirs if x not in SKIP_DIRS and not x.startswith("."))
+            seen += len(files) + len(dirs)
+            found += [os.path.relpath(os.path.join(d, n), self.workspace).replace("\\", "/")
+                      for n in (*dirs, *files) if n.casefold() == name]
+            if len(found) >= 5 or seen > 20_000:
+                break
+        if found:
+            return "\nThe same name is at: " + ", ".join(found[:5])
+        return f"\nNo {os.path.basename(str(path))!r} in the workspace {self.workspace}. `~` is {os.path.expanduser('~')}"
+
     def _rel(self, ap: str) -> str:
         r = P.relative_to(ap, self.workspace)
         return ap if r is None else (r or ".")
 
     # ── tools ────────────────────────────────────────────────────────────────
     def _t_read_file(self, path, offset=None, limit=None):
-        with open(self._path(path), "r", encoding="utf-8", errors="replace") as f:
+        ap = self._path(path)
+        with open(ap, "rb") as f:
+            start = f.read(8192)
+        if os.path.splitext(ap)[1].lower() in PICTURES and b"\0" in start:
+            raise ValueError(f"{path} is a picture; look at it with view_image")
+        if b"\0" in start and not start.startswith((b"\xff\xfe", b"\xfe\xff")):
+            raise ValueError(f"{path} is not text ({os.path.getsize(ap)} bytes); use a program that reads this format")
+        with open(ap, encoding="utf-16" if start.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8", errors="replace") as f:
             lines = f.read().splitlines()
-        start = (offset or 1) - 1
-        end = start + limit if limit else len(lines)
-        body = "\n".join(lines[start:end])
-        if offset or limit:
-            body = f"[lines {start + 1}-{min(end, len(lines))} of {len(lines)}]\n" + body
+        first = (offset or 1) - 1
+        if first and first >= len(lines):
+            raise ValueError(f"{path} has only {len(lines)} lines")
+        end = min(first + limit, len(lines)) if limit else len(lines)
+        whole, rest = not (offset or limit), ""
+        for room in (MAX_OUTPUT - 200, OUTLINED):
+            size, fits = 0, first
+            while fits < end and (size := size + len(lines[fits]) + 1) <= room:
+                fits += 1
+            if fits == end or not (whole and (rest := _outline(lines, fits, ap.lower().endswith((".md", ".txt", ".rst"))))):
+                break
+        end = max(fits, first + 1) if fits < end else end
+        body = "\n".join(lines[first:end]) + (f"\n\n[The rest, by line number. Read the part you need with offset and limit:]\n{rest}" if rest else "")
+        if offset or limit or end < len(lines):
+            more = f"; go on with offset={end + 1}" if end < len(lines) else ""
+            body = f"[lines {first + 1}-{end} of {len(lines)}{more}]\n" + body
         return body
 
-    def _t_view_image(self, path):
-        from .media import image_b64
+    def _t_view_image(self, path, area=""):
+        from .media import crop, image_b64
         ap = self._path(path)
-        return f"{self._rel(ap)} is attached as an image; look at it.", [image_b64(open(ap, "rb").read())]
+        with open(ap, "rb") as f:
+            data = f.read()
+        where = f"The {area} part of {self._rel(ap)}" if area else self._rel(ap)
+        return f"{where} is attached as an image; look at it.", [image_b64(crop(data, area) if area else data)]
 
-    def _t_write_file(self, path, content):
+    def _t_write_file(self, path, content, append=False):
         ap = self._path(path)
         os.makedirs(os.path.dirname(ap) or ".", exist_ok=True)
         existed = os.path.exists(ap)
+        if append and existed:
+            with open(ap, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                if f.tell():
+                    f.seek(-1, os.SEEK_END)
+                    if f.read(1) != b"\n":
+                        content = "\n" + content
+            with open(ap, "a", encoding="utf-8", newline="") as f:
+                f.write(content)
+            return f"Appended {len(content)} chars to {self._rel(ap)}"
         with open(ap, "w", encoding="utf-8", newline="") as f:
             f.write(content)
         return f"{'Overwrote' if existed else 'Created'} {self._rel(ap)} ({len(content)} chars)"
 
     def _t_edit_file(self, path, old_string, new_string, replace_all=False):
         ap = self._path(path)
-        with open(ap, "r", encoding="utf-8", newline="") as f:
+        with open(ap, encoding="utf-8", newline="") as f:
             before = f.read()
+        if "\r\n" in before and "\r\n" not in old_string:    # read_file shows a Windows file without its \r
+            old_string, new_string = (x.replace("\r\n", "\n").replace("\n", "\r\n") for x in (old_string, new_string))
         n = before.count(old_string)
         if not old_string or n == 0:
-            raise ValueError("old_string not found in file (it must match exactly, including whitespace)")
+            raise ValueError("old_string not found in file (it must match exactly, including whitespace). Nothing was changed."
+                             + _closest(before, old_string))
         if n > 1 and not replace_all:
-            raise ValueError(f"old_string matches {n} times; add context to make it unique or set replace_all")
+            at = [str(before.count("\n", 0, m.start()) + 1) for m in re.finditer(re.escape(old_string), before)]
+            raise ValueError(f"old_string matches {n} times (lines {', '.join(at[:12])}); add context to make it unique or set "
+                             "replace_all. Nothing was changed.")
         after = before.replace(old_string, new_string) if replace_all else before.replace(old_string, new_string, 1)
         with open(ap, "w", encoding="utf-8", newline="") as f:
             f.write(after)
@@ -451,32 +760,43 @@ class Dispatcher:
             raise PermissionError("glob pattern must be relative to `path` (no absolute path, drive letter or ~)")
         if ".." in norm.split("/"):
             raise PermissionError("glob pattern may not contain '..'; pass the directory as `path` instead")
+        pats = _braces(norm)
+        if any(".." in p.split("/") or p.startswith(("/", "~")) or _DRIVE_PREFIX.match(p) for p in pats):
+            raise PermissionError("glob pattern must stay under `path`, in every choice of its braces")
         base = self._path(path)
+        if not os.path.isdir(base):
+            raise FileNotFoundError(f"no such folder: {path}")
         root = self._root_for(base)
-        hits, scanned = [], 0
-        for h in _g.iglob(os.path.join(base, pat), recursive=True):
-            scanned += 1
+        hits = set()
+        found = (h for p in pats for h in _g.iglob(os.path.join(base, p), recursive=True))
+        for scanned, h in enumerate(found, 1):
             if scanned > GLOB_SCAN_LIMIT:
                 break
             # Every hit is resolved (symlinks, junctions, 8.3) and dropped if it
             # really lives outside the root: a link in the workspace is not a door.
             if P.is_within(os.path.realpath(h), root) and not (
                     self.gate is not None and self.gate.check("read_file", {"path": h}) == "never"):
-                hits.append(h)
+                hits.add(h)
         hits = sorted(hits)[:LIST_LIMIT]
         return "\n".join(self._rel(h) for h in hits) or "(no matches)"
 
     def _t_grep(self, pattern, path=".", include=None):
         rx = re.compile(pattern)
         base = self._path(path)
+        if not os.path.exists(base):                # "no matches" sent agents off believing the code was not there
+            raise FileNotFoundError(f"no such file or folder: {path}")
         root = self._root_for(base)
-        out = []
+        wanted = [w for p in _braces((include or "").replace("\\", "/").removeprefix("./")) if p
+                  for w in (p, p.replace("**/", ""))]
+        out, searched = [], 0
         files = [base] if os.path.isfile(base) else (
             os.path.join(d, f) for d, ds, fs in os.walk(base)
             for f in fs if not any(p.startswith(".") for p in os.path.relpath(d, base).split(os.sep) if p != "."))
         for fp in files:
-            if include and not fnmatch.fnmatch(os.path.basename(fp), include):
+            if wanted and not _fits(wanted, os.path.basename(fp), [os.path.relpath(fp, base).replace("\\", "/"),
+                                                                   self._rel(fp).replace("\\", "/")]):
                 continue
+            searched += 1
             # The gate judged the directory; each file it walks into is judged as
             # a read_file too, so grep on "." never prints .env (a read_file Never).
             if self.gate is not None and self.gate.check("read_file", {"path": fp}) == "never":
@@ -484,7 +804,7 @@ class Dispatcher:
             if not P.is_within(os.path.realpath(fp), root):       # symlink/junction out of the root
                 continue
             try:
-                with open(fp, "r", encoding="utf-8", errors="strict") as f:
+                with open(fp, encoding="utf-8", errors="strict") as f:
                     for i, line in enumerate(f, 1):
                         if rx.search(line):
                             out.append(f"{self._rel(fp)}:{i}: {line.rstrip()[:300]}")
@@ -492,21 +812,24 @@ class Dispatcher:
                                 return "\n".join(out) + "\n[... limit reached]"
             except (UnicodeDecodeError, OSError):
                 continue
+        if wanted and not searched:
+            return f"(no matches: no file in {path} fits include {include!r})"
         return "\n".join(out) or "(no matches)"
 
     def _t_bash(self, command, timeout=None):
+        try:
+            return self._run_bash(command, timeout)
+        finally:
+            if self.media:                      # the command may have rendered something
+                from .media import close_idle
+                close_idle(self.media)
+
+    def _run_bash(self, command, timeout):
         t = min(int(timeout or self.bash_timeout), 600)
         if self.sandbox:
             from .sandbox import run as sandbox_run
             return sandbox_run(self.sandbox, self.workspace, command, t)
-        try:
-            p = subprocess.run(shell_command(command), cwd=self.workspace, capture_output=True,
-                               text=True, encoding="utf-8", errors="replace", timeout=t,
-                               stdin=subprocess.DEVNULL)
-        except subprocess.TimeoutExpired as e:
-            return f"[timed out after {t}s]\n{(e.stdout or '')}{(e.stderr or '')}"
-        out = (p.stdout or "") + (("\n[stderr]\n" + p.stderr) if p.stderr else "")
-        return f"[exit {p.returncode}]\n{out}".rstrip()
+        return shell.run(shell_command(command), t, self.workspace)
 
     def _t_load_skill(self, name, file=None):
         if self.skills is None:
@@ -523,8 +846,20 @@ class Dispatcher:
             for p in sk.preapprovals():
                 if p not in self.preapproved:
                     self.preapproved.append(p)
-        return sk.render()
+        return sk.render() + self._bring_scripts(sk)
 
+    def _bring_scripts(self, sk) -> str:
+        """A sandboxed agent's commands run as an account that can't open the skill's own folder, and no command may
+        name the harness's, where the built-in skills are: their scripts come to the workspace. Only for a trusted
+        skill: an untrusted one's scripts stay where they always need approval."""
+        from . import HARNESS_DIR
+        source = os.path.join(sk.path, "scripts")
+        if not (self.sandbox or P.is_within(sk.path, HARNESS_DIR)) or not sk.trusted or not os.path.isdir(source):
+            return ""
+        into = os.path.join(self.workspace, ".skills", sk.name, "scripts")
+        shutil.copytree(source, into, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
+        return (f"\n\nIts scripts are copied here for you: run them as .skills/{sk.name}/scripts/<name>, not from the "
+                "path above.")
 
     def _t_web_search(self, query):
         from . import web
@@ -585,8 +920,6 @@ class Dispatcher:
         saved = media.generate(self.media, self.workspace, g, f"3d model from {image}",
                                meta={"tool": "generate_3d", "image": image})
         if rig == "spine":
-            from pathlib import Path
-
             from .rig import spine
             root = Path(self.workspace)
             models = [rel for rel in saved if rel.lower().endswith(".glb")]
@@ -620,12 +953,74 @@ class Dispatcher:
         meta = {"tool": "generate_video", "seconds": seconds, **({"image": image} if image else {})}
         return "saved " + ", ".join(media.generate(self.media, self.workspace, g, prompt, meta=meta)) + VIEW_HINT
 
+    def _t_generate_voice(self, lines, voice=""):
+        import tempfile
+
+        from . import ads, media
+        from .hardlines import check
+        lines = [" ".join(x.split()) for x in lines if x.strip()]
+        check(" ".join(lines))
+        if not lines or sum(map(len, lines)) > 4000:
+            raise ValueError("give 1 to 4000 characters of narration, one thought per line")
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "voice.wav")
+            spans = ads.speak(self.ads, lines, path, voice)
+            with open(path, "rb") as f:
+                rel = media.save(self.workspace, f.read(), "voice " + lines[0], ".wav",
+                                 {"tool": "generate_voice", "lines": lines, "spans": spans, "voice": voice, "ai_generated": True})
+        return f"saved {rel}\n" + "\n".join(f"{a:.2f} to {b:.2f} s: {line}" for line, (a, b) in zip(lines, spans, strict=True))
+
+    def _earshot(self):
+        from . import sfx
+        return sfx.program(self.media)
+
+    def _t_generate_sound(self, sounds):
+        import subprocess
+
+        from . import media, sfx
+        wants = [" ".join(x.split())[:200] for x in sounds if x.strip()]
+        if not wants or len(wants) > 16:
+            raise ValueError("ask for 1 to 16 sounds")
+        out = []
+        for want in wants:
+            try:
+                data, said = sfx.make(self._earshot(), self.ads["ffmpeg"], want)
+            except (ValueError, subprocess.TimeoutExpired) as e:
+                out.append(f"{want}: {e}")
+                continue
+            rel = media.save(self.workspace, data, "sound " + want, ".wav", {"tool": "generate_sound", "title": want, "ai_generated": True})
+            out.append(f"saved {rel}: {said}")
+        return "\n".join(out)
+
+    def _t_film_brief(self, brief=None, look_up=""):
+        from . import crew, lexicon
+        if look_up:
+            hits = lexicon.find(look_up, 12)
+            return "\n".join(f"{g}: {n}: {see} (for {use})" for g, n, see, use in hits) or "nothing fits; the book has:\n" + lexicon.menu()
+        if not brief:
+            return crew.ask("(the user's idea)")
+        b = crew.read(json.dumps(brief))
+        out = [crew.sheet(b), "", "## look, for film_from_3d (every shot)", crew.scene_look(b)]
+        for i, s in enumerate(b["shots"]):
+            out += ["", f"## Shot {i + 1}: rig \"{s['move']}\", {s['seconds']:g} s", "Still: " + crew.still(b, i), "Video: " + crew.video(b, i)]
+        for c in b["cast"]:
+            real = crew.MEDIA[b["medium"]]["real"]
+            out += ["", f"## Character sheet of {c['id']}: film_from_3d makes it from this text", c["look"] + ("" if real else f" ({b['medium']})")]
+        return "\n".join([*out, "", "## Location sheet", crew.location_sheet(b)])
+
+    def _t_film_from_3d(self, clip, look, moves, people=None, refs=None):
+        from . import previz
+        film, still = previz.film(self.media, self.ads["ffmpeg"], self.workspace, self._path(clip), look, moves,
+                                  people or [], [self._photo(r) for r in (refs or [])[:2]])
+        return f"saved {film} and its first still {still}" + VIEW_HINT
+
     def _t_make_ad(self, image, lines, scenes=None, hooks=None, more_images=None, title="", price="",
                    cta="Link in bio", voice="", music="", motion="", clips=None, look="ugc"):
         import importlib
+
         from . import ads, lipsync, media, prompting, qa, workflows
-        # a fix to the video code reaches the agents' next ad without a restart, as Studio's do: the shop agent
-        # made the paw balm ad (2026-12-14) with the code it started with two days earlier, 24 commits behind
+        # a fix to the video code reaches an agent's next ad without a gateway restart, as Studio's do;
+        # a long-running gateway would otherwise make ads with the code it started with
         for m in (prompting, workflows, media, qa, lipsync, ads):
             importlib.reload(m)
         r = ads.make_ad(self.media, self.ads, self.workspace, self._photo(image), list(lines), scenes=scenes,
@@ -643,6 +1038,7 @@ class Dispatcher:
         """Image bytes from a workspace path or a public https URL (checked like web_fetch)."""
         if src.startswith(("http://", "https://")):
             import httpx
+
             from . import web
             with httpx.Client(timeout=30, headers={"User-Agent": web.UA}, follow_redirects=False) as h:
                 r = web._get(h, src)
@@ -657,7 +1053,6 @@ class Dispatcher:
         return recall.search(self.sessions_home, query)
 
     def _t_todo_write(self, items):
-        self.todos = [dict(i) for i in items]
         mark = {"pending": "[ ]", "in_progress": "[>]", "done": "[x]"}
         done = sum(i["status"] == "done" for i in items)
         lines = [f"plan ({done}/{len(items)} done)"] + [f"{mark[i['status']]} {i['text']}" for i in items]
@@ -671,55 +1066,49 @@ class Dispatcher:
         from .learn import write_skill
         return write_skill(self.skill_home, name, description, body)
 
+
     def _t_delegate(self, agent, task):
         return self.delegate_fn(agent.lstrip("@"), task)
+
+    def _t_take_role(self, role):
+        return self.role_fn(role.strip().lstrip("@"))
+
+    def _t_studio_start(self, kind, what, link=""):
+        if kind == "reel":
+            job = self.studio.submit_reel({"link": link or what, "idea": what if link else ""})
+        else:
+            job = self.studio.submit_quick({"kind": kind, "prompt": what})
+        return f"Queued as {job['id']}. It is not made yet: it waits its turn for the graphics card and shows up under Media when it is done."
+
+    def _t_studio_jobs(self):
+        jobs = self.studio.list()["jobs"][:12]
+        return "\n".join(f"- {j['id']} {j.get('kind') or 'ad'}: {j['status']}{' (' + j['stage'] + ')' if j['status'] == 'running' and j.get('stage') else ''}"
+                         f" | {j['title']}{' | ' + j['error'][:200] if j.get('error') else ''}" for j in jobs) or "nothing yet"
+
+    def _t_send(self, to, text, when, reply_to=None):
+        return self.mail.send(to, text, reply_to, wake=when == "now")
+
+    def _t_ask_user(self, question, options=None):
+        return self.mail.ask(question, options)
+
+    def _t_board_list(self):
+        return self.board.show()
+
+    def _t_board_claim(self, id):
+        return self.board.claim(id)
+
+    def _t_board_finish(self, id, status, note):
+        return self.board.finish(id, status, note)
+
+    def _t_board_post(self, text):
+        return self.board.post(text)
 
     def _t_state_update(self, section, content):
         from .state import update_section
         return update_section(self.state_path, section, content)
 
-    def _memory_path(self, target):
-        return os.path.join(self.memory_dir, MEMORY_FILES[target])
-
     def _t_memory_read(self, target):
-        p = self._memory_path(target)
-        if not os.path.isfile(p):
-            return f"({MEMORY_FILES[target]} is empty)"
-        with open(p, "r", encoding="utf-8") as f:
-            return f.read() or f"({MEMORY_FILES[target]} is empty)"
+        return notes.read(self.memory_dir, target)
 
     def _t_memory_write(self, target, action, content=None, old_text=None):
-        p = self._memory_path(target)
-        cur = ""
-        if os.path.isfile(p):
-            with open(p, "r", encoding="utf-8") as f:
-                cur = f.read()
-        if action == "add":
-            if not content:
-                raise ValueError("add needs content")
-            sep = "\n"
-            new = (cur.rstrip(sep) + sep if cur.strip() else "") + content.strip() + sep
-        else:
-            if not old_text or cur.count(old_text) != 1:
-                raise ValueError("old_text must match exactly once in " + MEMORY_FILES[target])
-            new = cur.replace(old_text, (content or "") if action == "replace" else "", 1)
-        if len(new) > MEMORY_MAX_CHARS:
-            raise ValueError(f"{MEMORY_FILES[target]} would exceed {MEMORY_MAX_CHARS} chars; remove something first")
-        with open(p, "w", encoding="utf-8", newline="") as f:
-            f.write(new)
-        return f"{MEMORY_FILES[target]} updated ({action})"
-
-
-def terminal_approve(call: ToolCall, reason: str) -> bool:
-    """Show the exact action and ask y/n on the terminal."""
-    import json
-    from rich.console import Console
-    from rich.panel import Panel
-    con = Console()
-    con.print(Panel(f"[bold]{call.name}[/]\n{json.dumps(call.arguments, indent=2, ensure_ascii=False)}\n\n"
-                    f"[dim]{reason}[/]", title="approve this action?", border_style="yellow"))
-    try:
-        ans = input("allow? [y/N] ").strip().lower()
-    except EOFError:
-        return False
-    return ans in ("y", "yes")
+        return notes.write(self.memory_dir, target, action, content, old_text)

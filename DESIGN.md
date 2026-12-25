@@ -93,3 +93,25 @@ symlink resolution.
 | Maker/verifier on different models | v1 harness; Aider architect/editor; LLM-as-judge | Hard failure when maker and verifier resolve to the same model (provider + model id + base_url, case-insensitive) — v1 continued with a "degraded" flag |
 | Verifier checks the disk, not the report | v1 deterministic checks | Deterministic checks the model cannot overturn, then the verifier reads the workspace itself with read-only tools under fixed rules |
 | Golden set as a release gate for the judge | v1 verifier_golden; eval-gated model choice | Runs the exact production `verify()` (same prompt, tools, gate rules, tool mode); the verifier role is usable only with a certificate bound to the model fingerprint and a hash of prompt + rules + golden set + verifier code |
+
+### Messages between agents and to the user
+
+| Pattern | From | What we did differently |
+|---|---|---|
+| One append-only inbox file per agent | Claude Code agent teams' mailboxes, Unix mbox | Read only when a scheduled run starts, like memory, and marked read only if that run finishes, so a crash can't lose work. Handled messages are recorded as a second kind of line; nothing is rewritten |
+| Agents messaging each other | AutoGen / CrewAI conversations | No conversation loop. The hop count comes from the messages a run was given, not from what the model claims, so a chain ends at 4 even if `reply_to` is left out |
+| Asking the human mid-task | Claude Code `AskUserQuestion`, LangGraph `interrupt` | Nothing waits: the run ends, and the answer arrives in the next one with the question quoted. An answer is information; it never approves a gated call |
+| Untrusted content framing | Common prompt-injection practice | Every line of a body is quoted, so a body can't imitate a message header. The sender is written by the harness |
+
+### The board
+
+| Pattern | From | What we did differently |
+|---|---|---|
+| A shared task list that workers claim from | Claude Code agent teams' task list, job queues | One markdown file you can read and edit, no database. Lines the harness doesn't know are kept as they are |
+| Visibility timeout | Message queues such as Amazon SQS | A claim ends after 2 days. Before that, the holder's next run starts with the task it left unfinished |
+| Structured task records | Issue trackers | The status line is written by the harness and task text is always indented, so a task can't pose as another task, a result or an approval |
+
+### Waking
+
+Waking uses no extra channel: a message carries `wake`, and the scheduler asks before each tick whether an unread one
+arrived since the job last started. It works across processes, and a run cut short can't restart in a loop.

@@ -1,8 +1,13 @@
 """System prompt assembly: base rules + instruction files + skill index."""
 from __future__ import annotations
 
+import os
 import platform
 import re
+
+from .repomap import SKIP_DIRS
+
+LISTED = 40                    # entries of the folder shown at the start of a session
 
 BASE = """{who}: {workspace}
 Today is {today}. OS: {os}. The `bash` tool runs: {shell}.
@@ -51,6 +56,19 @@ def build_chat_prompt(identity: str = "") -> str:
     return "\n\n".join(x for x in (CHAT_BASE, lean(identity)) if x)
 
 
+def listing(folder: str) -> str:
+    """The top of the folder's tree, so the agent knows where to go; it opens the rest when a task leads there."""
+    try:
+        with os.scandir(folder) as found:
+            names = sorted(e.name + "/" * e.is_dir() for e in found
+                           if e.name not in SKIP_DIRS and not e.name.startswith("."))
+    except OSError:
+        return ""
+    names.sort(key=lambda n: not n.endswith("/"))
+    more = f", and {len(names) - LISTED} more" if len(names) > LISTED else ""
+    return ", ".join(names[:LISTED]) + more
+
+
 WORKER = "You are a coding and operations agent working inside a workspace directory"
 # an isolated mind is not staff: told it is an operations agent, it filled its free time with the user's business
 MIND = "You are a mind with time of your own, not a worker; nobody's business is yours to run. Your folder"
@@ -60,7 +78,10 @@ def build_system_prompt(workspace: str, instructions: str = "", skills_index: st
     from .tools import shell_command
     shell = " ".join(shell_command("<cmd>")[:-1]) or "sh"
     from datetime import date
+    here = listing(workspace)
     parts = [BASE.format(who=MIND if mind else WORKER, today=date.today().isoformat(), workspace=workspace, os=f"{platform.system()} {platform.release()}", shell=shell)]
+    if here:
+        parts.append(f"## In this folder\n{here}")
     if instructions.strip():
         parts.append(lean(instructions))
     if skills_index.strip():

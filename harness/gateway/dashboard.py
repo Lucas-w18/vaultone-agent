@@ -7,6 +7,7 @@ own workspace; .env files are never shown.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -14,8 +15,11 @@ import shutil
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import httpx
+
+from ..media import LLAMA
 
 MEDIA_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
                ".gif": "image/gif", ".mp4": "video/mp4", ".webm": "video/webm",
@@ -86,10 +90,8 @@ def media_items(ws: str, limit: int = 120) -> list[dict]:
         if ext == ".jpg" and base in videos:              # an ad's poster: shown with its video
             continue
         meta = {}
-        try:
-            meta = json.load(open(os.path.join(d, base + ".json"), encoding="utf-8"))
-        except (OSError, ValueError):
-            pass
+        with contextlib.suppress(OSError, ValueError):
+            meta = json.loads(Path(os.path.join(d, base + ".json")).read_text(encoding="utf-8"))
         kind = ("model" if ext == ".glb" else "video" if ext in (".mp4", ".webm")
                 else "audio" if ext in (".flac", ".mp3", ".wav") else "image")
         item = {"file": n, "kind": kind, "ts": ts, "size": os.path.getsize(os.path.join(d, n)), "meta": meta}
@@ -202,6 +204,15 @@ def _ollama(url: str) -> list | None:
         return None
 
 
+def _llama(url: str) -> list | None:
+    """The models a llama.cpp router has loaded. Asking for the list never loads one."""
+    try:
+        return [{"name": m["id"]} for m in httpx.get(url + "/v1/models", timeout=3).json().get("data", [])
+                if (m.get("status") or {}).get("value") == "loaded"]
+    except (httpx.HTTPError, ValueError, KeyError, AttributeError):
+        return None
+
+
 def _comfy(url: str) -> bool:
     try:
         return httpx.get(url + "/system_stats", timeout=3).status_code == 200
@@ -209,12 +220,14 @@ def _comfy(url: str) -> bool:
         return False
 
 
-def system(home: str, ollama: str = "http://127.0.0.1:11434", comfy: str = "http://127.0.0.1:8188") -> dict:
-    with ThreadPoolExecutor(3) as ex:                 # a refused port costs ~2 s on Windows: ask all at once
-        gpu, models, up = ex.submit(_gpu), ex.submit(_ollama, ollama), ex.submit(_comfy, comfy)
+def system(home: str, ollama: str = "http://127.0.0.1:11434", comfy: str = "http://127.0.0.1:8188",
+           llama: str = LLAMA) -> dict:
+    with ThreadPoolExecutor(4) as ex:                 # a refused port costs ~2 s on Windows: ask all at once
+        gpu, up = ex.submit(_gpu), ex.submit(_comfy, comfy)
+        models = [ex.submit(_llama, llama), ex.submit(_ollama, ollama)]
         out: dict = {"gpu": gpu.result(), "time": time.time(), "comfyui": up.result()}
-        m = models.result()
-        out["ollama"], out["loaded_models"] = m is not None, m or []
+        found = [m.result() for m in models]
+        out["engine"], out["loaded_models"] = any(m is not None for m in found), [x for m in found for x in m or []]
     du = shutil.disk_usage(home)
     out["disk"] = {"free_gb": round(du.free / 1e9), "total_gb": round(du.total / 1e9)}
     return out

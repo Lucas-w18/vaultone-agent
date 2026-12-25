@@ -2,7 +2,9 @@
 
 def test_framed_catches_a_photo_boxed_in_white_and_a_pasted_cutout_but_not_a_plain_sky():
     import io
+
     from PIL import Image, ImageDraw
+
     from harness import qa
 
     def png(draw):
