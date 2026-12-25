@@ -257,6 +257,7 @@ def test_only_the_stills_whose_first_frame_changed_are_drawn_again(tmp_path):
 
 def test_a_thing_the_shot_speaks_of_is_in_the_picture(tmp_path):
     """The automatic camera only looked for faces: the thing a story was about stood outside two shots of five."""
+    pytest.importorskip("playwright.sync_api")
     import subprocess
     import sys
 
