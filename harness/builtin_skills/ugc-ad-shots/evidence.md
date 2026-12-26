@@ -105,6 +105,16 @@ Generations vary a lot from run to run. One good or bad ad proves nothing, so ju
 
 ## Continuity mistakes a viewer catches at once
 
+Check the character description in every pass, including the low-denoise
+finishing prompt. In three mug scenes for each of four invented adults,
+the sample description stayed in both still prompts even after changing
+the portrait. A blind reviewer matched only the three sample shots. With
+the supplied description in both prompts, two independent revisions each
+matched all 12. The same seeds and portraits were used throughout.
+All nine missed shots scored above 0.363 against the intended portrait
+with SFace. One presenter lost the beard in all three scenes while keeping
+the navy shirt. Check the actual features even when the score looks safe.
+
 In five paired raincoat stills, using one presenter photo with the room
 intact kept both the hook rail and wall picture in 3/3 indoor views
 versus 0/3 with the cutout. It also kept both outdoor shots indoors
@@ -170,6 +180,15 @@ lamp. Check the light on the subject separately from the position of the fixture
 - The place jumps (a different car park in shot 3).
 
 ## Pace (A-roll, on since 2026-12-13)
+
+- **Time both voices and check the verb (2026-12-25).** With one seven-word and one
+  eight-word opening in each of 12 categories, only 1 of 24 fit two seconds in both
+  Kokoro voices at normal speed. One local rewrite per line brought that to 20.
+  All 24 fit in af_heart. Four ran 5 to 91 ms over in am_michael, counting the full
+  voice output before the gap between lines. Six rewrites went beyond the shot,
+  including five that fit. Lifting a slice reveals a sunken center. It cannot show
+  the slice sinking on cue. Closing a sleep bag cannot show a child settling.
+  Check what actually changes on camera before recording. No listening scores.
 
 - In real creator ads the presenter carries the ad on camera, cut with jump cuts, and the product cutaways
   last 1-2 seconds. A 4-second cutaway leaves time for every flaw to show.
@@ -499,6 +518,14 @@ For scripts, examples from other occasions worked better than rule lists, and on
 single sentence shape. The lines became specific to the occasion, but some still invented facts. Read every line
 for claims before spending a voice or a render on it.
 
+## When view counts teach nothing
+
+A run of posts with 0 views is about reach, not about the hook. Check that a post opens while logged out before
+changing any script. With a handful of views each, the "best" post is luck, so don't copy it. If only ads that
+scored 7 to 8 are ever posted, their scores are too alike to test against views: a simulation needed 80 to 160
+posts even when each point doubled the views. Two clearly different hooks on the same product need 21 to 47 posts
+each to show a doubling. Compare them at the same age, for example 48 hours after posting.
+
 ## Writing to the picture
 
 Listen to the middle lines without the hooks. Could you tell which gift
@@ -511,3 +538,14 @@ and realism. In the same comparison a long-distance version suggested
 writing down the first thing the pair would do together. It scored 8.5
 for speech and 8 for realism. Check the spoken idea as well as the object
 in frame before spending another render on the same lines.
+
+## What a two-second question promises (2026-12-25)
+
+Check the final verb against the last action the shot specifies. A hand clips
+a strap to a handle and tugs it. “See that strap stay put?” asks viewers to
+see a successful result the shot never specifies. Both reviewers caught it,
+even though the writer had correctly described the tug before writing.
+On 24 new briefs, naming the action and endpoint and budgeting words from
+the slower voice raised supported two-second fits from 3 to 23 in both voices.
+All 24 rewrites were questions. The strap claim ruled out adoption before
+listening, so delivery and curiosity remain unscored.

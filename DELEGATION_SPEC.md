@@ -50,6 +50,21 @@ NTFS stream suffixes (`file::$DATA`) and `\\?\` prefixes are stripped first.
    equals the protected name (`../harness/x`, `harness/x`): `vaultone-harness/`
    does not match `harness`. Every token is also resolved (realpath), so a
    symlink in the workspace that points into a protected path is caught.
+   A host can declare paths `everyday` when their names are ordinary words
+   (`memory`, `sessions`): as protected as the others, but the bare word counts
+   only when the command could get there (it names the folder above, uses `..`,
+   `~` or a variable, moves somewhere unknown, or searches from further up), so
+   `git commit -m "fix memory leak"` is judged by your rules. Deleting or moving
+   a folder that contains a protected path is Never too. That is read as shell
+   words, so quotes, braces, stars and `x=..; rm $x` are followed, and `find ..
+   -delete`, `-exec rm` and `| xargs rm` count for the folders they start from.
+   Not covered: a program that lists the files itself (`ls d | while read f`, a
+   Python script), `git clean`, and names put together from pieces. Keep exec
+   tools on Ask, or inside the OS sandbox, for those.
+   A wildcard counts where the shell expands it. Quoted text and a
+   here-document that is only saved to a file are read the way `sh` reads them
+   (`delegation/shelltext.py`); a command that cannot be read for certain is
+   judged whole.
    **Credential stores** are Never for every tool, read-only ones included: any path with a component
    `.ssh`, `.aws`, `.gnupg`, `.azure`, `.kube`, `.password-store`, `.config/gh` or `.config/gcloud`, or a file
    such as `.git-credentials`, `.netrc`, `.npmrc`, `.pypirc`, an SSH private key or a browser's saved logins and

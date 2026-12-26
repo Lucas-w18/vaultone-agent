@@ -40,6 +40,19 @@ GLOB_SCAN_LIMIT = 20_000
 _DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 
 
+WANTS = "the user wants: "           # how the log marks a no that came with words
+
+
+class No:
+    """A no that says what the person wants instead. False wherever only yes or no counts."""
+
+    def __init__(self, words: str = ""):
+        self.words = " ".join(str(words or "").split())[:600]
+
+    def __bool__(self) -> bool:
+        return False
+
+
 @dataclass
 class ToolResult:
     content: str
@@ -554,6 +567,9 @@ class Dispatcher:
         res = self._execute(call)
         self.log.append({"tool": call.name, "args": call.arguments, "decision": res.decision,
                          "reason": res.reason, "is_error": res.is_error})
+        if call.name == "bash" and not res.is_error:
+            m = re.match(r"\[exit (-?\d+)\]", res.content)
+            self.log[-1]["exit"] = int(m[1]) if m else "none: stopped at the time limit"
         return res
 
     def _execute(self, call: ToolCall) -> ToolResult:
@@ -602,7 +618,11 @@ class Dispatcher:
                               "to the user why you cannot.", True, "never", d.reason), "never"
         decision = "do"
         if d.decision == "ask":
-            if not self.approve(call, d.reason):
+            if not (said := self.approve(call, d.reason)):
+                if words := getattr(said, "words", ""):
+                    return ToolResult(f"NOT LIKE THIS: the user said no to this {call.name} call and wrote: {words!r}\nThat is what they want. Follow it "
+                                      "now and for the rest of this work; a changed call is put to them again.",
+                                      True, "ask-denied", WANTS + words), "ask-denied"
                 return ToolResult(f"DENIED: the user did not approve {call.name}. Do not retry the "
                                   "same action; continue another way or stop and explain.",
                                   True, "ask-denied", d.reason), "ask-denied"

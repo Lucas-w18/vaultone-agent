@@ -200,8 +200,10 @@ def _stand(home, order, name, **kind):
 def test_the_line_goes_by_what_the_work_is_for_and_then_by_who_came_first(tmp_path):
     home, order = str(tmp_path), []
     with model_turn(home):
-        line = [_stand(home, order, n, **k) for n, k in (("self-test", {"spare": True}), ("agent 1", {}), ("agent 2", {}), ("film 1", {"soon": True}),
-                                                       ("film 2", {"soon": True}), ("owner", {"owner": True}))]
+        line = []
+        for n, k in (("self-test", {"spare": True}), ("agent 1", {}), ("agent 2", {}), ("film 1", {"soon": True}), ("film 2", {"soon": True}), ("owner", {"owner": True})):
+            line.append(_stand(home, order, n, **k))
+            time.sleep(.05)                                         # two that come in the same tick of the clock are in no order
         time.sleep(1.2)
     for t in line:
         t.join(30)

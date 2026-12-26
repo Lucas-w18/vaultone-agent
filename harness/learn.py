@@ -39,6 +39,8 @@ PROMPT = """You are reviewing past agent sessions to learn from them. Below is a
 2. Save only what will matter in future sessions: stable facts about the user, their business,
    accounts, preferences or decisions (memory_write). Never save secrets, keys or passwords.
    What concerns one project or subject goes in a note on that topic, not in MEMORY.md or USER.md.
+   When the user said no to a step and wrote what they want instead, that is a requirement nobody had: if it holds
+   beyond that one job, keep it.
 3. If a session shows a multi-step procedure that worked and will come up again, or a mistake
    that cost time, save it as a skill (skill_write): a short name, a one-line description of
    when to use it, and the steps. Update an existing learned skill instead of making a near-copy.
@@ -138,6 +140,8 @@ def _digest(path: str) -> tuple[str | None, int, str]:
                 continue
             if ev.get("type") == "meta":
                 model = ev.get("model")
+            if ev.get("type") == "wish":
+                out.append(f"USER said no to {ev.get('tool')} and wants: {ev.get('words')}")
             m = ev.get("message") if ev.get("type") == "message" else None
             if not m or m.get("role") == "system":
                 continue

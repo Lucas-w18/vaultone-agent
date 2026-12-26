@@ -31,6 +31,8 @@ def test_download_resumes_and_explains_gated_repos(tmp_path):
     seen = []
 
     def handler(req):
+        if "/api/models/" in str(req.url):          # sizes and checksums: not told today
+            return httpx.Response(503)
         seen.append(req.headers.get("range"))
         if "Lightricks" in str(req.url):
             return httpx.Response(401)

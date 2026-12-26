@@ -19,11 +19,15 @@ Any exception anywhere = Never. No model, no keyword lists.
 from __future__ import annotations
 
 import fnmatch
+import functools
+import glob
 import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from . import paths as P
+from . import shelltext
 from .rules import SEVERITY, Rule, parse
 
 PACKAGE_DIR = os.path.dirname(os.path.realpath(__file__))
@@ -62,14 +66,21 @@ _TOKEN_SPLIT = re.compile(r"[\s;|&<>()`'\",=]+")
 # grant like Bash(git status:*) approves "git status; <anything>".
 _SHELL_META = re.compile(r"[;&|`<>()\r\n\x00]|\$\(")
 _GLOB_CHARS = "*?["
-_MOVES = re.compile(r"\b(?:cd|chdir|pushd|popd|set-location|sl|push-location|pop-location)\b|\s-C\s", re.I)
-_MOVE = re.compile(r"(?:\b(?:cd|chdir|pushd|set-location|sl|push-location)|\s-C)[ \t]+(?!-)(\"[^\"\n]+\"|'[^'\n]+'|[^\s;&|<>()]+)", re.I)
+_MOVES = re.compile(r"\b(?:cd|chdir|pushd|popd|set-location|sl|push-location|pop-location)\b|\s(?-i:-C)\s", re.I)
+_MOVE = re.compile(r"(?:\b(?:cd|chdir|pushd|set-location|sl|push-location)|\s(?-i:-C))[ \t]+(?!-)(\"[^\"\n]+\"|'[^'\n]+'|[^\s;&|<>()]+)", re.I)
+_UPWARD = re.compile(r"\.\.|~|\bparents?\b|pardir|dirname|\bcwd\b|-C\S|--(?:directory|chdir|git-dir|work-tree|prefix)|\bOLDPWD\b|\bln\b|link|\bcd(?=\s*(?:$|[;&|\n)-]))|\\\n")
+_REMOVES = re.compile(r"\b(?:rm|rmdir|rmtree|remove-item|move-item|shred)\b([^;&|\n]*)", re.I)
+_REMOVERS = frozenset({"rm", "mv", "rmdir", "shred"})
+_CHANGES = re.compile(r"\b(?:rm|mv|rmdir|shred|unlink|truncate|tee|(?:sed|perl)\s+-\S*i)\b")       # after `find -exec` or `xargs`
+_WRAPPERS = frozenset({"sudo", "doas", "env", "nice", "nohup", "time", "command", "builtin", "exec", "then", "do", "else", "if", "while", "until", "!", "{"})
+_ASSIGNED = re.compile(r"\w+=")
+_INTO = re.compile(r"(?:^|\s)(?:-\w*t|--target-directory)\b")
+_NAME_PATTERN = re.compile(r"[*?]+[\w.-]{3,}[*?\w.-]*|[\w.-]{3,}[*?][*?\w.-]*")
+_WALKS = re.compile(r"\b(?:find|fd|fdfind|locate|walk|scandir|listdir|iterdir|r?i?glob|tree|xargs|rsync)\b|\s-\w*[rR]")
 _UNKNOWN = re.compile(r"\$[A-Za-z_{(]|`|%\w+%")
-_QUOTED = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)
-_HEREDOC = re.compile(r"<<-?\s*(['\"])(\w+)\1.*?\n\s*\2[ \t]*(?=\n|$)", re.S)       # a quoted end word: nothing in it is expanded
-_EXPANDERS = re.compile(r"\$\(|`|--(?:include|exclude)|shell\s*=\s*True|\b(?:find|fd|git|eval|exec|xargs|parallel|\w*sh|cmd|powershell|system|popen|subprocess|spawn|"
-                        r"i?r?glob\w*|fnmatch|rsync|tar|zip|unzip|7z|get-childitem|gci|remove-item|copy-item|move-item|set-content)\b", re.I)
 WILDCARD_SCAN = 20_000          # files looked at before a wildcard is refused unseen
+_NUMBERS = re.compile(r"\$[?#$!]|\$\{\w+\[\d+\]\}")
+_VARIABLE = re.compile(r"\$(?:\w+|\{\w+\}|.*)", re.S)
 _DRIVE_ONLY = re.compile(r"^[A-Za-z]:$")
 _STREAM = re.compile(r":.*$")
 
@@ -80,17 +91,22 @@ def _shell_path(tok: str) -> str:
     return re.sub(r"^/([A-Za-z])(?=/|$)", r"\1:", t) if P.IS_WINDOWS else t
 
 
-def _unquoted(cmd: str) -> str:
-    """The command without its quoted text and here-documents, where the shell expands no wildcard. All of it when something in the command
-    could expand them after all: another shell, find, git, a glob function, a substitution inside double quotes."""
-    if _EXPANDERS.search(cmd):
-        return cmd
-    bare = _QUOTED.sub(" ", _HEREDOC.sub(" ", cmd))
-    return cmd if "'" in bare or '"' in bare or "<<" in bare else bare        # quotes that don't pair up: take no chances
+def _folder_of(tok: str) -> str:
+    """The path a token names; of a wildcard, the folder before it."""
+    t = _shell_path(tok)
+    if any(c in t for c in _GLOB_CHARS):
+        t = re.split(r"[*?\[]", t, maxsplit=1)[0].rpartition("/")[0] or ("/" if t.startswith("/") else "")
+    return t + "/" if _DRIVE_ONLY.match(t) else t
+
+
+def _first_test(args: list[str]) -> int:
+    """Where the folders of a `find` end and its tests begin."""
+    return next((i for i, a in enumerate(args) if a in ("!", "(") or a.startswith("-") and a not in ("-H", "-L", "-P")), len(args))
 
 
 def _unreadable(e: OSError):
-    raise e                      # the caller treats any error as Never
+    if not isinstance(e, FileNotFoundError):      # gone since it was listed (a finished process under /proc): nothing in it
+        raise e                                   # the caller treats any error as Never
 
 
 def _secret_in(comps: list[str]) -> str | None:
@@ -147,6 +163,8 @@ class Gate:
     workspace: str
     protected: tuple[str, ...] = ()
     private: tuple[str, ...] = ()
+    # Those of `protected` whose names are everyday words (`memory`, `sessions`): only a command that could reach them is refused.
+    everyday: tuple[str, ...] = ()
     readonly_tools: frozenset = DEFAULT_READONLY
     exec_tools: frozenset = DEFAULT_EXEC
     content_readers: dict = field(default_factory=lambda: dict(DEFAULT_CONTENT_READERS))
@@ -156,8 +174,9 @@ class Gate:
         self.workspace = os.path.realpath(os.path.expanduser(self.workspace))
         self.rules_path = os.path.realpath(os.path.expanduser(self.rules_path))
         self._private = [os.path.realpath(os.path.expanduser(p)) for p in self.private]
+        self._everyday = {P.key(os.path.realpath(os.path.expanduser(p))) for p in self.everyday}
         self._protected = [os.path.realpath(os.path.expanduser(p)) for p in
-                           (PACKAGE_DIR, self.rules_path, *self.protected)] + self._private
+                           (PACKAGE_DIR, self.rules_path, *self.protected, *self.everyday)] + self._private
 
     # ── public API ───────────────────────────────────────────────────────────
     def check(self, tool: str, args: dict | None = None, *,
@@ -283,47 +302,166 @@ class Gate:
         for name in PROTECTED_NAMES:
             if name in low:
                 return name
-        tokens = [t.strip() for t in _TOKEN_SPLIT.split(cmd) if t.strip()]
-        # Protected host paths are matched by whole path COMPONENT, never by
-        # substring: "vaultone-harness/" is not "harness/". Any token with a
-        # component equal to a protected basename is Never wherever it points
-        # (a prior `cd` can move the shell, so the relative form is not proof
-        # of where it lands). Tokens are also resolved below (realpath, symlinks).
+        tokens = list(dict.fromkeys(t.strip() for t in _TOKEN_SPLIT.split(cmd) if t.strip()))       # each word once
+        hit = self._names_protected(cmd, tokens) or self._removes_from_above(cmd)
+        if hit:
+            return hit
+        live, bare = shelltext.live(cmd)                          # `import *` and `3*x` inside quotes are no wildcards to the shell
+        expands = set(_TOKEN_SPLIT.split(bare))
+        tokens += sorted(expands.difference(tokens, [""]))        # words split over two lines, joined
+        in_reach = functools.cache(lambda: self._wildcard_hits(live, expands))       # one search for the whole command
+        for tok in tokens:
+            wild = any(c in tok for c in _GLOB_CHARS)
+            if tok.startswith("-") or wild and tok not in expands:
+                continue
+            hit = wild and self._wildcard_reaches(tok, in_reach) or self._resolves_into(tok)
+            if hit:
+                return hit
+        return None
+
+    def _names_protected(self, cmd: str, tokens: list[str]) -> str | None:
+        """Protected host paths are matched by whole path COMPONENT, never by substring: "vaultone-harness/" is not "harness/". The engine's
+        own folders count wherever they are named: a `cd` before it can make `harness/x` mean them. Everyday names count when the command
+        could get there. (Tokens are also resolved one by one: realpath, symlinks.)"""
         comps = {c for t in tokens for c in _components(t)}
+        patterns = [c for c in comps if _NAME_PATTERN.fullmatch(c)]
         for prot in self._protected:
             base = os.path.basename(prot.rstrip("\\/")).casefold()
-            if base and base in comps:
+            if not base:
+                continue
+            if base in comps and P.key(prot) not in self._everyday:
                 return prot
-        expands = set(_TOKEN_SPLIT.split(_unquoted(cmd)))         # `import *` and `3*x` inside quotes are no wildcards to the shell
-        for tok in tokens:
-            if tok.startswith("-"):
-                continue
-            if any(c in tok for c in _GLOB_CHARS) and tok not in expands:
-                continue
-            bn = os.path.basename(tok.replace("\\", "/")).casefold()
-            if any(c in bn for c in "*?[") and any(fnmatch.fnmatchcase(n, bn) for n in PROTECTED_NAMES) and self._wildcard_hits(cmd):
-                return (f"{tok} (the wildcard may reach an instruction file such as AGENTS.md; "
-                        "name the files, or list them with list_dir or glob)")
-            if any(c in tok for c in _GLOB_CHARS) and ("/" in tok or "\\" in tok):
-                hit = self._glob_into_protected(tok)
-                if hit:
-                    return f"{tok} (wildcard resolving into {hit})"
-            if not _DRIVE_ONLY.match(tok):
-                # every token, bare names too: `cat link` where link -> ../harness
-                try:
-                    hit = self._is_protected(P.resolve(tok, self.workspace))
-                except (OSError, ValueError):
-                    continue
+            if (base in comps or any(fnmatch.fnmatchcase(base, c) for c in patterns)) and self._could_reach(prot, base, cmd, tokens, comps):
+                return prot                                       # patterns: `-path '*memory*'`
+        return None
+
+    def _wildcard_reaches(self, tok: str, in_reach: Callable[[], bool]) -> str | None:
+        bn = os.path.basename(tok.replace("\\", "/")).casefold()
+        if any(c in bn for c in _GLOB_CHARS):                     # `$?` is a number; `*$x`: the variable may be empty; `{a,b/*}`
+            bn = _VARIABLE.sub("*", _NUMBERS.sub("0", bn)).translate({123: None, 125: None})
+        if any(c in bn for c in _GLOB_CHARS) and any(fnmatch.fnmatchcase(n, bn) for n in PROTECTED_NAMES) and in_reach():
+            return (f"{tok} (the wildcard may reach an instruction file such as AGENTS.md; "
+                    "name the files, or list them with list_dir or glob)")
+        hit = self._glob_into_protected(tok) if "/" in tok or "\\" in tok else None
+        return f"{tok} (wildcard resolving into {hit})" if hit else None
+
+    def _resolves_into(self, tok: str) -> str | None:
+        """Every token, bare names too: `cat link` where link -> ../harness"""
+        if _DRIVE_ONLY.match(tok):
+            return None
+        try:
+            return self._is_protected(P.resolve(tok, self.workspace))
+        except (OSError, ValueError):
+            return None
+
+    def _removes_from_above(self, cmd: str) -> str | None:
+        """`rm -rf ~/.vaultone`: a folder that holds a protected path, deleted, emptied or moved away whole. Read as shell words, so quotes,
+        braces, `x=..; rm $x` and stars are followed; `find .. -delete` and `.. | xargs rm` count for every folder they start from."""
+        bases = [self.workspace]
+        for pipeline in shelltext.commands(cmd):
+            fed: list[str] = []                                   # what the commands before this one in the pipeline named
+            for words in pipeline:
+                at = next((i for i, w in enumerate(words) if w not in _WRAPPERS and not _ASSIGNED.match(w)), len(words))
+                name, args = words[at].rpartition("/")[2] if at < len(words) else "", words[at + 1:]
+                if name in ("cd", "pushd"):
+                    bases = (bases + [r for a in args[:2] or ["~"] for b in bases for r in self._meant(a, b)])[:32]
+                named = [a for a in args if not a.startswith("-")]
+                searched = name == "find" and self._find_removes(words)
+                if name in _REMOVERS:
+                    targets = named[:-1] if name == "mv" and len(named) > 1 and not _INTO.search(" ".join(args)) else named
+                elif searched:
+                    targets = [a for a in args[:_first_test(args)] if not a.startswith("-")] or ["."]
+                elif name == "xargs" and _CHANGES.search(" ".join(args)):
+                    targets = named + fed
+                else:
+                    targets = []
+                fed += named if name != "find" or self._find_filter_hits(words) else []
+                for t in targets:
+                    hit = self._holds_protected(t, bases)
+                    if hit:
+                        return hit
+        for part in _REMOVES.findall(cmd):                        # the same words in other languages: `shutil.rmtree('..')`
+            for tok in {t for t in _TOKEN_SPLIT.split(part) if t.strip("/") and not t.startswith("-")}:
+                hit = self._holds_protected(tok, bases)
                 if hit:
                     return hit
         return None
 
-    def _wildcard_hits(self, cmd: str) -> bool:
+    def _meant(self, path: str, base: str) -> list[str]:
+        """The folders a `cd` argument can lead to."""
+        try:
+            r = P.resolve(os.path.expandvars(_shell_path(path)), base)
+            return sorted(glob.glob(r))[:8] if any(c in r for c in _GLOB_CHARS) else [r]
+        except (OSError, ValueError):
+            return []
+
+    def _holds_protected(self, tok: str, bases: list[str]) -> str | None:
+        """The protected path that lies in (or is) what this word names."""
+        t = os.path.expandvars(_shell_path(tok))
+        for b in bases:
+            try:
+                r = P.key(P.resolve(t, b)).rstrip("/").split("/")
+            except (OSError, ValueError):
+                continue
+            for prot in self._protected:
+                ks = P.key(prot).split("/")
+                if len(r) <= len(ks) and all(k == p or any(c in p for c in _GLOB_CHARS) and fnmatch.fnmatchcase(k, p) and not (k.startswith(".") and p[0] in "*?")
+                                             for k, p in zip(ks, r)):
+                    return prot
+        return None
+
+    def _find_removes(self, words: list[str]) -> bool:
+        run = next((i for i, w in enumerate(words) if w in ("-exec", "-execdir", "-ok", "-okdir")), None)
+        return ("-delete" in words or run is not None and bool(_CHANGES.search(" ".join(words[run + 1:])))) and self._find_filter_hits(words)
+
+    def _find_filter_hits(self, words: list[str]) -> bool:
+        """`find / -name '*.pyc' -delete` leaves a protected folder alone when nothing in it has such a name."""
+        names = [words[i + 1].casefold() for i, w in enumerate(words[:-1]) if w in ("-name", "-iname")]
+        if not names or any(w in ("-o", "-or", "!", "-not", ",") for w in words):
+            return True
+        seen = 0
+        for prot in self._protected:
+            here = [os.path.basename(prot)]
+            for _, dirs, files in os.walk(prot, onerror=_unreadable) if os.path.isdir(prot) else ():
+                dirs[:] = [d for d in dirs if d != "__pycache__"]
+                here += dirs + files
+                seen += len(dirs) + len(files)
+                if seen > WILDCARD_SCAN:
+                    return True
+            if any(all(fnmatch.fnmatchcase(h.casefold(), n) for n in names) for h in here):
+                return True
+        return False
+
+    def _could_reach(self, prot: str, base: str, cmd: str, tokens: list[str], comps: set[str]) -> bool:
+        """Whether a command that holds the name of a protected path (`memory`, `harness`) can mean that path. "fix memory leak" cannot:
+        to get there the shell has to stand in the folder above it, or the command has to name that folder. Anything that leaves open
+        where the shell stands (`..`, `~`, a variable, a `cd` to a relative place) counts as yes."""
+        above = os.path.dirname(prot.rstrip("\\/"))
+        if os.path.basename(above).casefold() in comps or P.is_within(self.workspace, above) and P.key(self.workspace) == P.key(above):
+            return True
+        if _UPWARD.search(cmd) or any(base in _components(t) and _UNKNOWN.search(t) for t in tokens):
+            return True
+        moves = _MOVE.findall(cmd)
+        if len(moves) != len(_MOVES.findall(cmd)) or len(_MOVES.findall(re.sub(r"[\"'\\]", "", cmd))) > len(moves):      # `c\d`, `c''d`
+            return True
+        bases = [self.workspace]
+        for m in moves:
+            to = _shell_path(m.strip("\"'"))
+            if not os.path.isabs(to) or _UNKNOWN.search(to) or any(c in m for c in _GLOB_CHARS + "\\{"):
+                return True
+            bases.append(P.resolve(to, self.workspace))
+        walks = _WALKS.search(cmd)                                # `find / -name memory`: from any folder further up
+        for r in bases + [P.resolve(_shell_path(t), b) for t in set(tokens) if "\0" not in t for b in bases]:
+            if P.is_within(r, prot) or P.key(r) == P.key(above) or walks and P.is_within(prot, r):
+                return True
+        return False
+
+    def _wildcard_hits(self, cmd: str, expands: set[str]) -> bool:
         """Whether a wildcard in this command that could match a protected name has such a file within reach: `ls kit/*` is harmless
         where there is no AGENTS.md. Searched, at any depth (find, grep -r, ** go down): the workspace and every folder the command
-        names or changes to. What can't be known (a variable, a substitution, `cd -`, too many files) counts as a hit."""
-        moves = _MOVE.findall(cmd)
-        if _UNKNOWN.search(cmd) or len(moves) != len(_MOVES.findall(cmd)):
+        names or changes to. What can't be known (some variables, a substitution, `cd -`, too many files) counts as a hit."""
+        moves, more = _MOVE.findall(cmd), shelltext.places(cmd)
+        if more is None or any("$" in m for m in moves) or len(moves) != len(_MOVES.findall(cmd)):
             return True
         bases = [self.workspace]
         for m in moves:                                       # each `cd` may start from any folder reached before it
@@ -331,21 +469,28 @@ class Gate:
             if len(bases) > 32:
                 return True
         roots = set(bases)
-        for tok in {t.strip() for t in _TOKEN_SPLIT.split(cmd)}:
-            t = _shell_path(tok)
-            if any(c in t for c in _GLOB_CHARS):              # the folder before the first wildcard
-                t = re.split(r"[*?\[]", t, maxsplit=1)[0].rpartition("/")[0] or ("/" if t.startswith("/") else "")
-            if _DRIVE_ONLY.match(t):
-                t += "/"
-            if P.IS_WINDOWS and t.startswith("/") and not t.startswith("/dev/"):
+        for tok in {t.strip() for t in _TOKEN_SPLIT.split(cmd)}.union(more):
+            if any(c in tok for c in _GLOB_CHARS) and tok not in expands:
+                continue                                      # a pattern in quotes, `[A-Z]+/`, names no folder
+            if P.IS_WINDOWS and tok.startswith("/") and _folder_of(tok).startswith("/") and not tok.startswith("/dev/"):
                 return True                                   # /tmp and the like: only the shell knows where that is
-            for b in bases if t else ():
-                try:
-                    r = P.resolve(t, b)
-                except (OSError, ValueError):
-                    continue
-                if os.path.isdir(r):
-                    roots.add(r)
+            roots.update(self._folders(_folder_of(tok), bases))
+        return self._instructions_below(roots)
+
+    @staticmethod
+    def _folders(path: str, bases: list[str]) -> list[str]:
+        found = []
+        for b in bases if path else ():
+            try:
+                r = P.resolve(path, b)
+            except (OSError, ValueError):
+                continue
+            if os.path.isdir(r):
+                found.append(r)
+        return found
+
+    @staticmethod
+    def _instructions_below(roots: set[str]) -> bool:
         seen = 0
         for root in roots:
             if any(r != root and P.is_within(root, r) for r in roots):

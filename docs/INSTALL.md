@@ -1,7 +1,7 @@
 # Installing VaultOne
 
-Python 3.12+ is the only requirement for pip; the one-line installers and a
-checkout also need git. Every path is safe to run again.
+The one-line installers need nothing first. pip needs Python 3.12+, a checkout
+also git. Every path is safe to run again and keeps your settings.
 
 ## pip, pipx or uv
 
@@ -26,11 +26,15 @@ curl -fsSL https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/insta
 irm https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/install.ps1 | iex
 ```
 
-Both clone into `~/.local/share/vaultone` (`%LOCALAPPDATA%\vaultone` on Windows;
-set `VAULTONE_DIR` for another folder), make a private `.venv` there and run the
-setup questions. Running it again updates that folder. Start it from there with
-`./run.sh` (Windows: `run.cmd`). With no terminal to ask in (CI, a container),
-the Linux/macOS one takes the setup defaults and downloads no model.
+Both get [uv](https://docs.astral.sh/uv/) if it is missing, which brings its own
+Python, install `vaultone` as a command and ask the three setup questions.
+Update with `uv tool upgrade vaultone`, remove with `uv tool uninstall vaultone`;
+your own files stay in `~/.vaultone`. With no terminal to ask in (CI, a
+container) they take the defaults and download no model.
+
+For a git clone you can change, set `VAULTONE_DIR` to its folder first: the
+installer clones there, makes a private `.venv` and is started with `./run.sh`
+(Windows: `run.cmd`). An older install of that kind is updated in place.
 
 ## From a checkout
 
@@ -47,8 +51,10 @@ vaultone --home demo-home init          # rules, templates, settings (separate h
 vaultone permissions                     # what the gate enforces
 vaultone setup                           # model, permissions, your context
 vaultone doctor                         # one-line fix for anything missing
+vaultone bring                          # use what your other AI tools already have
+vaultone media setup                    # pictures, video and music for this computer
 ```
 
 `vaultone` and `harness` are the same command. Media generation
-(images, video, music, 3D) is optional and separate: see
+(images, video, music, 3D) is optional; the details are in
 [SETUP-MEDIA.md](SETUP-MEDIA.md).

@@ -106,8 +106,14 @@ function askCard(a) {
   card.appendChild(timer);
   const btns = el("div", "btns");
   const yes = el("button", "approve", "Approve"), no = el("button", "deny", "Deny");
+  const words = el("input", "instead");
+  words.placeholder = "Or say what you want instead";
+  words.setAttribute("aria-label", "Say what you want instead");
+  words.maxLength = 600;
+  words.oninput = () => { no.textContent = words.value.trim() ? "No, do this" : "Deny"; yes.disabled = !!words.value.trim(); };
+  words.onkeydown = (e) => { if (e.key === "Enter" && words.value.trim()) answer(false); };
   btns.append(yes, no);
-  card.appendChild(btns);
+  card.append(words, btns);
   const st = { el: card, left: a.expires_in, timer: null };
   const tick = () => {
     timer.textContent = st.left > 0 ? `expires in ${Math.floor(st.left / 60)}:${String(st.left % 60).padStart(2, "0")} (then denied)` : "expired: denied";
@@ -117,7 +123,7 @@ function askCard(a) {
   st.timer = setInterval(tick, 1000);
   const answer = async (ok) => {
     yes.disabled = no.disabled = true;
-    try { await api("POST", "/api/approvals/" + a.id, { approve: ok }); }
+    try { await api("POST", "/api/approvals/" + a.id, { approve: ok, words: ok ? "" : words.value.trim() }); }
     catch (e) { notice(e.message); yes.disabled = no.disabled = false; }
   };
   yes.onclick = () => answer(true);
@@ -131,7 +137,7 @@ function resolveAsk(d) {
   if (!st) return;
   clearInterval(st.timer);
   st.el.classList.add("done");
-  st.el.querySelector(".timer").textContent = d.how === "approved" ? "approved" : d.how === "expired" ? "expired: denied" : "denied";
+  st.el.querySelector(".timer").textContent = d.how === "approved" ? "approved" : d.how === "expired" ? "expired: denied" : d.words ? "you said: " + d.words : "denied";
 }
 
 function onEvent(e) {

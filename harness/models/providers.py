@@ -408,6 +408,7 @@ class LlamaCppProvider(OpenAIProvider):
         """Run a call with the GPU to itself. One that times out is the worst kind of slow: give the model room, and
         try once more unless part of the answer is already out."""
         self._media("after_render")
+        self._start()
         try:
             return call()
         except ModelError as e:
@@ -461,7 +462,14 @@ class LlamaCppProvider(OpenAIProvider):
         except (httpx.HTTPError, ValueError, KeyError, AttributeError):
             return []
 
+    def _start(self) -> None:
+        """The server that setup made is started when it is needed; one the person runs is left alone."""
+        if httpx.URL(self.cfg.base_url).host == "127.0.0.1":
+            from .. import engine
+            engine.ensure(self.cfg.base_url)
+
     def activate(self):
+        self._start()
         loaded = self.loaded()
         for name in loaded:
             if name != self.cfg.model:

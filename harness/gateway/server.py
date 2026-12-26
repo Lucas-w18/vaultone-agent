@@ -416,7 +416,7 @@ ROUTES: dict[tuple[str, str], _Endpoint] = {
     ("POST", "/api/sessions/<id>/mode"): _Handler._mode,
     ("POST", "/api/sessions/<id>/model"): _Handler._model,
     ("POST", "/api/sessions/<id>/delete"): lambda r, sid: r.gw.delete_session(sid),
-    ("POST", "/api/approvals/<id>"): lambda r, aid: r.gw.resolve(aid, r.data.get("approve") is True),
+    ("POST", "/api/approvals/<id>"): lambda r, aid: r.gw.resolve(aid, r.data.get("approve") is True, str(r.data.get("words") or "")),
 }
 
 _EXACT = {key: handle for key, handle in ROUTES.items() if "<" not in key[1]}

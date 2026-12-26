@@ -50,3 +50,39 @@ def test_ps1_piped_keeps_the_window_open(piped):
                        cwd=cwd, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
     assert (dest / "ran.txt").exists(), p.stderr
     assert "still open" in p.stdout
+
+
+@pytest.fixture
+def newcomer(tmp_path):
+    """No clone, no settings; `uv` and `vaultone` only write down how they were called."""
+    tools, home = tmp_path / "bin", tmp_path / "user"
+    tools.mkdir()
+    home.mkdir()
+    for n in ("uv", "vaultone"):
+        (tools / n).write_text(f'#!/bin/sh\necho {n} "$@" >> "$CALLS"\n', newline="\n")
+        (tools / n).chmod(0o755)
+        (tools / f"{n}.cmd").write_text(f"@echo {n} %*>> \"%CALLS%\"\r\n")
+    env = {k: v for k, v in os.environ.items() if k not in ("VAULTONE_DIR", "VAULTONE_REPO", "VAULTONE_PACKAGE")}
+    env |= {"PATH": str(tools) + os.pathsep + os.environ["PATH"], "CALLS": (tmp_path / "calls.txt").as_posix(), "HOME": home.as_posix(), "LOCALAPPDATA": str(home), "VAULTONE_HOME": (home / "vo").as_posix()}
+    return env, home, tmp_path / "calls.txt"
+
+
+@pytest.mark.parametrize("shell", ["sh", "ps1"])
+def test_a_newcomer_needs_no_git_and_no_python_and_keeps_settings_later(newcomer, shell):
+    env, home, calls = newcomer
+    if shell == "sh":
+        if not SH or not os.path.exists(SH) or os.name == "nt":
+            pytest.skip("Git Bash would find this PC's own uv first")
+        run = lambda: subprocess.run([SH], input=(ROOT / "install.sh").read_bytes().replace(b"\r\n", b"\n"), env=env, capture_output=True, timeout=60, start_new_session=True)  # noqa: E731
+    else:
+        if os.name != "nt":
+            pytest.skip("Windows installer")
+        run = lambda: subprocess.run(["powershell", "-NoProfile", "-Command", f"Set-Variable HOME '{home}' -Force; Get-Content '{ROOT / 'install.ps1'}' -Raw | Invoke-Expression"], env=env,  # noqa: E731
+                                     capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+    p = run()
+    said = calls.read_text().splitlines()
+    assert p.returncode == 0 and said[0].startswith("uv tool install") and said[0].endswith("vaultone") and said[-1] == "vaultone setup --yes", p.stderr
+    (home / "vo").mkdir()
+    (home / "vo" / "models.yaml").write_text("mine")
+    calls.unlink()
+    assert b"settings are kept" in run().stdout and "vaultone setup" not in calls.read_text()

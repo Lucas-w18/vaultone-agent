@@ -34,7 +34,7 @@ from ..loop import MODES
 from ..models.types import ToolCall
 from ..scheduler import DAY
 from ..sessions import Session
-from ..tools import Dispatcher, ToolResult
+from ..tools import Dispatcher, No, ToolResult
 from . import agent_editor, dashboard, studio, terminal
 
 APPROVAL_TIMEOUT = 300.0
@@ -87,6 +87,7 @@ class Pending:
     action: dict = field(default_factory=dict)     # exactly what will run if approved
     event: threading.Event = field(default_factory=threading.Event)
     approved: bool = False
+    words: str = ""                                # with a no: what the person wants instead
 
 
 class Live:
@@ -477,7 +478,7 @@ class Gateway:
         from ..checkpoints import Checkpoints
         return Checkpoints(live.dispatcher.workspace, self._proj(live.session.model).home)
 
-    def _approve(self, live: Live, call: ToolCall, reason: str) -> bool:
+    def _approve(self, live: Live, call: ToolCall, reason: str) -> bool | No:
         if live.auto:
             from ..app import auto_approver
             a = self._agent(live.session.model)
@@ -492,7 +493,7 @@ class Gateway:
                              f"{int(self.approval_timeout // 60)} min)."), daemon=True).start()
         return self._ask(live, call, reason)
 
-    def _ask(self, live: Live, call: ToolCall, reason: str) -> bool:
+    def _ask(self, live: Live, call: ToolCall, reason: str) -> bool | No:
         p = Pending(secrets.token_hex(8), live.session.id, time.monotonic() + self.approval_timeout,
                     {"tool": call.name, "arguments": call.arguments, "reason": reason})
         with self._lock:
@@ -503,17 +504,17 @@ class Gateway:
             self._pending.pop(p.id, None)
             ok = answered and p.approved
         how = "approved" if ok else ("denied" if answered else "expired")
-        live.emit("ask_resolved", {"id": p.id, "approved": ok, "how": how})
-        return ok
+        live.emit("ask_resolved", {"id": p.id, "approved": ok, "how": how, **({"words": p.words} if p.words and not ok else {})})
+        return ok or No(p.words)
 
-    def resolve(self, aid: str, approve: bool) -> dict:
+    def resolve(self, aid: str, approve: bool, words: str = "") -> dict:
         with self._lock:
             p = self._pending.get(aid)
             if p is None:
                 raise GatewayError("no such pending approval (already answered or expired)", 404)
             if time.monotonic() >= p.expires:
                 raise GatewayError("approval expired (counted as deny)", 410)
-            p.approved = bool(approve)
+            p.approved, p.words = bool(approve), No(words).words
             p.event.set()
         return {"ok": True}
 

@@ -7,7 +7,7 @@ import pytest
 
 
 @pytest.mark.parametrize("swap_fails", [False, True])
-def test_export_omits_internal_files_even_on_failure(tmp_path, swap_fails):
+def test_export_omits_internal_files_even_on_failure(tmp_path, monkeypatch, swap_fails):
     script = Path(__file__).resolve().parents[1] / "scripts" / "release.py"
     if not script.exists():
         pytest.skip("release tooling is omitted from the public snapshot")
@@ -27,6 +27,9 @@ def test_export_omits_internal_files_even_on_failure(tmp_path, swap_fails):
     git = ["git", "-C", str(source), "-c", "user.name=fixture", "-c", "user.email=test@example.com"]
     subprocess.run([*git, "add", "-A"], check=True)
     subprocess.run([*git, "commit", "-qm", "fixture"], check=True)
+    here = str(script.parents[1])
+    assert release.makers_missing(here) == [] and "film" in release.makers_missing(str(source))      # every creation tool is there, or no release
+    monkeypatch.setattr(release, "makers_missing", lambda out: [])
     release.ROOT = str(source)
     release.SWAPS = {"README.md": [("missing" if swap_fails else "fixture", "public")]}
     assert release.main(str(out)) == int(swap_fails)

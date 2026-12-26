@@ -4,7 +4,11 @@ The agent harness works without any of this. Follow these steps if you want
 `generate_image`, `generate_video` and the ad studio (`make_ad`, the Studio
 form in the phone app).
 
-**What you need:** Windows 10/11, an NVIDIA GPU with 16 GB of VRAM (tested on
+**The easy way:** `vaultone media setup`. It looks at your graphics card, memory and disk, shows the best piece for each kind of thing
+(pictures, video, films, music), and gets them and ComfyUI on one yes; a download that breaks off goes on where it was. The rest of
+this page is for doing it by hand, and for the ad studio's voices.
+
+**What you need for everything:** Windows 10/11, an NVIDIA GPU with 16 GB of VRAM (tested on
 an RTX 5070 Ti), 64 GB of RAM, and about 200 GB of disk for every model
 (30 GB is enough for images plus simple video; a good ad setup is about 120 GB). Linux should work for
 images and video but the ad voice setup below is Windows-only so far.

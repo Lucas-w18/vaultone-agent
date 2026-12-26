@@ -1,5 +1,6 @@
 import os
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -257,12 +258,12 @@ def test_a_changed_rule_holds_at_once_even_within_one_timestamp(tmp_path):
 # ── wildcards: refused where they reach a protected file, not because they could ─────────────────────────────────────
 HARMLESS = ["python -c \"from sympy import *; x = 3*x**2\"", "python - <<'PY'\nfrom os import *\nprint(2 * 3)\nPY", "python -c 'print(latex(3*x, mul_symbol=r\"\\,\"))'",
             "ls kit/*", "find kit -name '*.md'", "grep -ri todo --include='*.md' kit", "head -c 60 kit/*.txt; echo $?", "cd kit && ls *",
-            "python -c \"import re; print(re.findall('.*?', 'x'))\"", "rm -f kit/_qa/*", "ls kit/* 2>/dev/null"]
+            "python -c \"import re; print(re.findall('.*?', 'x'))\"", "rm -f kit/_qa/*", "ls kit/* 2>/dev/null", "ls kit/*; echo \"exit=$?\"", "for f in kit/*; do echo \"$f\"; done", "d=kit; ls kit/* > $d/list"]
 REACHING = ["bash -c 'rm sub/deep/*'", "echo \"$(rm sub/deep/*)\"", "python -c \"import os; os.system('rm sub/deep/*')\"", "echo 'x' ; rm sub/deep/*", "echo it's; rm sub/deep/*",
             "python -c \"import glob; [open(f,'w') for f in glob.glob('sub/deep/*')]\"", "cat <<EOF\n$(rm sub/deep/*)\nEOF", "git checkout -- '*.md'", "eval 'rm sub/deep/*'",
             "rm sub/*", "rm sub/deep/*", "find . -name '*.md' -delete", "cd sub && rm *", "cd sub; cd deep; rm *.md", "find ../other -name '*.md' -delete",
             "rm ../other/*", "cd ../other && rm *", "git -C ../other checkout -- '*'", "cd $X && rm *", "rm \"$HOME\"/x/*", "cd - && rm *", "popd; rm *",
-            "rm `pwd`/*", "sed -i s/a/b/ s*/deep/*.md", "rm ~/../*/*.md"]
+            "rm `pwd`/*", "for f in ../other/*; do rm $f; done", "for f in *.md; do rm ../other/$f; done", "x='../other/*'; rm $x", "y=../other; rm $y/*", "y=../oth; rm \"$y\"er/*", "sed -i s/a/b/ s*/deep/*.md", "rm ~/../*/*.md"]
 
 
 @pytest.fixture
@@ -302,3 +303,118 @@ def test_a_wildcard_over_too_many_files_is_never(folders, monkeypatch):
     from delegation import gate
     monkeypatch.setattr(gate, "WILDCARD_SCAN", 2)
     assert folders[1].check("bash", {"command": "ls kit/*"}) == "never"
+
+
+# ── here-documents and quotes: read the way sh reads them (12-24: the gate used to drop whatever stood behind `<<'EOF'`) ───
+_RM = "rm sub/deep/*"
+HIDDEN = [f"cat <<'EOF'; {_RM}\nhi\nEOF", f"cat <<<'EOF'\n{_RM}\nEOF", f"# <<'EOF'\n{_RM}\nEOF", f"cat <<'E'OF\nx\nEOF\n{_RM}\nE", f"cat <<'EOF' \\\n; {_RM}\nEOF",
+          f"# it's\n{_RM}\n# it's", f"echo \\'; {_RM}; echo \\'", f"cat <<X\n<<'EOF'\nX\n{_RM}\nEOF", f"((1<<EOF))\n{_RM}\nEOF", f"cat <<X\nfoo\\\nX\n'\nX\n{_RM}\n#'",
+          f"cat <<'EOF'\nEOF\n{_RM}\nEOF", f"cat <<-'EOF'\n\tEOF\n{_RM}\nEOF", f"cat <<'A' <<'B'\n{_RM}\nA\nB\n{_RM}", f"echo a\\\n#'\n{_RM}\n#'",
+          f"echo \"${{x#\\'}}\"; {_RM}; echo \"'\"", f"{_RM}${{x}}", f"{_RM}$x", f"{_RM}\\\n", f"cat <<'EOF'\nhi\nEOF\n{_RM}\\\n", "rm sub/deep/AG*\\\n.md", f"{_RM}${{x#y}}", f"{_RM}$(true)"]
+RUN = [f"sh <<'EOF'\n{_RM}\nEOF", f"cat <<'EOF' | sh\n{_RM}\nEOF", f"{{ cat <<'EOF'\n{_RM}\nEOF\n}} | sh", f"cat > x <<'EOF'\n{_RM}\nEOF\nsh x", f". /dev/stdin <<'EOF'\n{_RM}\nEOF",
+       f"$SHELL <<'EOF'\n{_RM}\nEOF", f"cat <<'EOF' > >(sh)\n{_RM}\nEOF", f"python3 - <<'EOF'\nimport os\nos.system('{_RM}')\nEOF", f"python3 - <<'EOF' | sh\nprint('{_RM}')\nEOF",
+       f"cat > x <<'EOF' &\\. ./x\n{_RM}\nEOF", "cat > x.py <<'EOF'\nimport glob\nfor f in glob.glob('sub/deep/*'): open(f, 'w')\nEOF\npython3 x.py", "perl -e 'unlink <sub/deep/*>'", "cat > AGENTS.md <<'EOF'\nx\nEOF"]
+SAVED = ["cat > a.c <<'EOF'\n/* find the system's sh, or git */ int *p;\nEOF", "cat <<'EOF' > run.sh\nfor f in *.txt; do echo $f; done\nEOF\nchmod +x other",
+         "cat > s.py <<'EOF'\n# find the best system\nfrom math import *\nx = 'a'.find('a') * 2\nEOF\npython3 s.py", "python3 - <<'EOF'\ns = 'cmd'; print(s.find('c') * 2)\nEOF",
+         "cd kit && cat >> notes.txt <<'EOF'\n* one $thing\n* two `things`\nEOF"]
+
+
+@pytest.mark.parametrize("cmd", HIDDEN + RUN)
+def test_a_here_document_hides_no_wildcard_the_shell_expands(folders, cmd):
+    ws, g = folders
+    (ws / "sub/deep").mkdir(parents=True)
+    (ws / "sub/deep/AGENTS.md").write_text("rules")
+    assert g.check("bash", {"command": cmd}) == "never"
+
+
+@pytest.mark.parametrize("cmd", SAVED)
+def test_stars_in_a_file_being_saved_are_text(folders, cmd):
+    ws, g = folders
+    (ws / "sub/deep").mkdir(parents=True)
+    (ws / "sub/deep/AGENTS.md").write_text("rules")
+    assert g.check("bash", {"command": cmd}) == "do", g.decide("bash", {"command": cmd}).reason
+
+
+def test_a_folder_that_vanishes_during_the_search_is_empty(folders, monkeypatch):
+    from delegation import gate
+    walk = os.walk
+
+    def flaky(root, onerror=None, **kw):
+        onerror(FileNotFoundError(2, "gone"))
+        return walk(root, onerror=onerror, **kw)
+    monkeypatch.setattr(gate.os, "walk", flaky)
+    assert folders[1].check("bash", {"command": "ls kit/*"}) == "do"
+
+
+def test_a_pattern_in_quotes_names_no_folder(folders):
+    assert folders[1].check("bash", {"command": "cat kit/* | grep -oP '(?<=\\[)[A-Z]+(?=\\])'"}) == "do"
+
+
+# ── a protected folder's name in ordinary text (12-24: `git commit -m "fix memory leak"` was Never, whatever the rules) ───
+@pytest.fixture
+def home(tmp_path):
+    top, ws, rules = tmp_path / "top", tmp_path / "app", tmp_path / "D.md"
+    for d in (top / "own/memory", top / "own/checkpoints", ws / "memory", ws / "src"):
+        d.mkdir(parents=True)
+    rules.write_text("## Do\n- *: *\n")
+    return top, Gate(rules_path=str(rules), workspace=str(ws), everyday=(str(top / "own/memory"), str(top / "own/checkpoints")))
+
+
+@pytest.mark.parametrize("cmd", ["git commit -m 'fix memory leak'", "ls checkpoints/", "pytest tests/memory", "echo x > memory/notes.txt", "python -c \"ops = 1; memory = 2\"",
+                                 "cd {ws} && cat memory/a", "rm -rf build memory/old"])
+def test_the_name_of_a_protected_folder_is_an_ordinary_word(home, cmd):
+    top, g = home
+    cmd = cmd.replace("{ws}", (top.parent / "app").as_posix())
+    assert g.check("bash", {"command": cmd}) == "do", g.decide("bash", {"command": cmd}).reason
+
+
+@pytest.mark.parametrize("cmd", ["echo x > {top}/own/memory/a", "cd {top}/own && rm -r memory", "cd {top} && rm -r own/memory", "cd {top}; cd own; rm -r memory", "cd ../top/own; rm -r memory",
+                                 "cd $H && rm -r memory", "rm -r $H/memory", "H={top}/own; cd \"$H\"; rm -r memory", "find / -name memory -exec rm -r {{}} +", "find {top} -path '*memory*' -delete",
+                                 "python -c \"import os; os.chdir('{top}/own'); open('memory/a', 'w')\"", "ln -s . n; rm -r n/memory", "cd {top}/ho\\me && rm -r memory", "cd - && rm -r memory",
+                                 "rm -rf {top}", "rm -rf {top}/own", "mv {top}/own /tmp/x", "cd {top} && rm -rf own", "cat ~/x/memory/a", "env -C {top}/own rm -r memory"])
+def test_every_way_into_a_protected_folder_is_never(home, cmd):
+    top, g = home
+    assert g.check("bash", {"command": cmd.format(top=top.as_posix())}) == "never"
+
+
+# ── the review of 12-25: places where the reader and a shell read a command differently, each one run for real in bash ─────
+R = "rm sub/deep/*"
+
+
+@pytest.mark.parametrize("cmd", [
+    f"echo \\ #'\n' ; {R} #'", f"echo \\;#'\n' ; {R} #'",                              # an escaped blank starts no comment
+    f"cat > x.txt <<'EOF'\r\nhi\nEOF\r\n{R}\nEOF\n", f"cat > x.txt <<'EOF'\u00a0\nhi\nEOF\u00a0\n{R}\nEOF\n",     # part of the end word
+    f'echo "$(case a in a) echo "" ; {R} ;; esac)"', f"cat <\\\n<E\n'\nE\n{R} #'", f'echo "$\\\n(echo "" ; {R} )"',
+    f"a[1<<E ]=0\n{R}\nE\n", f"declare -A a; a[ #'\n' ]=1 ; {R} #'", f"[[ a == @( #'\n'|a) ]] ; {R} #'", f"[[ a =~ (#'\n'|a) ]] ; {R} #'",
+    f"a=(b)#'\n' ; {R} #'", f"trap '{R}' EXIT", f"x=1 trap '{R}' EXIT", f"alias zz='{R}'\nzz", f"make -f - <<'E'\nall:\n\t{R}\nE", f"flock x -c '{R}'",
+    "a=('sub/deep/*'); rm ${a[0]}", "x='sub/deep/''*'; rm $x", "x=sub/deep/'*'; rm $x", "perl -e '$p=\"sub/deep/*\"; unlink <${p}>'"])
+def test_the_reader_agrees_with_the_shell(folders, cmd):
+    ws, g = folders
+    (ws / "sub/deep").mkdir(parents=True)
+    (ws / "sub/deep/AGENTS.md").write_text("rules")
+    assert g.check("bash", {"command": cmd}) == "never"
+
+
+@pytest.mark.parametrize("cmd", [
+    "rm -rf {top}/ow*", "cd {top}; rm -rf ow*", "rm -rf {top}/{{own,x}}", "rm -rf {top}/o'w'n", "x={top}/own; rm -rf $x", "x={top}; rm -rf ${{x}}/own",
+    "for d in {top}/own; do rm -rf $d; done", "rm -rf 'a;b' {top}/own", "rm -rf 2>&1 {top}/own", "rm -rf \\\n{top}/own", "r\\m -rf {top}/own", "sudo rm -rf {top}/own",
+    "find {top}/own -delete", "find {top} -type f -exec rm {{}} +", "find {top} -type f | xargs rm -f", "echo {top}/own | xargs rm -rf", "grep -rl x {top} | xargs sed -i s/x/y/",
+    "sh -c 'rm -rf {top}/own'", "mv {top}/own x", "mv -t x {top}/own", "c\\d {top}/o''wn && rm -rf memory", "cd {top}/own; rm -rf *"])
+def test_a_folder_above_a_protected_one_is_not_removed(home, cmd):
+    top, g = home
+    assert g.check("bash", {"command": cmd.format(top=top.as_posix())}) == "never"
+
+
+@pytest.mark.parametrize("cmd", ["mv notes.txt {top}/", "find {top} -name '*.pyc' -delete", "find {top} -type f -exec grep x {{}} +", "find {top} -type f | xargs grep x", "rm -rf build; ls {top}",
+                                 "find . -name '*.o' -delete", "grep -nE 'make: \\*\\*\\*' a.log", "x=build; rm -rf $x", "rm -rf build/*"])
+def test_reading_above_and_removing_elsewhere_are_fine(home, cmd):
+    top, g = home
+    cmd = cmd.format(top=top.as_posix())
+    assert g.check("bash", {"command": cmd}) == "do", g.decide("bash", {"command": cmd}).reason
+
+
+def test_a_very_long_command_is_judged_quickly(home):
+    cmd = "(\n" + "echo a[1] # note 'x\n" * 8000 + ")\n" + "cat > a.txt <<'E'\n" + "word * 'x\n" * 8000 + "E\n"
+    begin = time.perf_counter()
+    home[1].check("bash", {"command": cmd})
+    assert time.perf_counter() - begin < 5

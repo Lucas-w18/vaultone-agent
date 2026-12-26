@@ -1,11 +1,26 @@
 #!/usr/bin/env sh
 # One-step setup on Linux or macOS: ./install.sh   (safe to run again: it only adds what is missing)
 # Without a checkout: curl -fsSL https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/install.sh | sh
-#   clones into ~/.local/share/vaultone (or $VAULTONE_DIR) and goes on from there.
+#   needs nothing installed first: uv (astral.sh) brings its own Python, and puts `vaultone` on your PATH.
+#   With VAULTONE_DIR set (or an older clone in ~/.local/share/vaultone) it uses a git clone there instead.
 set -e
 case "$0" in
 *install.sh) ;;
 *)  DEST="${VAULTONE_DIR:-$HOME/.local/share/vaultone}"
+    if [ -z "$VAULTONE_DIR$VAULTONE_REPO" ] && [ ! -d "$DEST/.git" ]; then
+        export PATH="$HOME/.local/bin:$PATH"
+        if ! command -v uv >/dev/null 2>&1; then
+            echo "Getting uv, which brings Python along"
+            if command -v curl >/dev/null 2>&1; then curl -LsSf https://astral.sh/uv/install.sh | sh; else wget -qO- https://astral.sh/uv/install.sh | sh; fi
+        fi
+        echo "Installing VaultOne"
+        uv tool install --quiet --upgrade --python 3.12 "${VAULTONE_PACKAGE:-vaultone}" || { echo "Installing failed (the messages above say why)."; exit 1; }
+        uv tool update-shell >/dev/null 2>&1 || true
+        if [ -f "${VAULTONE_HOME:-$HOME/.vaultone}/models.yaml" ]; then echo "Your settings are kept."
+        elif (: </dev/tty) 2>/dev/null; then vaultone setup </dev/tty; else vaultone setup --yes </dev/null; fi
+        echo; echo "Open a new terminal and type: vaultone     (update later: uv tool upgrade vaultone)"
+        exit 0
+    fi
     echo "Getting VaultOne into $DEST"
     command -v git >/dev/null 2>&1 || { echo "git is not installed (Ubuntu/Debian: sudo apt install git)."; exit 1; }
     if [ -d "$DEST/.git" ]; then

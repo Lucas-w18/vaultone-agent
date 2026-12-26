@@ -1,6 +1,7 @@
 # One-step setup on Windows. Double-click install.cmd, or run: powershell -ExecutionPolicy Bypass -File install.ps1
 # Without a checkout: irm https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/install.ps1 | iex
-#   clones into %LOCALAPPDATA%\vaultone (or $env:VAULTONE_DIR) and goes on from there.
+#   needs nothing installed first: uv (astral.sh) brings its own Python, and puts `vaultone` on your PATH.
+#   With VAULTONE_DIR set (or an older clone in %LOCALAPPDATA%\vaultone) it uses a git clone there instead.
 # Safe to run again: it only adds what is missing.
 $ErrorActionPreference = "Continue"   # "Stop" would abort on any pip warning (PowerShell 5.1 treats stderr as an error)
 
@@ -10,6 +11,23 @@ function Stop-Setup($msg) { Write-Host "`n$msg" -ForegroundColor Yellow; exit 1 
 if (-not $PSScriptRoot) {      # piped into iex: `return`, because `exit` would close the user's window
     $dest = if ($env:VAULTONE_DIR) { $env:VAULTONE_DIR } else { Join-Path $env:LOCALAPPDATA "vaultone" }
     $from = if ($env:VAULTONE_REPO) { $env:VAULTONE_REPO } else { "https://github.com/Lucas-w18/vaultone-agent" }
+    if (-not $env:VAULTONE_DIR -and -not $env:VAULTONE_REPO -and -not (Test-Path (Join-Path $dest ".git"))) {
+        $env:PATH = (Join-Path $HOME ".local\bin") + ";" + $env:PATH
+        if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
+            Say "Getting uv, which brings Python along"
+            powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://astral.sh/uv/install.ps1 | iex"
+        }
+        Say "Installing VaultOne"
+        $what = if ($env:VAULTONE_PACKAGE) { $env:VAULTONE_PACKAGE } else { "vaultone" }
+        uv tool install --quiet --upgrade --python 3.12 $what
+        if ($LASTEXITCODE) { Write-Host "Installing failed (the messages above say why)." -ForegroundColor Yellow; return }
+        uv tool update-shell 2>$null | Out-Null
+        $mine = if ($env:VAULTONE_HOME) { $env:VAULTONE_HOME } else { Join-Path $HOME ".vaultone" }
+        if (Test-Path (Join-Path $mine "models.yaml")) { Write-Host "Your settings are kept." }
+        elseif ([Console]::IsInputRedirected) { vaultone setup --yes } else { vaultone setup }
+        Write-Host "`nOpen a new terminal and type: vaultone     (update later: uv tool upgrade vaultone)" -ForegroundColor Cyan
+        return
+    }
     Say "Getting VaultOne into $dest"
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
         Write-Host "git is not installed. Get it from https://git-scm.com/download/win, then run this again." -ForegroundColor Yellow

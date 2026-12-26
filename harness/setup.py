@@ -2,22 +2,26 @@
 
 setup: makes the home (like init), picks the model (a local Ollama model, any OpenAI-compatible server or API,
 or Anthropic), stores an API key in <home>/.env (the gate never lets an agent read it), sets how much the agent
-may do on its own (a permission preset), and takes the user's own context: who they are, how the agent should
-behave, and the folder it works in. Every question has a default and a flag, so `setup --yes` runs unattended.
+may do on its own (a permission preset), and asks who the user is. Three questions, each with a default; then it tries
+the model. It runs by itself at the very first start. Every answer has a flag, so `setup --yes` runs unattended.
 
 permissions: shows DELEGATION.md, applies a preset, or moves one rule (`permissions set bash "git *" do`). The
 user owns these rules: agents can never write them, the user can change them at any time.
 """
 from __future__ import annotations
 
+import getpass
 import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
+import httpx
 import yaml
 
+from . import bring, engine, pick
 from .init import init_home
 
 SECTIONS = ("Do", "Ask", "Never")
@@ -31,6 +35,7 @@ PRESETS = {
 }
 PROVIDERS = {
     "ollama": {"base_url": "http://localhost:11434", "key": None},
+    "llamacpp": {"base_url": "http://localhost:8080/v1", "key": None},
     "openai": {"base_url": "https://api.openai.com/v1", "key": "OPENAI_API_KEY"},
     "anthropic": {"base_url": "https://api.anthropic.com", "key": "ANTHROPIC_API_KEY"},
 }
@@ -152,7 +157,7 @@ def ollama_models() -> list[str]:
 def model_entry(provider: str, model: str, base_url: str | None = None, key_env: str | None = "") -> dict:
     p = PROVIDERS[provider]
     e = {"provider": provider, "model": model, "base_url": base_url or p["base_url"],
-         "api_key_env": p["key"] if key_env == "" else key_env, "context_length": 32768 if provider == "ollama"
+         "api_key_env": p["key"] if key_env == "" else key_env, "context_length": 32768 if provider in ("ollama", "llamacpp")
          else 128000, "native_tools": True, "thinking": "none", "vision": provider != "ollama",
          "max_tokens": 8192, "enabled": True}
     if provider == "anthropic":
@@ -214,12 +219,60 @@ def workspace_for(home: str) -> str | None:
 
 # ---- the wizard -------------------------------------------------------------------------------------------
 
-def _offer_pull(model: str, yes, q, say) -> None:
-    if not shutil.which("ollama"):
-        say("Ollama isn't installed: get it from https://ollama.com/download (Windows: winget install Ollama.Ollama),"
-            f" then run: ollama pull {model}")
-    elif not yes and not q(f"Download {model} now? (big models take a while) [Y/n]", "y").lower().startswith("n"):
-        subprocess.run(["ollama", "pull", model])
+PLACES = (                                       # what the first question offers: words, provider, server, key, model
+    ("On this PC: free and private, downloads a model once", "ollama", None, None, None),
+    ("OpenRouter: hundreds of models with one key (openrouter.ai/keys)", "openai", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", "openrouter/auto"),
+    ("OpenAI (platform.openai.com/api-keys)", "openai", None, None, "gpt-5"),
+    ("Anthropic (console.anthropic.com)", "anthropic", None, None, "claude-opus-5-6"),
+    ("My own server: LM Studio, llama.cpp, vLLM ...", "openai", "http://localhost:1234/v1", None, "local"),
+)
+
+
+def _ollama() -> str | None:
+    """The program, also right after its installer ran, when this window's PATH doesn't have it yet."""
+    new = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama.exe")
+    return shutil.which("ollama") or (new if os.name == "nt" and os.path.isfile(new) else None)
+
+
+def _up(start: bool = True) -> bool:
+    """Whether Ollama answers; started when it is installed and doesn't."""
+    for i in range(20):
+        try:
+            return httpx.get(PROVIDERS["ollama"]["base_url"], timeout=2).status_code == 200
+        except httpx.HTTPError:
+            exe = _ollama()
+            if not start or not exe:
+                return False
+            if i == 0:
+                subprocess.Popen([exe, "serve"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 **({"creationflags": 0x08000008} if os.name == "nt" else {"start_new_session": True}))      # no window, lives on
+            time.sleep(1)
+    return False
+
+
+def _local_model(home: str, q, yes, say) -> tuple[str, str, str]:
+    """(provider, model, address) of the model on this PC: one that is there, or the best that fits, fetched and set up on a yes."""
+    old = [("ollama", m, PROVIDERS["ollama"]["base_url"]) for m in (ollama_models() if yes or not _ollama() or _up() else [])]
+    here = [("llamacpp", n, engine.address(home)) for n in engine.names(home)] + old
+    if yes:
+        return here[0] if here else ("llamacpp", "none-yet", engine.address(home))
+    pc = pick.look()
+    say(f"\nThis PC: {pc.words()}\nLooking up the best models for it ... (public lists; nothing about your PC is sent)")
+    fit = [p for p in pick.Live().best(pc) if p.name not in engine.names(home)]
+    if not here and not fit:
+        say("No model could be found for this PC (or there is no network). A service with a key works everywhere: `vaultone setup`, then 2.")
+        return "llamacpp", "none-yet", engine.address(home)
+    n = _choose(q, say, "Which model?", [f"{p.label}: {p.words()}" for p in fit] + [f"{m}: already here" for _, m, _ in here])
+    model = here[n - len(fit)][1] if n >= len(fit) else fit[n].name
+    if n >= len(fit) and here[n - len(fit)][0] == "ollama":
+        return here[n - len(fit)]
+    try:
+        engine.install(home, "nvidia" if "nvidia" in pc.gpu.lower() else "other" if pc.vram else "", say)
+        if n < len(fit):
+            engine.add(home, fit[n], say)
+    except (OSError, httpx.HTTPError) as e:
+        say(f"The download stopped ({str(e)[:160]}). Run `vaultone setup` again: it goes on where it was.")
+    return "llamacpp", model, engine.address(home)
 
 
 def _ask_key(home: str, provider: str, base_url: str, opts: dict, yes, ask) -> str | None:
@@ -228,10 +281,37 @@ def _ask_key(home: str, provider: str, base_url: str, opts: dict, yes, ask) -> s
     if provider == "openai" and base_url.startswith(("http://localhost", "http://127.")):
         key_env = opts.get("key_env")                    # a local OpenAI-compatible server needs no key
     if key_env and not os.environ.get(key_env):
-        key = opts.get("api_key") or ("" if yes else ask(f"{key_env} (saved in {home}/.env, Enter to skip): ").strip())
+        key = opts.get("api_key") or ("" if yes else (getpass.getpass if ask is input else ask)(f"Paste your API key (hidden; only saved on this PC, in {home}/.env): ").strip())
+        os.environ.update({key_env: key} if key else {})
         if key:
             save_key(home, key_env, key)
     return key_env
+
+
+def answers(home: str) -> str:
+    """Asks the chosen model one thing. "" when it answers, else what is wrong, for a person."""
+    from .models.client import Registry
+    try:
+        reg = Registry.load(os.path.join(home, "models.yaml"))
+        for m in reg.models.values():
+            m.max_tokens = 300                              # enough to see that it lives; a small one can think in circles
+        said = reg.client().complete([{"role": "user", "content": "Reply with one word: ready"}])
+        if said.text or said.thinking or said.cut:
+            return ""
+        raise RuntimeError(said.error or "it sent an empty answer")
+    except Exception as e:                                  # whatever a server can do wrong
+        text = str(e)
+        for sign, plain in (("401", "the API key was not accepted"), ("402", "the account has no credit"), ("404", "the server doesn't know this model"), ("429", "the account is over its limit or has no credit"),
+                            ("onnect", "nothing answers at that address; is the server running?")):
+            if sign in text:
+                return f"{plain} ({text[:140]})"
+        return text[:200]
+
+
+def _choose(q, say, title: str, options: list[str], default: int = 1) -> int:
+    say(title + "\n" + "\n".join(f"  {i}  {o}" for i, o in enumerate(options, 1)))
+    a = q("Number", str(default))
+    return int(a) - 1 if a.isdigit() and 0 < int(a) <= len(options) else default - 1
 
 
 def setup(home: str, opts: dict, ask=input, say=print) -> int:
@@ -243,38 +323,42 @@ def setup(home: str, opts: dict, ask=input, say=print) -> int:
         a = ask(f"{prompt}{f' [{default}]' if default else ''}: ").strip()
         return a or default
 
-    init_home(home)
-    say(f"Home: {home}")
-    provider = opts.get("provider") or q("Model provider: ollama (local), openai (or any OpenAI-compatible API: "
-                                         "OpenRouter, LM Studio, vLLM, llama.cpp), anthropic", "ollama")
-    if provider not in PROVIDERS:
-        say(f"unknown provider {provider!r}")
+    provider, url, key, model = opts.get("provider"), None, None, None
+    if provider and provider not in PROVIDERS:
+        say(f"unknown provider {provider!r}; one of {', '.join(PROVIDERS)}")
         return 2
-    local = ollama_models() if provider == "ollama" else []
-    if provider == "ollama" and not local and not opts.get("model"):
-        say("Ollama has no models yet (or isn't running). Install it from https://ollama.com, then for example:\n"
-            "  ollama pull qwen4:35b-a3b-q4_K_M      (36 GB, best)   or   ollama pull qwen4:8b   (smaller GPUs)")
-    default_model = {"ollama": local[0] if local else "qwen4:35b-a3b-q4_K_M", "openai": "gpt-5",
-                     "anthropic": "claude-opus-5-5"}[provider]
-    if local:
-        say("Installed: " + ", ".join(local))
-    model = opts.get("model") or q("Model", default_model)
-    if provider == "ollama" and model not in local and not any(m.split(":")[0] == model for m in local):
-        _offer_pull(model, yes, q, say)
-    base_url = opts.get("base_url") or q("Server URL", PROVIDERS[provider]["base_url"])
-    key_env = _ask_key(home, provider, base_url, opts, yes, ask)
-    say(f"Model: {write_models(home, model_entry(provider, model, base_url, key_env))}")
-    level = opts.get("permissions") or q("How much may it do without asking? cautious (asks before any change), "
-                                         "balanced (edits and web reading on its own), autonomous (asks for nothing "
-                                         "outside its Never list)", "cautious")
+    init_home(home)
+    if not provider:
+        ready = next((i for i, p in enumerate(PLACES, 1) if (k := p[3] or (PROVIDERS[p[1]]["key"] if i < 5 else None)) and os.environ.get(k)), 1)
+        _, provider, url, key, model = PLACES[0 if yes else _choose(q, say, "1. Where should the AI run?", [p[0] for p in PLACES], ready)]
+        if not yes and url and "localhost" in url and (found := pick.servers()):
+            what, url, model = found[0]
+            say(f"Found {what} running here.")
+    base_url = opts.get("base_url") or (q("Server address", url) if url and "localhost" in url else url) or PROVIDERS[provider]["base_url"]
+    if provider == "ollama" and not opts.get("model"):
+        provider, model, base_url = _local_model(home, q, yes, say)
+    elif provider == "ollama":
+        model = opts["model"]
+    else:
+        model = opts.get("model") or q("Model (Enter is fine)", model or next(p[4] for p in PLACES if p[1] == provider and not p[2]))
+    key_env = _ask_key(home, provider, base_url, {**opts, "key_env": opts.get("key_env") or key}, yes, ask)
+    entry = model_entry(provider, model, base_url, key_env)
+    if provider == "llamacpp":
+        entry.update(vision=engine.sees(home, model), thinking="separate_field")
+    write_models(home, entry)
+    levels = list(PRESETS)
+    level = opts.get("permissions") or ("cautious" if yes else levels[_choose(q, say, "\n2. How much may it do without asking you?", [
+        "Careful: it asks before it changes anything", "Balanced: it may edit files in its folder and read the web",
+        "Free: it asks for nothing, except what is always forbidden"])])
     path = os.path.join(home, "DELEGATION.md")
     _write(path, preset(Path(path).read_text(encoding="utf-8"), level))
-    say(f"Permissions: {level} -> {path}  (change any time: harness permissions)")
-    done = add_context(home, opts.get("about") or q("About you, in a line or two (what you do, what you want help "
-                                                     "with); Enter to skip", ""),
-                       opts.get("style") or q("How should it work and talk? Enter to skip", ""),
-                       opts.get("folder") or q("Folder it works in (your project); Enter for its own sandbox", ""))
-    if done:
-        say("Context saved: " + ", ".join(done))
-    say("Done. Start chatting with: vaultone   (from a clone: run.cmd on Windows, ./run.sh elsewhere)")
+    add_context(home, opts.get("about") or q("\n3. What do you do, and what do you want help with? (Enter to skip)"), opts.get("style") or "", opts.get("folder") or "")
+    if not yes:
+        bring.offer(home, q, say, quiet=True)
+        if provider == "llamacpp" and not engine.running(home) and (gb := pick.taken()) > 4:
+            say(f"\nOther programs hold {gb:.0f} GB of your graphics card now (another model, a game?). Close them, or this one will be many times slower.")
+        say(f"\nTrying {model} ... (the first answer of a local model can take a minute)")
+        wrong = answers(home)
+        say("It answers. All set." if not wrong else f"Saved, but the model doesn't answer yet: {wrong}\nRun `vaultone setup` again to change it, or `vaultone doctor` for a check.")
+    say(f"\nChat:             vaultone\nIn a project:     vaultone <folder>\nOn your phone:    vaultone serve\nMake things:      vaultone media setup\nMore skills:      vaultone skills add owner/repo\nPlug in more:     vaultone bring\nChange anything:  vaultone setup, or the files in {home}")
     return 0

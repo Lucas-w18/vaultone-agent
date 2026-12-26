@@ -42,6 +42,7 @@ def search_dirs(project_root: str, home: str | None = None) -> list[tuple[str, b
     return [(os.path.join(project_root, "skills"), True),
             (os.path.join(project_root, ".agents", "skills"), False),
             (os.path.join(project_root, ".claude", "skills"), False),
+            (os.path.join(user, ".agents", "skills"), False),
             (os.path.join(user, ".claude", "skills"), False),
             (os.path.join(user, ".hermes", "skills"), False),
             (os.path.join(user, ".pi", "agent", "skills"), False),

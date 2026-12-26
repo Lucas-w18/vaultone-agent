@@ -10,9 +10,9 @@ body:
     id: expected
     attributes: {label: What you expected}
     validations: {required: true}
-  - type: input
+  - type: textarea
     id: env
-    attributes: {label: Environment, placeholder: "Windows 11 / Ubuntu 24.04, Python 3.12, Ollama 0.x, model name"}
+    attributes: {label: Report, description: "Run `vaultone report` and paste what it prints. If it doesn't start at all, name your system and graphics card."}
     validations: {required: true}
   - type: textarea
     id: rules

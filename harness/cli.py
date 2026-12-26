@@ -31,6 +31,9 @@ def models_path(arg: str | None = None, home: str | None = None) -> str:
 
 def cmd_models(args) -> int:
     from .models import Registry, smoke
+    if args.action == "best":
+        from . import pick
+        return pick.show()
     con = Console()
     reg = Registry.load(models_path(args.models, args.home))
     if args.action == "list":
@@ -367,13 +370,36 @@ def cmd_init(args) -> int:
 
 def cmd_setup(args) -> int:
     from . import setup as su
-    return su.setup(_home(args), {k: getattr(args, k) for k in ("provider", "model", "base_url", "key_env", "api_key",
-                                                               "permissions", "about", "style", "folder", "yes")})
+    try:
+        return su.setup(_home(args), {k: getattr(args, k) for k in ("provider", "model", "base_url", "key_env", "api_key",
+                                                                   "permissions", "about", "style", "folder", "yes")})
+    except (EOFError, KeyboardInterrupt):
+        print("\nStopped; run `vaultone setup` again when you like.")
+        return 1
 
 
 def cmd_permissions(args) -> int:
     from . import setup as su
     return su.permissions(_home(args), args.rest)
+
+
+def cmd_report(args) -> int:
+    from . import report
+    home = _home(args)
+    return report.show(home, models_path(args.models, home))
+
+
+def cmd_bring(args) -> int:
+    from . import bring
+    return bring.offer(_home(args), lambda text: "" if args.yes else input(text + ": ").strip())
+
+
+def cmd_skills(args) -> int:
+    from . import skill_get
+    if args.action == "add":
+        return skill_get.add(args.repo or "", args.skill, args.all)
+    from .app import Project
+    return skill_get.show(Project.at(args.home, args.workspace).skills())
 
 
 def cmd_mcp(args) -> int:
@@ -389,7 +415,7 @@ def cmd_mcp(args) -> int:
 
 def cmd_media(args) -> int:
     from . import media, media_setup
-    return media_setup.main(media.config(_home(args)), args.rest)
+    return media_setup.main(media.config(_home(args)), args.rest, home=_home(args))
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -405,8 +431,8 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("-c", "--continue", dest="last", action="store_true", help="go on with this folder's last chat")
     ap.add_argument("--step-cap", type=int, default=100, help="most model steps in one turn of the chat")
     sub = ap.add_subparsers(dest="cmd")
-    m = sub.add_parser("models", help="list or smoke-test registered models")
-    m.add_argument("action", choices=["list", "test"])
+    m = sub.add_parser("models", help="list or smoke-test registered models; `models best` finds what suits this computer")
+    m.add_argument("action", choices=["list", "test", "best"])
     m.add_argument("--only", help="test a single model (even if disabled)")
     sub.add_parser("init", help="create the private home from templates/ (never overwrites)")
     ev = sub.add_parser("eval", help="run the eval suite: real coding tasks in fresh homes, checked by hidden tests")
@@ -440,6 +466,14 @@ def _parser() -> argparse.ArgumentParser:
     for f in ("provider", "model", "base-url", "key-env", "api-key", "permissions", "about", "style", "folder"):
         st.add_argument(f"--{f}")
     st.add_argument("--yes", action="store_true", help="take every default, ask nothing")
+    sub.add_parser("report", help="something is wrong? the facts to paste into an issue, without anything private")
+    br = sub.add_parser("bring", help="plug in what you already have: connectors, agents, instructions and models of other AI tools")
+    br.add_argument("--yes", action="store_true", help="take everything it finds")
+    sk = sub.add_parser("skills", help="the skills it has; `skills add owner/repo` gets some from GitHub")
+    sk.add_argument("action", nargs="?", choices=["list", "add"], default="list")
+    sk.add_argument("repo", nargs="?", help="owner/repo, owner/repo/folder or a github.com link")
+    sk.add_argument("--skill", action="append", help="only this one (repeatable)")
+    sk.add_argument("--all", action="store_true", help="every skill in the repository")
     pm = sub.add_parser("permissions", help="show or change what agents may do: show | preset NAME | set TOOL GLOB do|ask|never")
     pm.add_argument("rest", nargs="*")
     g = sub.add_parser("serve", help="phone gateway: web UI on 127.0.0.1 + your Tailscale IP")
@@ -449,8 +483,8 @@ def _parser() -> argparse.ArgumentParser:
     g.add_argument("--allow-host", action="append", help="extra Host name to accept (e.g. a MagicDNS name)")
     g.add_argument("--show-token", action="store_true", help="print the login token and exit")
     g.add_argument("--rotate-token", action="store_true", help="replace the token (logs out every device) and exit")
-    md = sub.add_parser("media", help="image/video setup: what is installed; `media get <piece>` downloads")
-    md.add_argument("rest", nargs="*", help="get <piece> ...")
+    md = sub.add_parser("media", help="pictures, video and music: `media setup` gets the best pieces for this computer; alone it shows what is installed")
+    md.add_argument("rest", nargs="*", help="setup, or get <piece> ...")
     r = sub.add_parser("run", help="headless: do one task and exit (`run \"task\"`, `run -` reads stdin)")
     r.add_argument("task", nargs="*")
     r.add_argument("--model", help="model name from models.yaml")
@@ -476,9 +510,15 @@ def _parser() -> argparse.ArgumentParser:
     return ap
 
 
-COMMANDS = {"init": cmd_init, "setup": cmd_setup, "permissions": cmd_permissions,
+COMMANDS = {"init": cmd_init, "setup": cmd_setup, "permissions": cmd_permissions, "skills": cmd_skills, "bring": cmd_bring, "report": cmd_report,
             "models": cmd_models, "doctor": cmd_doctor, "word": cmd_word, "scout": cmd_scout, "eval": cmd_eval, "improve": cmd_improve, "serve": cmd_serve, "wake": cmd_wake,
             "run": cmd_run, "media": cmd_media, "mcp": cmd_mcp}
+
+
+def _new_here(home: str) -> bool:
+    """No model chosen and never a chat."""
+    sessions = os.path.join(home, "sessions")
+    return not os.path.exists(os.path.join(home, "models.yaml")) and not (os.path.isdir(sessions) and os.listdir(sessions))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -489,8 +529,19 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):      # cp1252 consoles/log files: never crash on a stray arrow
         with contextlib.suppress(AttributeError, ValueError):
             stream.reconfigure(errors="replace")
+    from . import engine
+    engine.HOME = _home(args)
     if args.cmd in COMMANDS:
         return COMMANDS[args.cmd](args)
+    if not args.models and sys.stdin.isatty() and _new_here(_home(args)):
+        from . import setup as su  # the very first start: set up, then chat
+        print("Welcome to VaultOne. Three questions, then you can start.\n")
+        try:
+            if code := su.setup(_home(args), {}):
+                return code
+        except (EOFError, KeyboardInterrupt):
+            print("\nStopped. Type vaultone to go on another time.")
+            return 1
     from .repl import main as repl_main  # noqa: PLC0415
     return repl_main(args)
 

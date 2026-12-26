@@ -117,7 +117,7 @@ def test_search_dirs_order_and_trust(tmp_path):
     names = [d.replace("\\", "/") for d, _ in dirs]
     assert names[0].endswith("/skills") and names[1].endswith(".agents/skills") and names[2].endswith(".claude/skills")
     assert any(n.endswith(".hermes/skills") for n in names) and any(n.endswith(".pi/agent/skills") for n in names)
-    assert [t for _, t in dirs] == [True, False, False, False, False, False, True, True]
+    assert [t for _, t in dirs] == [True, False, False, False, False, False, False, True, True]
     assert names[-1].endswith("harness/builtin_skills")                 # shipped with the harness, last
 
 

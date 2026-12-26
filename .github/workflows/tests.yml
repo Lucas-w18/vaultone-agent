@@ -5,7 +5,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -15,7 +15,7 @@ jobs:
       - name: ffmpeg (the video tests render real clips)
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = "Windows" ]; then choco install ffmpeg -y --no-progress; else sudo apt-get update -q && sudo apt-get install -y -q ffmpeg; fi
+          if [ "$RUNNER_OS" = "Windows" ]; then choco install ffmpeg -y --no-progress; elif [ "$RUNNER_OS" = "macOS" ]; then brew install -q ffmpeg; else sudo apt-get update -q && sudo apt-get install -y -q ffmpeg; fi
       - run: python -m pip install .
       - name: Verify installed CLI and JSON response outside the checkout
         run: python scripts/smoke_install.py

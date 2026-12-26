@@ -88,6 +88,11 @@ def comfy_dirs() -> list[str]:
     return [d for d in found if d] + [os.path.join(r, n) for r in roots for n in names]
 
 
+def python_of(d: str) -> str:
+    """Its own Python: inside the Windows build, or beside it where setup made one."""
+    return os.path.join(d, "python_embeded", "python.exe") if os.name == "nt" else os.path.join(d, "venv", "bin", "python")
+
+
 def _has_comfy(d: str) -> bool:
     return os.path.isfile(os.path.join(d, "ComfyUI", "main.py"))
 
@@ -188,7 +193,7 @@ class Comfy:
             return
         d = self.cfg["comfy_dir"]
         with open(os.path.join(d, "vaultone-comfy.log"), "ab") as log:     # the child keeps its own handle
-            _proc = subprocess.Popen([os.path.join(d, "python_embeded", "python.exe"), "-s",
+            _proc = subprocess.Popen([python_of(d), "-s",
                                       os.path.join("ComfyUI", "main.py"), *_args(self.url)],
                                      cwd=d, stdout=log, stderr=log, stdin=subprocess.DEVNULL,
                                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vaultone"
-version = "0.3.0"
-description = "Local-first agent harness: deterministic permission gate, persistent agents, phone approvals, local media generation"
+version = "0.4.0"
+description = "A personal AI workspace on your computer: persistent agents, a studio for film, images, music and games, clear permissions, any local or cloud model"
 readme = "README.md"
 keywords = ["agent", "ai-agent", "llm", "ollama", "local-llm", "permissions", "harness", "comfyui"]
 classifiers = [

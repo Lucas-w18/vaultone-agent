@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0
+
+- Installing needs nothing first, not even Python or git: the one-line installers bring their own Python and make `vaultone` a command.
+- The first start sets itself up with three plain questions, and tries the model before it says it is done.
+- Setup picks the model for your computer: it reads the graphics card, memory and disk, looks up today's open models with their independent test
+  scores and downloads, and offers the best in the right compressed size, a faster one, and one without refusals. It gets the model and
+  llama.cpp, checks both downloads, and starts the server when it is needed. Any other server or service works as before.
+- `vaultone media setup` gets the best pieces for pictures, video and music on this computer, and ComfyUI, on one yes.
+- `vaultone bring` plugs in what other tools already have on this computer: MCP connectors, agents, instructions, and models from LM Studio.
+- Setup says so when another program fills the graphics card: a model that has to share is many times slower.
+- `vaultone report` prints what is needed to help when something goes wrong, without anything private, to paste into an issue.
+- A new README: what it does, what you can bring, how to make it yours.
+- `vaultone skills` shows what it knows; `vaultone skills add owner/repo` gets skills from GitHub into `~/.agents/skills`, which is read now too.
+  Downloaded skills are never trusted: their scripts ask first.
+
+- When an agent does a job for another, its answer comes with a receipt written by code: files written, commands that failed, pages opened, what was
+  refused. In a first comparison this caught 4 of 5 false "it's done" claims; before, none.
+- A no can say what you want instead, on the phone and in the terminal. The agent follows it at once, and the learning pass keeps it if it holds
+  beyond that job.
+- docs/COMMON-GROUND.md: what all of this is building towards, and how each connection is measured.
+
 ## 0.3.0
 
 - The 3D plan can stage a cat, a dog and a mouse: they walk, run, sit, lie down and eat on four legs (`body` in the cast).

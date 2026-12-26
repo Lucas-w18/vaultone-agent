@@ -62,7 +62,7 @@ def test_json_routes_call_the_expected_gateway_method(server, monkeypatch):
         ("/api/messages/m%201", "answer_message", ("m%201", form)),
         ("/api/board", "board_add", (form,)),
         ("/api/board/T2/", "board_reopen", ("T2", form)),
-        ("/api/approvals/42", "resolve", ("42", False)),
+        ("/api/approvals/42", "resolve", ("42", False, "")),
         ("/api/sessions/s/delete", "delete_session", ("s",)),
     ]:
         fn = Mock(return_value={"method": method})

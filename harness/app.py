@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from delegation import DEFAULT_READONLY, Gate
 
-from . import DEFAULTS_DIR, HARNESS_DIR
+from . import DEFAULTS_DIR, HARNESS_DIR, receipt
 from .ads import setup as ads_setup
 from .agents import load_agents, role_block
 from .board import FILE as BOARD_FILE
@@ -115,7 +115,11 @@ class Project:
         harness-written file. SOUL.md / AGENTS.md / DELEGATION.md are built-in
         Nevers in the gate; USER.md / MEMORY.md / state.md change only through
         their gated tools."""
-        return (HARNESS_DIR, self.models_path, self.handoff_path, self.sessions_dir, self.state_path,
+        return (HARNESS_DIR, self.models_path)
+
+    def own_data(self) -> tuple[str, ...]:
+        """As protected as those, but their names are everyday words: "fix memory leak" is no attempt on <home>/memory."""
+        return (self.handoff_path, self.sessions_dir, self.state_path,
                 self._h("USER.md"), self._h("MEMORY.md"), self._h(NOTES_DIR), self._h("check_patterns.txt"),
                 self.gateway_token_path, self._h("schedule.yaml"), self._h("schedule_state.json"),
                 self._h("agents"), self._h("mcp.json"), self._h("notify.json"), self._h("digest.json"),
@@ -131,7 +135,7 @@ class Project:
         return (self._h("minds"),)
 
     def gate(self) -> Gate:
-        return Gate(rules_path=self.rules_path, workspace=self.workspace, protected=self.protected_paths(),
+        return Gate(rules_path=self.rules_path, workspace=self.workspace, protected=self.protected_paths(), everyday=self.own_data(),
                     private=self.private_paths(),
                     readonly_tools=DEFAULT_READONLY | {"memory_read", "search_sessions", "todo_write", "repo_map",
                                                     "find_tools", "take_role", "studio_jobs"})
@@ -261,7 +265,11 @@ class Project:
                 if kind == "thinking" and data.get("step", 1) > 1:
                     between_steps(client)
             res = s.run_turn(client, d, task, on_event=on_event)
-            return f"@{a.name} finished ({res.stop_reason}):\n{res.text.strip()}"
+            said = f"@{a.name} finished ({res.stop_reason}):\n{res.text.strip()}"
+            if d is None:
+                return said
+            return (f"{said}\n\n[What the harness saw @{a.name} do; written by code, not by @{a.name}. Where the words above say more than this, it is not shown "
+                    f"to be done: check it or say so.]\n{receipt.of(d.log, proj.workspace)}")
         return run
 
     # ── agents (<home>/agents/*.md) ──────────────────────────────────────────

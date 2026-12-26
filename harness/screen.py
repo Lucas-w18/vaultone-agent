@@ -9,6 +9,7 @@ from rich.markup import escape
 from rich.panel import Panel
 
 from .models.types import ToolCall
+from .tools import No
 
 COLORS = {"do": "green", "ask-approved": "yellow", "ask-denied": "red", "never": "bold red",
           "error": "red", "simulated": "magenta", "hook-blocked": "bold red"}
@@ -131,7 +132,7 @@ class Screen:
             self.con.print(f"  [{color}]{escape(row)}[/]", highlight=False)
 
     # ── approvals ────────────────────────────────────────────────────────────
-    def approve(self, call: ToolCall, reason: str) -> bool:
+    def approve(self, call: ToolCall, reason: str) -> bool | No:
         """Show the exact action and ask. The model is free for other agents while the person decides."""
         allow = scope(call)
         if allow and allow in self.allowed:
@@ -145,13 +146,17 @@ class Screen:
         else:
             with self.turn.released():
                 answer = self._ask(always)
+        if len(answer) < 7:
+            answer = answer.lower()
         if allow and answer in ("a", "always"):
             self.allowed.add(allow)
             return True
-        return answer in ("y", "yes")
+        if answer in ("y", "yes"):
+            return True
+        return No("" if answer in ("", "n", "no", "a", "always") else answer)
 
     def _ask(self, always: str) -> str:
         try:
-            return self.con.input(escape(f"y = yes / n = no{always}: ")).strip().lower()
+            return self.con.input(escape(f"y = yes / n = no{always} / or type what you want instead: ")).strip()
         except EOFError:
             return "n"

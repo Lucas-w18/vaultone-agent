@@ -6,10 +6,16 @@ where each file comes from (the official repo every time).
 
 File names come from workflows.py, so this list cannot drift from what the
 graphs load. Gated repos (Lightricks, Ideogram) need their license accepted on
-Hugging Face and a token in HF_TOKEN."""
+Hugging Face and a token in HF_TOKEN.
+
+    harness media setup                 # the best pieces for this computer, and ComfyUI, on one yes"""
 from __future__ import annotations
 
+import json
 import os
+import re
+import sys
+from pathlib import Path
 
 import httpx
 
@@ -110,6 +116,7 @@ def tools_status(cfg: dict | None) -> list[tuple[str, bool, str]]:
 
 def download(cfg: dict, names: list[str], http: httpx.Client | None = None, say=print) -> int:
     """Fetch the missing files of the named pieces; resumes .part files."""
+    from . import engine
     known = {p[0]: p for p in PIECES}
     bad = [n for n in names if n not in known]
     if bad:
@@ -119,30 +126,116 @@ def download(cfg: dict, names: list[str], http: httpx.Client | None = None, say=
     h = http or httpx.Client(timeout=httpx.Timeout(60, read=300), follow_redirects=True,
                              headers={"Authorization": f"Bearer {token}"} if token else {})
     root = os.path.join(cfg["comfy_dir"], "ComfyUI", "models")
+    seen: dict[str, dict] = {}
+
+    def facts(repo: str, name: str) -> tuple[int, str]:
+        """Size and checksum as Hugging Face gives them; without them the download works, unchecked."""
+        if repo not in seen:
+            try:
+                r = h.get(f"{HF}api/models/{repo}", params={"blobs": "true"})
+                seen[repo] = {x["rfilename"]: x for x in r.json().get("siblings", [])} if r.status_code == 200 else {}
+            except (httpx.HTTPError, ValueError, AttributeError):
+                seen[repo] = {}
+        x = seen[repo].get(name) or {}
+        return x.get("size") or 0, (x.get("lfs") or {}).get("sha256", "")
     rc = 0
     for piece in names:
         for f in next(s for s in status(cfg) if s["name"] == piece)["missing"]:
             folder, path = SOURCES[f]
             dest = os.path.join(root, folder, f)
             os.makedirs(os.path.dirname(dest), exist_ok=True)
-            part = dest + ".part"
-            have = os.path.getsize(part) if os.path.exists(part) else 0
-            say(f"{piece}: {f} ({'resuming' if have else 'from'} {HF}{path.split('/resolve/')[0]})")
-            with h.stream("GET", HF + path, headers={"Range": f"bytes={have}-"} if have else {}) as r:
-                if r.status_code in (401, 403):
-                    say(f"  refused ({r.status_code}): accept the license at {HF}{path.split('/resolve/')[0]}"
-                        " and set HF_TOKEN to a Hugging Face read token")
-                    rc = 1
-                    break
-                r.raise_for_status()
-                with open(part, "ab" if r.status_code == 206 else "wb") as out:
-                    for chunk in r.iter_bytes(1 << 20):
-                        out.write(chunk)
-            os.replace(part, dest)
+            repo, name = path.split("/resolve/main/")
+            say(f"{piece}: {f} (from {HF}{repo})")
+            size, sha = facts(repo, name)
+            try:
+                engine.fetch(HF + path, dest, size, sha, say, h)
+            except engine.Refused as e:
+                if e.errno == 404:
+                    raise
+                say(f"  refused ({e.errno}): accept the license at {HF}{repo}"
+                    " and set HF_TOKEN to a Hugging Face read token")
+                rc = 1
+                break
     return rc
 
 
-def main(cfg: dict | None, args: list[str], say=print) -> int:
+COMFY = "https://api.github.com/repos/Comfy-Org/ComfyUI/releases/latest"
+
+
+def install_comfy(home: str, gpu: str, say=print) -> str:
+    """ComfyUI, which runs the picture and video models, into <home>/engine/comfy. Returns its folder."""
+    import shutil
+    import subprocess
+
+    from . import engine
+    at = os.path.join(engine.folder(home), "comfy")
+    release = httpx.get(COMFY, follow_redirects=True, timeout=30).raise_for_status().json()
+    if os.name == "nt":
+        kind = "nvidia" if "nvidia" in gpu.lower() else "amd" if re.search("amd|radeon", gpu, re.I) else "intel"
+        a = next(a for a in release["assets"] if a["name"] == f"ComfyUI_windows_portable_{kind}.7z")
+        say(f"Getting ComfyUI {release['tag_name']} ({a['size'] / 1e9:.1f} GB), the program that runs picture and video models")
+        got = engine.fetch(a["browser_download_url"], os.path.join(at, a["name"]), a["size"], (a.get("digest") or "").removeprefix("sha256:"), say)
+        say("Unpacking it (a few minutes)")
+        if subprocess.run([os.path.join(os.environ["SYSTEMROOT"], "System32", "tar.exe"), "-xf", got, "-C", at]).returncode:
+            raise OSError(f"could not unpack {got}; unpack it there by hand (7-zip.org), then run this again")
+        os.remove(got)
+        return os.path.join(at, "ComfyUI_windows_portable")
+    uv = shutil.which("uv") or os.path.expanduser("~/.local/bin/uv")
+    if not os.path.isfile(uv):
+        raise OSError("this step needs uv: https://docs.astral.sh/uv/getting-started/installation/")
+    say(f"Getting ComfyUI {release['tag_name']} and PyTorch (several GB)")
+    got = engine.fetch(f"https://github.com/Comfy-Org/ComfyUI/archive/refs/tags/{release['tag_name']}.tar.gz", os.path.join(at, "comfyui.tar.gz"), say=say)
+    engine._unpack(got, at)
+    os.remove(got)
+    os.replace(next(os.path.join(at, d) for d in os.listdir(at) if d.startswith("ComfyUI-")), os.path.join(at, "ComfyUI"))
+    for cmd in ([uv, "venv", "--python", "3.12", os.path.join(at, "venv")],
+                [uv, "pip", "install", "--python", os.path.join(at, "venv"), "--torch-backend", "auto", "torch", "torchvision", "torchaudio", "-r", os.path.join(at, "ComfyUI", "requirements.txt")]):
+        if subprocess.run(cmd).returncode:
+            raise OSError("installing ComfyUI's Python packages failed (the messages above say why)")
+    return at
+
+
+def easy(cfg: dict | None, home: str, say=print, ask=input) -> int:
+    """`media setup`: the best pieces for this computer, and ComfyUI when it is missing, on one yes."""
+    from . import pick
+    from .paths import find_ffmpeg
+    pc = pick.look()
+    missing = {s["name"]: s["missing"] for s in status(cfg)}
+    get = pick.makers(pc, agreed=bool(os.environ.get("HF_TOKEN")))
+    say(f"This PC: {pc.words()}")
+    if not get:
+        say("Making pictures and video here needs a graphics card with 8 GB or more, and free disk space.")
+        return 1
+    for m in get:
+        say(f"  {m.job:41} {m.piece:10} " + (f"{m.gb:5.1f} GB  {m.how}" if missing[m.piece] else "is here"))
+    want = [m for m in get if missing[m.piece]]
+    if not want and cfg:
+        say("Everything that suits this PC is here.")
+        return 0
+    a = ask(f"Get {'these' if len(want) > 1 else 'this'} ({sum(m.gb for m in want):.0f} GB{'' if cfg else ', and ComfyUI'})? Enter for all, or name the ones you want, or n: ").strip().lower()
+    if a in ("n", "no"):
+        return 0
+    names = [m.piece for m in want if not a or a in ("y", "yes") or m.piece in a.split() or m.job.split()[0].strip(",") in a.replace(",", " ").split()]
+    try:
+        if not cfg:
+            from . import media
+            folder = install_comfy(home, pc.gpu, say)
+            path = os.path.join(home, "media.json")
+            old = json.loads(Path(path).read_text(encoding="utf-8")) if os.path.isfile(path) else {}
+            Path(path).write_text(json.dumps({**old, "comfy_dir": folder}, indent=2), encoding="utf-8")
+            cfg = media.config(home)
+        rc = download(cfg, names, say=say)
+        if not find_ffmpeg(cfg):
+            say("One thing left for video and sound, ffmpeg. In a terminal: " + ("winget install Gyan.FFmpeg" if os.name == "nt" else "brew install ffmpeg" if sys.platform == "darwin" else "sudo apt install ffmpeg"))
+        return rc
+    except (OSError, httpx.HTTPError) as e:
+        say(f"It stopped: {str(e)[:200]}\nRun `vaultone media setup` again: it goes on where it was.")
+        return 1
+
+
+def main(cfg: dict | None, args: list[str], say=print, home: str = "") -> int:
+    if args and args[0] == "setup":
+        return easy(cfg, home, say)
     if args and args[0] == "get":
         if not cfg:
             say("Install ComfyUI first (see below), then run this again.")
@@ -157,5 +250,6 @@ def main(cfg: dict | None, args: list[str], say=print) -> int:
         n, total = len(s["missing"]), len(s["files"])
         state = "ok     " if not n else ("MISSING" if n == total else f"{total - n}/{total}    ")
         say(f"  {state} {s['name']:10} {s['what']}  [{s['license']}]")
-    say("\nGet pieces with:  python -m harness media get <piece> ...   (e.g. images wan14 qwen_edit music)")
+    say("\nGet what suits this PC:  vaultone media setup")
+    say("Or pieces by name:  python -m harness media get <piece> ...   (e.g. images wan14 qwen_edit music)")
     return 0

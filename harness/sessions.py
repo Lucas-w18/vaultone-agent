@@ -5,6 +5,7 @@ sessions/<id>.jsonl lines:
     {"type": "meta", "id", "model", "created", "mode"}
     {"type": "mode", "mode", "ts"}                       # /mode switch (chat | agent)
     {"type": "model", "model", "ts"}                     # /model switch
+    {"type": "wish", "tool", "words", "ts"}              # what the person wrote with a no
     {"type": "message", "message": {...}}
     {"type": "snapshot", "messages": [...], "reason"}   # after compaction
 Resume = last snapshot (if any) + every message after it, with a freshly
@@ -20,7 +21,7 @@ from datetime import UTC, datetime
 
 from .loop import MODES, RunResult, mend, run, run_chat, spec_tokens
 from .models.client import ModelClient
-from .tools import Dispatcher
+from .tools import WANTS, Dispatcher
 
 COMPACT_AT = 0.75          # fraction of context_length
 KEEP_TAIL = 8              # recent messages kept verbatim
@@ -256,6 +257,9 @@ class Session:
         finally:
             save()
             self.turns += 1
+        for c in calls:                          # written by the harness, so no tool's output can pose as the person
+            if c["decision"] == "ask-denied" and c["reason"].startswith(WANTS):
+                self._write({"type": "wish", "tool": c["tool"], "words": c["reason"][len(WANTS):], "ts": now()})
         if handoff_path:
             self.append_handoff(handoff_path, user_text, res, calls)
         return res

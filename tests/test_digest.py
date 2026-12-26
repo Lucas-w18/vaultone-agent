@@ -1,5 +1,6 @@
 """The daily digest: what is held back for it, what is not, and that nothing waiting on you gets lost."""
 import json
+import os
 import time
 
 import pytest
@@ -202,4 +203,5 @@ def test_telegram_digest_command(project, monkeypatch):
 
 
 def test_no_tool_can_rewrite_when_the_last_digest_went_out(project):
-    assert project.home + "\\digest.json" in project.protected_paths() or project.home + "/digest.json" in project.protected_paths()
+    assert os.path.join(project.home, "digest.json") in project.own_data()
+    assert project.gate().check("write_file", {"path": os.path.join(project.home, "digest.json")}) == "never"
