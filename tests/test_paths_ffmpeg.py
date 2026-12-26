@@ -11,6 +11,17 @@ import pytest
 from harness import paths
 
 
+@pytest.fixture(autouse=True)
+def _no_homebrew(monkeypatch):
+    monkeypatch.setattr(paths, "BREW", ())
+
+
+def test_homebrews_full_build_goes_before_the_plain_one_on_path(monkeypatch, tmp_path):
+    monkeypatch.setattr(shutil, "which", lambda _name: "/opt/homebrew/bin/ffmpeg")
+    monkeypatch.setattr(paths, "BREW", (str(tmp_path / "no"), _build(tmp_path, "full", "ffmpeg")))
+    assert paths.find_ffmpeg() == str(tmp_path / "full" / "ffmpeg")
+
+
 def _ai_dir(monkeypatch, tmp_path):
     monkeypatch.setenv("VAULTONE_AI_DIR", str(tmp_path))
     return tmp_path

@@ -53,6 +53,7 @@ def test_a_real_shell_keeps_its_state_and_can_be_interrupted(shell):
     until(shell, "one-2")
     shell.write("ping -n 60 127.0.0.1\r" if os.name == "nt" else "sleep 60\r")
     until(shell, "127.0.0.1:" if os.name == "nt" else "sleep 60")
+    time.sleep(1)                                               # the words were only echoed: the command itself has to be running
     shell.write("\x03")
     time.sleep(1.5)                                             # keys typed before the prompt is back are dropped
     shell.write("echo two-$(1+1)\r" if os.name == "nt" else "echo two-$((1+1))\r")
