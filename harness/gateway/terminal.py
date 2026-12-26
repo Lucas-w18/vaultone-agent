@@ -146,12 +146,15 @@ class _WindowsShell:
 
 class _PosixShell:
     def __init__(self, cols: int, rows: int, cwd: str, env: dict):
+        import fcntl
         import pty
+        import termios
         self._fd, child = pty.openpty()
         self.resize(cols, rows)
         shell = env.get("SHELL") or shutil.which("bash") or "/bin/sh"
         self._p = subprocess.Popen([shell, "-i"], cwd=cwd, env=env, stdin=child, stdout=child, stderr=child,
-                                   start_new_session=True)
+                                   start_new_session=True,       # macOS gives a new session no terminal by itself, and Ctrl-C then stops nothing
+                                   preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
         os.close(child)
         self._decode = codecs.getincrementaldecoder("utf-8")(errors="replace").decode
 

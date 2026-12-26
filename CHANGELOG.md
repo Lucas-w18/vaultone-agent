@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- macOS: Ctrl-C in the terminal page stops the running command, and ffmpeg is taken from `brew install ffmpeg-full`, because the plain one draws no captions.
+
 ## 0.4.0
 
 - Installing needs nothing first, not even Python or git: the one-line installers bring their own Python and make `vaultone` a command.

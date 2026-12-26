@@ -7,6 +7,7 @@ from __future__ import annotations
 import glob
 import os
 import shutil
+import sys
 from collections.abc import Mapping
 
 AI_DIR = os.environ.get("VAULTONE_AI_DIR") or ("C:/ai" if os.name == "nt" else os.path.expanduser("~/ai"))
@@ -28,6 +29,9 @@ def find_ffmpeg(cfg: Mapping | None = None) -> str | None:
         configured = cfg.get("ffmpeg")
         if configured:
             return configured
+    for full in ("/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg", "/usr/local/opt/ffmpeg-full/bin/ffmpeg") if sys.platform == "darwin" else ():
+        if os.path.isfile(full):                 # Homebrew's plain ffmpeg draws no captions, and it does not put the full one on PATH
+            return full
     on_path = shutil.which("ffmpeg")
     if on_path:
         return on_path

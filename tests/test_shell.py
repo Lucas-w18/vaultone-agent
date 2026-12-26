@@ -78,6 +78,7 @@ def test_the_middle_is_cut_at_line_ends_and_counted():
 
 
 @pytest.mark.skipif(not BASH, reason="needs bash")
+@pytest.mark.skipif(sys.platform == "darwin", reason="the script runs in a Linux sandbox; macOS has no `timeout`")
 def test_the_script_for_the_sandbox_brings_back_the_exit_code_and_does_not_wait_for_a_server(tmp_path):
     env = {**os.environ, "TMPDIR": str(tmp_path).replace("\\", "/")}
     go = lambda command, limit=20: shell.unwrap(subprocess.run(                                             # noqa: E731

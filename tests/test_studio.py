@@ -245,9 +245,9 @@ def test_studio_reference_and_voice_inputs(tmp_path, monkeypatch):
         for images in ([], [ref, ref], ["%"], [""]):
             with pytest.raises(studio.StudioError):
                 s.submit_quick(dict(kind=kind, prompt="move", images=images))
-        job = s.submit_quick(dict(kind=kind, prompt="move", images=[ref], lyrics="private"))
+        job = s.submit_quick(dict(kind=kind, prompt="move", images=[ref], lyrics="my-own-words"))
         assert Path(job["photos"][0]).read_bytes() == b"photo"
-        assert "private" not in str(job)
+        assert "my-own-words" not in str(job)
     with pytest.raises(studio.StudioError):
         s.submit_quick(dict(kind="voice", speaker="unlisted", prompt="hi"))
     with pytest.raises(studio.StudioError):

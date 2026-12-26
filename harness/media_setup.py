@@ -107,7 +107,7 @@ def tools_status(cfg: dict | None) -> list[tuple[str, bool, str]]:
     return [("ComfyUI", bool(cfg), "https://github.com/Comfy-Org/ComfyUI/releases (Windows: the portable build)"
              if win else "https://github.com/Comfy-Org/ComfyUI, then set comfy_dir in media.json"),
             ("ffmpeg", ff, "https://github.com/BtbN/FFmpeg-Builds (a build with libass)" if win
-             else "sudo apt install ffmpeg"),
+             else "brew install ffmpeg-full" if sys.platform == "darwin" else "sudo apt install ffmpeg"),
             ("voice: Qwen3-TTS", bool(t and t.get("qwen_tts")), HF + "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign"),
             ("voice: Kokoro (fallback)", bool(t and t.get("kokoro_dir")),
              "https://github.com/thewh1teagle/kokoro-onnx"),
@@ -226,7 +226,7 @@ def easy(cfg: dict | None, home: str, say=print, ask=input) -> int:
             cfg = media.config(home)
         rc = download(cfg, names, say=say)
         if not find_ffmpeg(cfg):
-            say("One thing left for video and sound, ffmpeg. In a terminal: " + ("winget install Gyan.FFmpeg" if os.name == "nt" else "brew install ffmpeg" if sys.platform == "darwin" else "sudo apt install ffmpeg"))
+            say("One thing left for video and sound, ffmpeg. In a terminal: " + ("winget install Gyan.FFmpeg" if os.name == "nt" else "brew install ffmpeg-full" if sys.platform == "darwin" else "sudo apt install ffmpeg"))
         return rc
     except (OSError, httpx.HTTPError) as e:
         say(f"It stopped: {str(e)[:200]}\nRun `vaultone media setup` again: it goes on where it was.")
