@@ -86,7 +86,7 @@ def test_session_and_studio_actions(server, monkeypatch):
     send = Mock(return_value={"ok": True})
     monkeypatch.setattr(server.gw, "send", send)
     assert server.authed("POST", "/api/sessions/s/send", form).status == 200
-    send.assert_called_once_with(live, "", images=form["images"])
+    send.assert_called_once_with(live, "", images=form["images"], voice=False)
     for action in ("draft", "make", "make3d", "train", "quick", "posted"):
         fn = Mock(return_value={"action": action})
         monkeypatch.setattr(server.gw, "studio_" + action, fn)

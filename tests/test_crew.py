@@ -344,3 +344,38 @@ def test_who_films_himself_gets_no_second_phone():
     b = crew.read(json.dumps({"cast": [{"id": "a", "look": "a man of 28"}], "place": {"look": "a room"}, "shots": [{**shot, "move": "selfie"}, {**shot, "move": "static"}, {**shot, "move": "handheld", "start": "", "action": "a looks up into the phone, his own phone on the table", "line": ""}]}))
     assert "into the lens, his own phone on the table" in b["shots"][2]["action"]          # who is filmed by hand holds none either; a phone of the story stays
     assert "phone" not in crew.motion(b, 0) + b["shots"][0]["start"] and "into the lens" in crew.motion(b, 0) and "into the phone" in crew.motion(b, 1)
+
+
+def test_who_stays_seated_stays_in_place():
+    def marks(does, **first):
+        shot = {"who": ["ana"], "action": does, "marks": [{"who": "ana", "x": -.8, "z": 0, "pose": "sit", "to": {"x": .35, "face": 20}}]}
+        return brief(shots=[*([first] if first else []), shot])["shots"][-1]["marks"][0]
+    m = marks("she lifts her chin")
+    assert (m["x"], m["to"]) == (.35, {"face": 20})                       # where she is wanted next, from the start
+    assert marks("she lifts her chin", who=["ana"], action="waits", marks=[{"who": "ana", "x": -.8, "pose": "sit"}])["x"] == -.8      # seen there before: she stays
+    assert marks("she rides her bicycle home")["to"]["x"] == .35
+
+
+def test_who_only_speaks_does_not_end_up_in_the_seat_of_the_next_shot():
+    def to(does):
+        return brief(shots=[{"who": ["ana"], "action": does, "marks": [{"who": "ana", "x": .8, "z": .7, "pose": "stand", "to": {"x": -1.3, "z": -1.8, "pose": "sit"}}]}])["shots"][0]["marks"][0].get("to")
+    assert not to("she holds the lens steady then speaks into it") and to("she sinks onto the sofa")["pose"] == "sit"
+    through = lambda does: brief(shots=[{"who": ["ana"], "action": does, "marks": [{"who": "ana", "z": 1.2, "to": {"z": -1.6, "face": 30}}]}])["shots"][0]["marks"][0]["to"]  # noqa: E731
+    assert through("she listens with her head still then whispers") == {"face": 30} and through("she tiptoes to the door")["z"] == -1.6
+
+
+def test_a_table_before_the_knees_gives_way_and_the_seat_stays():
+    b = {"set": [{"thing": "sofa", "x": 0, "z": 0, "y": 0, "w": 2, "d": .9, "h": .45}, {"thing": "table", "x": 0, "z": .8, "y": 0, "w": 1, "d": .5, "h": .4}],
+         "shots": [{"marks": [{"who": "ana", "x": 0, "z": 0, "pose": "sit"}]}]}
+    clip = lambda k, push: [{"clips": [{"who": "ana", "thing": "it", "block": k, "deep": .3, "push": [0, push]}]}]  # noqa: E731
+    crew.apart(b, clip(1, -.3), things=True)
+    assert b["set"][1]["z"] == 1.1 and b["shots"][0]["marks"][0]["z"] == 0
+    crew.apart(b, clip(0, .3), things=True)
+    assert b["set"][0]["z"] == 0 and b["shots"][0]["marks"][0]["z"] == .3
+
+
+def test_a_product_may_lean_on_a_chair_but_not_stand_in_it():
+    b = {"set": [{"thing": "chair back", "x": 0, "z": 0, "y": 0, "w": .5, "d": .1, "h": .9}, {"thing": "rose bear", "x": 0, "z": .1, "y": 0, "w": .3, "d": .3, "h": .4}], "shots": [{"marks": []}]}
+    seen = lambda deep: [{"clips": [{"who": "rose bear", "thing": "chair back", "block": 0, "deep": deep, "push": [0, deep]}]}]  # noqa: E731
+    assert crew.apart(b, seen(.04)) == [] and b["set"][1]["z"] == .1
+    assert crew.apart(b, seen(.2)) and b["set"][1]["z"] == .3

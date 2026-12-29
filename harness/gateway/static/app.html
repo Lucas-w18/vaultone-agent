@@ -16,6 +16,7 @@
 <meta name="apple-mobile-web-app-title" content="VaultOne">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="stylesheet" href="/app.css">
+<script src="/voice.js" defer></script>
 <script src="/app.js" defer></script>
 <script src="/gesture.js" defer></script>
 </head>
@@ -39,6 +40,10 @@
     <div id="mode-note" class="mode-note"></div>
   </header>
   <main id="log" aria-live="polite"></main>
+  <div class="voice-bar">
+    <span id="voice-state" role="status" aria-atomic="true"></span>
+    <button id="voice" type="button" aria-pressed="false">Hands-free</button>
+  </div>
   <form id="composer" class="composer">
     <label class="attach" for="photo" title="Add photos"><span id="photo-count">📷</span></label>
     <input type="file" id="photo" accept="image/*" multiple hidden>

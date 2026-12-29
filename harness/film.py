@@ -123,7 +123,7 @@ CHART = ("This is the reference sheet of one character for a film, on plain grey
          "2. Middle: the whole body from the front down to the feet, WITHOUT a head. Any chin, beard, mouth, ear, hat or face left on it is a mistake.\n"
          "3. Right: the whole body from BEHIND, with the back of the head. A face, buttons, a zip or an open coat on this side is a mistake.\n"
          "4. Both bodies wear the same clothes, colours and shoes, the ones in the description, and belong to the same character as the face.\n"
-         "5. Two arms, two hands, two legs, two feet each; bare feet are right on both bodies when the description names no shoes; nothing doubled, melted, floating or missing. Exactly one face on the whole sheet: a second face or a scrap of skin beside a body is a mistake.\n"
+         "5. Two arms, two hands, two legs, two feet each; when the description names no shoes, any shoes and bare feet are both right; nothing doubled, melted, floating or missing. Exactly one face on the whole sheet: a second face or a scrap of skin beside a body is a mistake.\n"
          "6. The skin of the face is healthy and even, one natural tone: bright red, purple, yellow or green patches are a mistake.\n"
          'Answer with JSON only: {{"ok": true or false, "problem": "which point and what is wrong, or empty", "fix": "one short sentence for the artist, or empty"}}')
 LIKE = ("The FIRST image is an actor's chart: the face large on the left. The next {n} are drafts of a film frame, numbered 1 to {n}. In which draft is it most clearly the same person: "
@@ -462,6 +462,10 @@ class Film:
         from . import workflows as wf
         os.makedirs(self.path("empty"), exist_ok=True)
         b, shot = (self.b, self.b["shots"][0]) if n is None else (self._at(n), self.b["shots"][n])
+        if n is not None and shot.get("elsewhere") and self.real and wf.flux3_ok(self.cfg):
+            # the 3D set is the main room: drawn from it, a front garden became half that room and half a hedge, and the neighbour waved from inside the flat (12-29)
+            return self.run(wf.flux3([], f"A real unretouched photograph, vertical, eye level, medium distance, nobody in it: {crew._s(b['place'].get('look'))} {crew._s(b['place'].get('when'))} {crew._s(crew.grade(self.b))} "
+                                     "Open ground in the middle where a person could stand. No text.", *self.size, seed=5))
         # without the things the story is about: a bear on this sheet came back in every shot, orange and as large as a child (12-26)
         about = {p["thing"] for p in self.b.get("props") or []}
         room = [x for x in b["set"] if x["thing"] not in about]

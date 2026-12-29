@@ -191,6 +191,10 @@ def _by_hand(s: dict) -> dict:
     return out
 
 
+GOES = (r"\b(walk|step|cross|enter|approach|run|ran|hurr|storm|march|pac(?:es|ing)|follow|lead|back(?:s|ing)? (?:up|away|off|out|into)|leav|exit|go(?:es|ing)?\b|com(?:e|es|ing)\b|mov|danc|chas|carr|climb|jump|leap|"
+        r"fl(?:y|ies)|driv|rid|roll|glid|drift|slip|slid|sneak|tiptoe|creep|crawl|rush|dash|sprint|jog|stagger|stumbl|limp|wander|stroll|return|head(?:s|ing) (?!down)|push|pull|drag|swim|skat|spin|twirl|wheel)")
+
+
 def _marks(s: dict, who: list[str], before: dict) -> list[dict]:
     """Where everybody is: as said, else where they were in the shot before, else side by side."""
     said = {re.sub(r"[^a-z0-9]+", "", str(m.get("who")).lower()): m for m in s.get("marks") or [] if isinstance(m, dict)}
@@ -207,6 +211,17 @@ def _marks(s: dict, who: list[str], before: dict) -> list[dict]:
         to = m.get("to") if isinstance(m.get("to"), dict) else {}
         end = {**{k: _num(to[k], *lim, out[-1].get(k, 0)) for k, lim in (("x", (-40, 40)), ("z", (-40, 40)), ("y", (0, 6)), ("face", (-360, 360)), ("look", (-80, 80))) if k in to},
                **({"pose": _pick(to["pose"], POSES, out[-1]["pose"])} if to.get("pose") else {})}
+        if (out[-1]["pose"] == end.get("pose", out[-1]["pose"]) == "sit" and _apart(out[-1], {**out[-1], **end}) > .25 and not m.get("path")
+                and not re.search(r"\b(rid|driv|roll|slid|scoot|wheel|swing|sled|shuffl)\w*", str(s.get("action")).lower())):
+            # to stop a "jump" to the next shot the planner let her glide 1.15 m along the sofa, seated: 5 of 5 takes had her twice, one going and one sitting (12-29)
+            out[-1] |= {k: out[-1][k] if w in before else end.get(k, out[-1][k]) for k in ("x", "z")}
+            end = {k: v for k, v in end.items() if k not in ("x", "z")}
+        elif (out[-1]["pose"] == "stand" and end.get("pose") == "sit" and s.get("action") and not m.get("path")
+                and not re.search(r"\b(sit|sits|sitting|sinks?|slides?|drops?|falls?|flops?|lowers? (?:him|her|them)sel\w+|takes? (?:a|the|his|her|their) seat)\b", str(s["action"]).lower())):
+            end = {k: v for k, v in end.items() if k == "face"}      # she only speaks, and sat on the sofa of the next shot by its end: 2.6 m in 2 seconds, through the sofa (12-29)
+        elif (out[-1]["pose"] == end.get("pose", out[-1]["pose"]) == "stand" and _apart(out[-1], {**out[-1], **end}) > 1 and s.get("action") and not m.get("path")
+                and not re.search(GOES, str(s["action"]), re.I)):
+            end = {k: v for k, v in end.items() if k not in ("x", "z")}      # he only whispers, and was sent through a closed door to where the next shot begins (12-29)
         if end and w in said:
             out[-1]["to"] = end
         # moments between the start and the end: running, then falling, then lying there
@@ -321,9 +336,11 @@ def apart(b: dict, seen: list[dict], things: bool = False) -> list[str]:
     left, moved = [], set()
     for n, (s, x) in enumerate(zip(b["shots"], seen, strict=True), 1):
         for c in x.get("clips") or []:
+            m = next((m for m in s["marks"] if m["who"] == c["who"]), None)
+            if not m and c["deep"] <= .06:                # the product leans on it: a bear of roses 4 cm in an office chair's back stopped a whole film (12-29)
+                continue
             left.append(f"shot {n}: {c['who']} is {round(100 * c['deep'])} cm inside the {c['thing']}")
             thing, (dx, dz) = b["set"][c["block"]], c["push"]
-            m = next((m for m in s["marks"] if m["who"] == c["who"]), None)
             if (n, c["who"]) in moved or c["block"] in moved:
                 continue
             if m and m["pose"] == "sit" and re.search(r"\bback$", thing["thing"], re.I) and not thing.get("turn"):
@@ -333,7 +350,9 @@ def apart(b: dict, seen: list[dict], things: bool = False) -> list[str]:
                     thing["x"], thing["z"] = round(2 * seat["x"] - thing["x"], 3), round(2 * seat["z"] - thing["z"], 3)
                     moved.add(c["block"])
                     continue
-            if m and things:
+            # the seat stays under whoever sits on it, and what stands before their legs goes: a coffee table 16 cm before the sofa pushed them back in, eight times over (12-29)
+            sits = m and m["pose"] == "sit" and (bool(re.search(r"\bback$", thing["thing"], re.I)) or abs(m["x"] - thing["x"]) < thing["w"] / 2 and abs(m["z"] - thing["z"]) < thing["d"] / 2)
+            if m and things and not sits:
                 on = [p for p in b["set"] if p is thing or abs(p["y"] - thing["y"] - thing["h"]) < .03 and abs(p["x"] - thing["x"]) < thing["w"] / 2 and abs(p["z"] - thing["z"]) < thing["d"] / 2]
                 for p in on:
                     p["x"], p["z"] = round(p["x"] - dx, 3), round(p["z"] - dz, 3)

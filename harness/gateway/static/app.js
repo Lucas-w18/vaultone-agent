@@ -7,6 +7,7 @@ const APP_VERSION = (document.querySelector('meta[name="app-version"]') || {}).c
 const $ = (id) => document.getElementById(id);
 const logEl = $("log");
 let sid = null, sidModel = "", es = null, models = [], busy = false, streamEl = null, typingEl = null;
+let conversation = null;
 const asks = new Map();   // approval id -> {el, timer, left}
 
 function store(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
@@ -173,6 +174,7 @@ function onEvent(e) {
       refreshSessions();
       break;
   }
+  conversation?.event(e.kind, d);
 }
 
 function subscribe(after) {
@@ -183,6 +185,7 @@ function subscribe(after) {
 
 async function openSession(id) {
   const s = await api("GET", "/api/sessions/" + id);
+  conversation?.stop();
   sid = s.id; store("sid", sid);
   logEl.textContent = ""; asks.clear(); streamEl = null; typingEl = null;
   for (const t of s.transcript) {
@@ -248,15 +251,29 @@ async function pickPhotos(ev) {
 // speech: tap, talk, tap. The words land in the message box, so a misheard one is seen before anything is sent
 const TALK = 300;      // seconds, then it stops by itself
 let talk = null;
+function canRecord() {
+  if (navigator.mediaDevices?.getUserMedia && window.MediaRecorder) return true;
+  notice("Microphone requires HTTPS or localhost.");
+  return false;
+}
+
+async function transcribe(parts) {
+  const url = await new Promise((ok, no) => {
+    const r = new FileReader();
+    r.onload = () => ok(r.result);
+    r.onerror = no;
+    r.readAsDataURL(new Blob(parts));
+  });
+  return (await api("POST", "/api/hear", { audio: url.split(",")[1] })).text;
+}
+
 async function speak() {
   const m = $("mic"), t = $("text");
   if (talk) { talk.stop(); return; }
-  if (!navigator.mediaDevices || !window.MediaRecorder) {      // a browser gives the microphone only to a secure (https) or local address
-    notice("The browser gives the microphone only to a secure https address. The microphone key of your keyboard works here too.");
-    return;
-  }
+  if (!canRecord()) return;
+  $("voice").disabled = true;
   let mic;
-  try { mic = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { notice("no microphone: " + e.message); return; }
+  try { mic = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { $("voice").disabled = false; notice("no microphone: " + e.message); return; }
   const parts = [], since = Date.now();
   talk = new MediaRecorder(mic);
   const tick = setInterval(() => {
@@ -269,10 +286,10 @@ async function speak() {
     clearInterval(tick); mic.getTracks().forEach((x) => x.stop());
     talk = null; m.setAttribute("aria-pressed", "false"); m.textContent = "…"; m.disabled = true;
     try {
-      const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(new Blob(parts)); });
-      const said = (await api("POST", "/api/hear", { audio: url.split(",")[1] })).text;
+      const said = await transcribe(parts);
       if (said) { t.value = (t.value.trim() + " " + said).trim(); t.dispatchEvent(new Event("input")); t.focus(); } else notice("I heard nothing.");
     } catch (e) { notice(e.message); }
+    $("voice").disabled = false;
     m.disabled = false; m.textContent = "🎤";
   };
   m.setAttribute("aria-pressed", "true"); m.textContent = "■ 0:00";
@@ -283,6 +300,7 @@ async function send(ev) {
   ev.preventDefault();
   const t = $("text"), text = t.value.trim();
   if ((!text && !photos.length) || busy) return;
+  conversation?.stop();
   try {
     await api("POST", `/api/sessions/${sid}/send`, photos.length ? { text, images: photos } : { text });
     t.value = ""; t.style.height = "";
@@ -301,6 +319,13 @@ async function init() {
   $("composer").addEventListener("submit", send);
   $("photo").addEventListener("change", pickPhotos);
   $("mic").onclick = speak;
+  window.speechSynthesis?.getVoices();  // Chrome populates the local list asynchronously.
+  $("voice").onclick = () => {
+    if (conversation) conversation.stop();
+    else if (canRecord()) startVoice();
+  };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) conversation?.stop(); });
+  window.addEventListener("pagehide", () => conversation?.stop());
   $("text").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(pointer: fine)").matches) send(e);
   });
@@ -374,6 +399,7 @@ function toast(text) {
 // ── tabs ─────────────────────────────────────────────────────────────────
 let currentTab = "chat";
 function showTab(name) {
+  if (name !== "chat") conversation?.stop();
   currentTab = name;
   for (const s of document.querySelectorAll(".tab")) s.hidden = s.id !== "tab-" + name;
   for (const b of document.querySelectorAll("#tabs button")) b.classList.toggle("on", b.dataset.tab === name);

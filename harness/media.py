@@ -190,6 +190,8 @@ class Comfy:
             self.restart()
             return
         if self.up():
+            if _proc and _proc.poll() is not None:     # ours was shut in between and this one is another film's: its first job counted as "ComfyUI stopped" (12-29)
+                _proc = None
             return
         d = self.cfg["comfy_dir"]
         with open(os.path.join(d, "vaultone-comfy.log"), "ab") as log:     # the child keeps its own handle

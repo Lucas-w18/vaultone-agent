@@ -142,6 +142,13 @@ def test_the_time_line_follows_the_voice_and_ends_right_after_it():
     words = [w for c in d["caps"] for w in c]
     assert [w["word"] for w in words] == [w[0] for w in e["words"]] and [w["word"] for w in words if w["key"]] == ["bear0."]
     assert len(t["voice"]) == 2 and d["seconds"] - words[-1]["at"] < 1.2
+    assert 0 < d["said"] - words[-1]["at"] < d["seconds"] - words[-1]["at"]
+
+
+def test_the_music_stops_and_dies_away_in_a_room():
+    out = pe.ring(np.sin(np.arange(96000) / 20).astype(np.float32).reshape(-1, 2) * .2, 48000, 2)
+    loud = [float(np.sqrt((out[int(a * 48000):int(a * 48000) + 4800] ** 2).mean())) for a in (.8, 1.05, 1.5, 1.9)]
+    assert len(out) == 96000 and loud[0] > loud[1] > loud[2] > loud[3] > 0 and abs(out[-1]).max() < 1e-4
 
 
 def test_the_reviewer_can_drop_and_change_but_not_say_what_the_narrator_says():
@@ -260,7 +267,11 @@ def test_the_hook_stands_alone_in_shot_1_off_the_face_and_adds_to_the_voice():
         assert "hook" in " ".join(pe.rules(e, {**calm(), "hook": wrong}, []))
     low, close, nobody = (np.zeros((192, 108), bool) for _ in range(3))
     low[70:190, 35:75] = close[25:190, 20:90] = True
-    assert pe.over(low) == pe.over(nobody) == 190 and pe.over(close) >= 760
+    assert pe.over(low) == pe.over(nobody) == 190 and pe.over(close) == 150          # a face that fills the picture: over the hair, not on the mouth
+    wide = np.zeros((192, 108), bool)
+    wide[35:, 24:88] = True
+    wide[110:] = True
+    assert pe.over(wide, "never tell your mom what you got your girlfriend") in range(150, 261)       # not on his mouth
     talk = {**calm(), "hook": ' "Babe, stop buying childish stuff!" \n\n  Me: 🥹 '}
     assert "hook" not in " ".join(pe.rules(e, talk, [])) and talk["hook"] == '"Babe, stop buying childish stuff!"\nMe: 🥹'
     slash = {**calm(), "hook": '"It\'s just a teddy bear" / "Me: 😐'}
@@ -305,6 +316,12 @@ def test_what_somebody_says_in_the_picture_is_in_the_edit_at_its_place(tmp_path,
     assert [s["clip"] for s in e["shots"]] == ["shot1", "said2", "shot3"] and "(says it into the camera) I hate it." in pe.lines(e)
     assert [w[0] for w in e["words"]] == ["She", "loves", "it.", "I", "hate", "it.", "The", "end."] and all(a[2] <= b[1] for a, b in zip(e["words"], e["words"][1:], strict=False))
     assert (run / "said2.mp4").is_file() and e["shots"][1]["after"] == .55                                              # the long pause stands before the last line
+
+
+def test_a_first_word_starts_with_its_sound_and_not_with_the_silence_before_it():
+    import numpy as np
+    sound = np.concatenate([np.full(17000, .0002), np.sin(np.arange(8000) / 8) * .3]).astype(np.float32)
+    assert 1.65 <= pe.begins(sound, 10000, 0, 2.2) <= 1.7 and pe.begins(sound[17000:], 10000, 0, .5) == 0
 
 
 def test_a_chat_is_a_few_short_messages_with_a_side_each():

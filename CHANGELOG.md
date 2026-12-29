@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Films and their edits end properly: the music stops on a beat and rings out, the last look lasts, and the narrator's voice comes down at the end of a
+  sentence instead of hanging in the air. The opening text stays off a mouth, and a caption waits for the first sound.
+- The 3D plan of a film no longer sends somebody through a closed door or into a sofa because the next shot begins there.
+- Hands-free voice in the app: one tap, and you talk with your agent. It hears when you are done, reads the answer aloud while it is still being written, and
+  goes quiet the moment you speak. Nothing is approved by voice: a step that needs your OK still shows its card, even in a chat that approves by itself.
+  Over plain http a browser gives no microphone. Echo on a real loudspeaker is not measured yet.
 - `desktop`: the agent reads and operates ordinary Windows programs through Windows' own accessibility controls, without your mouse and without pictures.
   It asks before every press, in plain words ("press Send in Outlook"), looks again after you answered, and never reads a password field. Calculator,
   Explorer, Paint and a form were tried; a normal window is read in under a third of a second.

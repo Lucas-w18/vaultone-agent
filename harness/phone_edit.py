@@ -135,6 +135,36 @@ def align(line: str, heard: list, a: float, b: float) -> list:
     return [[w, *x] for w, x in zip(mine, at, strict=True)]
 
 
+def begins(sound, rate: int, a: float, b: float) -> float:
+    """Where the first word really starts: the recogniser had "It" begin with the take, and he sat silent for 1.7 s under its caption (12-29)."""
+    import numpy as np
+    step = rate // 50
+    loud = [float(np.abs(sound[k:k + step]).max()) for k in range(int(a * rate), int(b * rate) - step, step)]
+    return round(a + .02 * max(0, next((k for k, x in enumerate(loud) if x > .05 * np.abs(sound).max()), 0) - 1), 2)
+
+
+def ring(bed, rate: int, seconds: float):
+    """The music `bed` stops, and its last half second dies away in a room until `seconds`."""
+    import numpy as np
+    n, k, r = int(seconds * rate), int(.03 * rate), np.random.default_rng(7)
+    out = np.zeros((n, 2), np.float32)
+    bed = bed[:n].copy()
+    bed[-k:] *= np.linspace(1, 0, k)[:, None]
+    out[:len(bed)] = bed
+    left = n - len(bed)
+    if left > k:
+        dry = bed[-rate // 2:]
+        room = r.standard_normal((rate, 2)) * np.exp(-6 * np.arange(rate) / rate)[:, None]
+        size = 2 * rate
+        tail = np.fft.irfft(np.fft.rfft(dry, size, axis=0) * np.fft.rfft(room, size, axis=0) / (1 + (np.fft.rfftfreq(size, 1 / rate) / 3500)[:, None] ** 2), size, axis=0)[len(dry):len(dry) + left]
+        tail *= .6 * np.sqrt((dry ** 2).mean()) / max(1e-9, np.sqrt((tail[:rate // 10] ** 2).mean()))
+        tail[:k] *= np.linspace(0, 1, k)[:, None]
+        z = min(left, rate // 5)
+        tail[-z:] *= np.linspace(1, 0, z)[:, None]
+        out[len(bed):] = tail
+    return out
+
+
 def said(e: dict, s: dict) -> list:
     return e["words"][s["line"][0]:s["line"][1]]
 
@@ -372,7 +402,9 @@ def over(body, text: str = "", thing=()) -> int:
     both = face.copy()
     if thing:
         both[int(thing[1] * 192):int(thing[3] * 192) + 1, int(thing[0] * 108):int(thing[2] * 108) + 1] = True
-    return next((y for no in (both, face) for y in range(190, 950, 30) if (y < 260 or y > 700) and not no[y // 10 - 1:y // 10 + tall, 8:100].any()), 940)
+    return next((y for no in (both, face) for y in range(190, 950, 30) if (y < 260 or y > 700) and not no[y // 10 - 1:y // 10 + tall, 8:100].any()),
+                # no room: over the hair or the chest, where it hides less. Always the chest, and it lay on his mouth while he spoke (12-29)
+                min((150, 940), key=lambda y: face[y // 10 - 1:y // 10 + tall, 8:100].sum()))
 
 
 # ---- the time line
@@ -411,6 +443,7 @@ def timeline(e: dict, frames) -> dict:
         if "score" in s:
             out["score"].append({"at": T(s["score"][0]), "a": s["score"][1], "b": s["score"][2]})
         t = end
+    out["said"] = round(t - next((s.get("after", .12) for s in reversed(e["shots"]) if "line" in s), 0), 3)      # where the last word ends
     t += e.get("hold", 0)
     for i, x in enumerate(out["score"]):
         x["to"] = out["score"][i + 1]["at"] if i + 1 < len(out["score"]) else t
@@ -462,6 +495,9 @@ class Edit:
     def ff(self, *a: str) -> bytes:
         return subprocess.run([self.ffmpeg, "-v", "error", "-y", *a], check=True, capture_output=True, stdin=subprocess.DEVNULL).stdout
 
+    def ff_in(self, sound, to: str) -> None:
+        subprocess.run([self.ffmpeg, "-v", "error", "-y", "-f", "f32le", "-ar", "48000", "-ac", "2", "-i", "-", "-c:a", "pcm_f32le", to], input=sound.astype("<f4").tobytes(), check=True, capture_output=True)
+
     def turn(self, doing: str):
         return gpu.model_turn(self.home, timeout=6 * 3600, soon=True, who="Vault Studio", doing=doing)
 
@@ -493,8 +529,13 @@ class Edit:
                 sound = spoken.pcm(self.ffmpeg, film := os.path.join(self.run, clip + ".mp4"))
                 spoken.save(self.ffmpeg, self.at(f"{clip}.wav"), sound)
                 ws = align(said_[n], listen(self.at(f"{clip}.wav")), 0, len(sound) / rate)
+                ws[0][1] = begins(sound, rate, *ws[0][1:])
+                last = f"PTS/{FASTER}"
+                if n == max({*told, *said_}):             # the last look lasts: what was filmed after the word, slower, instead of a frozen face
+                    z = (ws[-1][2] + .12 - max(0, ws[0][1] - .08 * FASTER)) / FASTER
+                    last = f"if(gt(T/{FASTER},{z:.3f}),({z:.3f}+(T/{FASTER}-{z:.3f})*{min(2.2, max(1, 1.2 / max(.1, len(sound) / rate / FASTER - ws[-1][2] / FASTER - .12))):.2f})/TB,PTS/{FASTER})"
                 # faster like the voice, picture and sound together, or the lips are late; it begins .08 s before the first word, where the time line puts it, and holds its last picture: a take that ended with the word had none for the pause (12-28)
-                self.ff("-ss", f"{max(0, ws[0][1] - .08 * FASTER):.3f}", "-i", film, "-an", "-vf", f"setpts=(PTS-STARTPTS)/{FASTER},fps={FPS},tpad=stop_mode=clone:stop_duration=1", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", os.path.join(self.run, f"said{n + 1}.mp4"))
+                self.ff("-ss", f"{max(0, ws[0][1] - .08 * FASTER):.3f}", "-i", film, "-an", "-vf", f"setpts=PTS-STARTPTS,setpts='{last}',fps={FPS},tpad=stop_mode=clone:stop_duration=1", "-c:v", "libx264", "-crf", "12", "-pix_fmt", "yuv420p", os.path.join(self.run, f"said{n + 1}.mp4"))
                 clip = f"said{n + 1}"
             a, z = max(0, ws[0][1] - .15), ws[-1][2] + .2
             piece = sound[int(a * rate):int(z * rate)]
@@ -505,8 +546,8 @@ class Edit:
             shots.append({"clip": clip, "line": [k, len(words)], "after": .3, **({"speaks": True} if n in said_ else {})})
         spoken.save(self.ffmpeg, self.at("voice.wav"), np.concatenate(track))
         shots[-2 if len(shots) > 1 else -1]["after"] = .55                          # one long pause, before the punchline; after every line it was slow
-        shots[-1]["after"] = .35                          # out right after the payoff
-        self.save("start.json", {"faster": FASTER, "hold": .25, "accent": "#d3232a", "key": "#ffd23f", "words": words, "shots": shots})
+        shots[-1]["after"] = .35
+        self.save("start.json", {"faster": FASTER, "hold": .95, "accent": "#d3232a", "key": "#ffd23f", "words": words, "shots": shots})
 
     def picture(self, s: dict, t: float, wide: int = 540):
         from PIL import Image
@@ -798,11 +839,17 @@ class Edit:
         hits = [s["at"] + (.12 if "poster" in s else 0) for s in d["shots"][1:]] + [p["at"] for s in d["shots"] for p in s["pops"]]
         near = lambda i: rise[max(0, i - 1):i + 2].max() if 0 <= i < len(rise) else 0  # noqa: E731
         lead = max(range(min(100, max(1, len(rise) - int(t * 50) - 3))), key=lambda k: sum(near(k + round(h * 50)) for h in hits)) / 50
+        # the music stops on its strongest beat after the last word and rings out. All reels broke off .6 s after the word, the song wherever it was: "awkward ending or cut" (owner, 12-29)
+        after = min(d.get("said", t - .6), t - .4)
+        stop = min(t - .15, max((after + .15 + k / 50 for k in range(26)), key=lambda x: near(round((lead + x) * 50))) + .22)
+        self.ff("-ss", f"{lead:.2f}", "-stream_loop", "-1", "-i", music, "-af", f"aresample=48000,aformat=sample_fmts=flt:channel_layouts=stereo,atrim=0:{stop:.3f},loudnorm=I=-24,aresample=48000", "-c:a", "pcm_f32le", "-y", self.at("bed.wav"))
+        bed = np.frombuffer(self.ff("-i", self.at("bed.wav"), "-f", "f32le", "-ac", "2", "-ar", "48000", "-"), np.float32).reshape(-1, 2)
+        self.ff_in(ring(bed, 48000, t), self.at("bed.wav"))
         g = [f"[0]atrim={a:.3f}:{b:.3f},asetpts=PTS-STARTPTS,aresample=48000,atempo={fast},afade=t=in:d=0.02,adelay={max(0, c) * 1000:.0f}:all=1[v{i}]" for i, (a, b, c) in enumerate(voice)]
         g += ["".join(f"[v{i}]" for i in range(len(voice))) + f"amix=inputs={len(voice)}:normalize=0,highpass=f=80,acompressor=threshold=0.1:ratio=3:attack=5:release=80,loudnorm=I=-15:TP=-2,aresample=48000,aformat=channel_layouts=stereo,apad,atrim=0:{t:.3f},asplit[v][k]",
-              f"[1]aresample=48000,aformat=channel_layouts=stereo,atrim=0:{t:.3f},asetpts=PTS-STARTPTS,loudnorm=I=-24,aresample=48000,afade=t=out:st={t - .5:.2f}:d=0.5[m]",
+              "[1]aformat=channel_layouts=stereo[m]",
               "[m][k]sidechaincompress=threshold=0.03:ratio=4:attack=20:release=250[d]", "[v][d]amix=inputs=2:normalize=0[a]"]
-        self.ff("-i", self.at("voice.wav") if self.has("voice.wav") else os.path.join(self.run, "voice.wav"), "-ss", f"{lead:.2f}", "-stream_loop", "-1", "-i", music, "-filter_complex", ";".join(g), "-map", "[a]", "-t", f"{t:.3f}", self.at("sound.wav"))
+        self.ff("-i", self.at("voice.wav"), "-i", self.at("bed.wav"), "-filter_complex", ";".join(g), "-map", "[a]", "-t", f"{t:.3f}", self.at("sound.wav"))
 
     def render(self, to: str) -> None:
         shutil.copyfile(os.path.join(SKILL, "scripts", "edit.html"), self.at("edit.html"))

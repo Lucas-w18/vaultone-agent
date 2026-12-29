@@ -101,6 +101,7 @@ class Live:
         self.cond = threading.Condition()
         self.base = 0                         # id of events[0] after trimming
         self.auto = False                     # approve every Ask (agent permissions: auto, or /auto on)
+        self.voice = False                    # hands-free turns must always ask, even in auto mode
         self.seen = 0.0                       # last time a phone was waiting for events
 
     def emit(self, kind: str, data: dict) -> None:
@@ -379,20 +380,21 @@ class Gateway:
                                        f"permissions {'auto' if live.auto else 'ask'}"})
 
     # ── turns ────────────────────────────────────────────────────────────────
-    def send(self, live: Live, text: str, *, images: list | None = None, wait: bool = False) -> dict:
+    def send(self, live: Live, text: str, *, images: list | None = None, wait: bool = False, voice: bool = False) -> dict:
         text = (text or "").strip()
         if images and not text:
             text = "(photo)"
         if not text:
             raise GatewayError("empty message")
-        if text.startswith("/") and not images:
+        if not voice and text.startswith("/") and not images:
             return self._command(live, text)
         to = TO_AGENT_RE.match(text)
-        if to and not images and to.group(1).lower() in self.project.agents()[0]:
+        if not voice and to and not images and to.group(1).lower() in self.project.agents()[0]:
             live.emit("info", {"text": self.message_agent(to.group(1), {"text": to.group(2)})["text"]})
             return {"started": False}
         if not self._busy.acquire(blocking=False):
             raise GatewayError("a turn is already running", 409)
+        live.voice = voice
         live.emit("user", {"text": text, **({"images": len(images)} if images else {})})
         t = threading.Thread(target=self._turn, args=(live, text, images or None), daemon=True, name=f"turn-{live.session.id}")
         t.start()
@@ -449,6 +451,7 @@ class Gateway:
             live.emit("error", {"error": f"{type(e).__name__}: {e}"})
             live.emit("done", {"stop": "error", "reason": str(e), "text": ""})
         finally:
+            live.voice = False
             self._busy.release()
 
     def _run_turn(self, live: Live, text: str, images: list | None = None) -> None:
@@ -482,7 +485,7 @@ class Gateway:
         return Checkpoints(live.dispatcher.workspace, self._proj(live.session.model).home)
 
     def _approve(self, live: Live, call: ToolCall, reason: str) -> bool | No:
-        if live.auto:
+        if live.auto and not live.voice:
             from ..app import auto_approver
             a = self._agent(live.session.model)
             full = a is not None and a.permissions == "full"
@@ -690,7 +693,7 @@ class Gateway:
         return path, "audio/wav"
 
     def hear(self, audio: str) -> dict:
-        """What the owner said into the app, as text for the message box: they read it before it is sent."""
+        """What the owner said into the app, for the message box or a hands-free turn."""
         from .. import hear, media
         from ..paths import find_ffmpeg
         ffmpeg = find_ffmpeg(media.config(self.project.home))

@@ -350,7 +350,8 @@ def test_a_corner_is_drawn_beside_the_first_picture_of_the_place_unless_it_is_el
     f.run = lambda g: b"png"
     f.write("place.png", b"png")
     f.corners()
-    assert [len(p) for p, _ in told] == [2, 1] and "driver's seat" in told[0][1] and "same place as in image 2" in told[0][1] and "image 2" not in told[1][1]
+    assert [len(p) for p, _ in told] == [2, 0] and "driver's seat" in told[0][1] and "same place as in image 2" in told[0][1]
+    assert "hospital room" in told[1][1] and "a bus" not in told[1][1].lower()                                             # another place: nothing of the first one
 
 
 def test_the_empty_place_is_drawn_without_the_thing_the_story_is_about(tmp_path, monkeypatch):

@@ -58,6 +58,7 @@ TOOL_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inlin
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 STATIC = {"/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/login.js": ("login.js", "text/javascript; charset=utf-8"),
+          "/voice.js": ("voice.js", "text/javascript; charset=utf-8"),
           "/gesture.js": ("gesture.js", "text/javascript; charset=utf-8"),
           "/app.css": ("app.css", "text/css; charset=utf-8"),
           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
@@ -246,7 +247,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _message(self, sid: str) -> dict:
         live = self.gw.get(sid)
-        return self.gw.send(live, self._text("text"), images=self._images(MAX_IMAGES))
+        return self.gw.send(live, self._text("text"), images=self._images(MAX_IMAGES), voice=self.data.get("voice") is True)
 
     def _mode(self, sid: str) -> dict:
         live = self.gw.get(sid)

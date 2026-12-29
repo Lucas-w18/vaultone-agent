@@ -95,3 +95,15 @@ def test_the_model_waits_for_a_render_an_agent_left_running(monkeypatch):
     assert media.after_render({}) and closed == [True]
     monkeypatch.setattr(media, "_rendering", lambda cfg: None)
     assert not media.after_render({})
+
+
+def test_a_comfyui_of_another_process_is_not_taken_for_our_own_dead_one(monkeypatch):
+    from harness import media
+    monkeypatch.setattr(media, "_proc", type("P", (), {"poll": lambda self: 1})())       # an agent shut ours between two turns
+    monkeypatch.setattr(media, "give_way", lambda clean: False)
+    monkeypatch.setattr(media.time, "sleep", lambda s: None)
+    c = media.Comfy({"url": "http://127.0.0.1:1"})
+    looks = [True, {"status": {"completed": True}, "outputs": {}}]
+    c.up, c._wedged, c._submit, c._known = lambda: True, lambda: False, lambda graph: "1", lambda pid: looks.pop(0)
+    c.start()
+    assert c.run({}) == []

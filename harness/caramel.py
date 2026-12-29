@@ -50,6 +50,27 @@ def _pcm(ffmpeg: str, path: str):
     return np.clip(x * (.1 / max(1e-4, float(np.sqrt(np.mean(x ** 2))))), -.97, .97)
 
 
+def lands(x, rate: int = RATE) -> float:
+    """How far the voice ends above (+) or below (-) its own middle, in semitones; 0 when too little is voiced to tell. Of 90 takes a third went up at the
+    end of a plain statement, and the story sounded unfinished: "it should not sound like awkward ending or cut" (owner, 12-29)."""
+    import numpy as np
+    n, step, low, high = int(.05 * rate), int(.01 * rate), rate // 400, rate // 65
+    if len(x) < n + high + step:
+        return 0.0
+    w = np.lib.stride_tricks.sliding_window_view(np.asarray(x, np.float32), n)[::step]
+    w = w[np.abs(w).max(1) > .06 * np.abs(x).max()]
+    size = 2 ** int(np.ceil(np.log2(2 * n)))
+    same = np.fft.irfft(np.abs(np.fft.rfft(w, size)) ** 2, size)[:, :high]
+    same = same / np.maximum(1e-12, same[:, :1]) / (1 - np.arange(high) / n)
+    part = same[:, low:]
+    best = part.max(1)
+    # the first peak that is nearly the highest: the highest alone is often an octave down
+    peak = (part[:, 1:-1] >= .9 * best[:, None]) & (part[:, 1:-1] >= part[:, :-2]) & (part[:, 1:-1] >= part[:, 2:])
+    voiced = (best > .6) & peak.any(1)
+    tone = rate / (low + 1 + peak[voiced].argmax(1))
+    return float(12 * np.log2(np.median(tone[-12:]) / np.median(tone))) if len(tone) > 15 else 0.0
+
+
 def speak(cfg: dict, ffmpeg: str, lines: list[str], out: str, voice: str = "female", tone: str = "normal", say=lambda _t: None) -> list[tuple[float, float]]:
     """All lines in one recording; back comes where each one lies in it, in seconds."""
     import numpy as np
@@ -67,12 +88,12 @@ def speak(cfg: dict, ffmpeg: str, lines: list[str], out: str, voice: str = "fema
             x = _pcm(ffmpeg, path)
             if len(x):
                 fit = hear.match(line, hear.heard(cfg, path))
-                takes.append((1 if fit > .99 else round(fit, 2), -abs(len(line.split()) / (len(x) / RATE) - PACE), seed, x))
-        best = max(takes, key=lambda t: t[:2], default=None)
+                takes.append((1 if fit > .99 else round(fit, 2), line.rstrip().endswith("?") or lands(x) < 1, -abs(len(line.split()) / (len(x) / RATE) - PACE), seed, x))
+        best = max(takes, key=lambda t: t[:3], default=None)
         if best is None or best[0] < .8:
             raise RuntimeError(f"the narrator never said this line right: {line}")
-        say(f"Line {i + 1}: take {best[2]}, words {best[0]:.0%} right")
-        x = best[3]
+        say(f"Line {i + 1}: take {best[3]}, words {best[0]:.0%} right")
+        x = best[4]
         spans.append((round(at, 3), round(at + len(x) / RATE, 3)))
         parts += [x, np.zeros(int(GAP * RATE), np.float32)]
         at += len(x) / RATE + GAP
