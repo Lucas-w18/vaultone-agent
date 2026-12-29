@@ -77,6 +77,7 @@ class ModelConfig:
     thinking: str = "none"
     vision: bool = False
     temperature: float | None = None
+    sampling: dict = field(default_factory=dict)   # the rest of what the model card asks for (top_p, top_k, min_p), sent as it stands
     enabled: bool = True
     think: bool | str | None = None    # Ollama `think`: true/false or a level in THINK_LEVELS; None = server default
     thinking_in_history: bool = False  # send the model's own earlier thinking back to it
@@ -91,6 +92,8 @@ class ModelConfig:
             raise ValueError(f"{self.name}: thinking must be one of {THINKING_MODES}")
         if isinstance(self.think, str) and self.think not in THINK_LEVELS:
             raise ValueError(f"{self.name}: think must be true/false/null or one of {THINK_LEVELS}")
+        if not isinstance(self.sampling, dict):
+            raise ValueError(f"{self.name}: sampling must be a mapping such as {{top_p: 0.95, top_k: 64}}")
         self.base_url = self.base_url.rstrip("/")
 
     def api_key(self) -> str | None:

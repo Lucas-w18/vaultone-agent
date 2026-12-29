@@ -27,6 +27,7 @@ MAX_DEPTH = 4
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv",
              "synced"}       # ~/.claude/skills/synced: claude.ai skills built on tools only Claude has
 BUILTIN = os.path.join(os.path.dirname(os.path.abspath(__file__)), "builtin_skills")
+TRIALS = "trials"            # tasks a skill proves itself on, in the form of evals/tasks: never shown to a model, they hold the answers
 INDEX_DESCRIPTION = 200      # chars per skill in the always-loaded index; load_skill shows the rest
 
 # Claude Code tool names -> ours (allowed-tools compatibility)
@@ -126,7 +127,7 @@ class Skill:
     def resources(self) -> list[str]:
         out = []
         for d, ds, fs in os.walk(self.path):
-            ds[:] = [x for x in ds if x not in SKIP_DIRS]
+            ds[:] = [x for x in ds if x not in SKIP_DIRS and not (d == self.path and x == TRIALS)]
             for f in fs:
                 rel = os.path.relpath(os.path.join(d, f), self.path).replace("\\", "/")
                 if rel != "SKILL.md":
@@ -138,6 +139,8 @@ class Skill:
         root = os.path.realpath(self.path)
         if os.path.normcase(os.path.commonpath([target, root])) != os.path.normcase(root):
             raise PermissionError("resource path escapes the skill directory")
+        if os.path.relpath(target, root).replace("\\", "/").split("/")[0].lower() == TRIALS:
+            raise PermissionError("the trials of a skill are not for the one who uses it")
         with open(target, encoding="utf-8", errors="replace") as f:
             return f.read()[:60_000]
 

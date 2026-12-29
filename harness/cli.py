@@ -43,6 +43,9 @@ def cmd_models(args) -> int:
                       str(m.context_length), "yes" if m.enabled else "no")
         con.print(t)
         return 0
+    if args.action == "trial" and (not args.only or args.only == (args.against or reg.default)):
+        con.print("Which model is new? `vaultone models trial --only NAME`, a name from `vaultone models list` that is not the one in use")
+        return 2
     names = [args.only] if args.only else [n for n, m in reg.models.items() if m.enabled]
     rows = []
     for n in names:
@@ -61,7 +64,17 @@ def cmd_models(args) -> int:
     disabled = [n for n, m in reg.models.items() if not m.enabled]
     if disabled and not args.only:
         con.print(f"[dim]skipped (disabled): {', '.join(disabled)}[/]")
-    return 0 if all(r["plain"] and r["tool"] and r["recovery"] for r in rows) else 1
+    fit = all(r["plain"] and r["tool"] and r["recovery"] for r in rows)
+    if args.action == "test" or not fit:                  # what can't call a tool needs no hour of tasks
+        return 0 if fit else 1
+    from . import evals
+    from .evals import trial
+    home, old = _home(args), args.against or reg.default
+    out = trial.run(args.only, old, models_path(args.models, home), evals.load_tasks(), record=os.path.join(home, "evals", "results.jsonl"),
+                    on_result=lambda r: con.print(f"  {'pass' if r.passed else 'FAIL'}  {r.task:<26} {r.seconds:>6.0f}s", highlight=False))
+    con.print(f"{'Take' if out['take'] else 'Keep'} {args.only if out['take'] else old}: {out['why']}. Solved only by {args.only}: {', '.join(out['won']) or 'none'}. "
+              f"Only by {old}: {', '.join(out['lost']) or 'none'}. {out['seconds'] / 60:.0f} minutes against {out['seconds_before'] / 60:.0f}.", highlight=False)
+    return 0
 
 
 SUITES = ("builtin", "swe", "swe-train", "swe-holdout", "all")
@@ -399,7 +412,27 @@ def cmd_skills(args) -> int:
     if args.action == "add":
         return skill_get.add(args.repo or "", args.skill, args.all)
     from .app import Project
+    if args.action == "trial":
+        return _skill_trial(args, _home(args))
     return skill_get.show(Project.at(args.home, args.workspace).skills())
+
+
+def _skill_trial(args, home: str) -> int:
+    from .evals import trial
+    from .models import Registry
+    path = models_path(args.models, args.home)
+    name, model = args.repo or "", args.model or Registry.load(path).default
+    folder = name if os.path.isdir(name) else os.path.join(home, "skills", name)
+    try:
+        out = trial.skill(folder, model, path, record=os.path.join(home, "evals", "results.jsonl"),
+                          on_result=lambda r: print(f"  {'pass' if r.passed else 'FAIL'}  {r.task:<26} {r.seconds:>6.0f}s  {'' if r.passed else r.why[:110]}", flush=True))
+    except (ValueError, OSError) as e:
+        print(e)
+        return 2
+    trial.keep(folder, Registry.load(path).get(model).model, out)
+    print(f"{model} on {out['tasks']} tasks: {out['with']} with {os.path.basename(folder)}, {out['without']} without, {out['seconds'] / 60:.0f} minutes against {out['seconds_before'] / 60:.0f}. "
+          f"{'It earns its place' if out['take'] else 'It has not proved itself yet'} (luck alone: {out['luck']:.0%}).")
+    return 0
 
 
 def cmd_mcp(args) -> int:
@@ -431,9 +464,10 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("-c", "--continue", dest="last", action="store_true", help="go on with this folder's last chat")
     ap.add_argument("--step-cap", type=int, default=100, help="most model steps in one turn of the chat")
     sub = ap.add_subparsers(dest="cmd")
-    m = sub.add_parser("models", help="list or smoke-test registered models; `models best` finds what suits this computer")
-    m.add_argument("action", choices=["list", "test", "best"])
-    m.add_argument("--only", help="test a single model (even if disabled)")
+    m = sub.add_parser("models", help="list or smoke-test registered models; `models best` finds what suits this computer, `models trial` puts a new one against yours")
+    m.add_argument("action", choices=["list", "test", "best", "trial"])
+    m.add_argument("--only", help="a single model (even if disabled)")
+    m.add_argument("--against", help="trial: the model it has to beat (default: the default model)")
     sub.add_parser("init", help="create the private home from templates/ (never overwrites)")
     ev = sub.add_parser("eval", help="run the eval suite: real coding tasks in fresh homes, checked by hidden tests")
     ev.add_argument("--model", help="model name from models.yaml (default: the default model)")
@@ -469,9 +503,10 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("report", help="something is wrong? the facts to paste into an issue, without anything private")
     br = sub.add_parser("bring", help="plug in what you already have: connectors, agents, instructions and models of other AI tools")
     br.add_argument("--yes", action="store_true", help="take everything it finds")
-    sk = sub.add_parser("skills", help="the skills it has; `skills add owner/repo` gets some from GitHub")
-    sk.add_argument("action", nargs="?", choices=["list", "add"], default="list")
-    sk.add_argument("repo", nargs="?", help="owner/repo, owner/repo/folder or a github.com link")
+    sk = sub.add_parser("skills", help="the skills it has; `skills add owner/repo` gets some from GitHub, `skills trial NAME` measures one against working without it")
+    sk.add_argument("action", nargs="?", choices=["list", "add", "trial"], default="list")
+    sk.add_argument("repo", nargs="?", help="owner/repo, owner/repo/folder or a github.com link; trial: the skill to measure, by name or folder")
+    sk.add_argument("--model", help="trial: the model to try it with (default: the default model)")
     sk.add_argument("--skill", action="append", help="only this one (repeatable)")
     sk.add_argument("--all", action="store_true", help="every skill in the repository")
     pm = sub.add_parser("permissions", help="show or change what agents may do: show | preset NAME | set TOOL GLOB do|ask|never")

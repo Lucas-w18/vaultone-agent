@@ -430,7 +430,7 @@ def ltx(cfg: dict, image: str, prompt: str, seconds: float = 5, width=704, heigh
                 f"{name}_split": {"class_type": "LTXVSeparateAVLatent", "inputs": {"av_latent": [name, 0]}}}
 
     end = bool(last) and not audio
-    sigmas = [1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0]
+    sigmas = list(LTX_STEPS)
     if follow:
         sigmas = [freedom] + [x for x in sigmas if x < freedom]
 
@@ -573,6 +573,40 @@ def ltx_cast(g: dict, people: list[str], place: str = "") -> dict:
     return g
 
 
+LTX_PLAN = "ltx-2.3-22b-ic-lora-union-control-ref0.5.safetensors"      # LTX-2 community licence, 654 MB; its nodes: github.com/Lightricks/ComfyUI-LTXVideo
+LTX_STEPS = (1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0)
+
+
+def ltx_plan(g: dict, depth: str, until: float = .909375) -> dict:
+    """The moving 3D plan as distances (`depth`, an uploaded clip) holds the first steps of an `ltx` graph with its `ltx_cast`: they decide where the camera is and
+    where and how large everything stands. From the step `until` on only the charts are in view, and they decide what it looks like. Held to the end, a man got the
+    dummy's body; painted over the plan instead, only 2 to 4 % of it were left and a hand-sized bear came out as big as a child (12-27, one shot, same seed, 13 ways).
+    The size of the graph must be a multiple of 128 both ways: the plan is seen at half the size of the draft."""
+    node = lambda kind, **inputs: {"class_type": kind, "inputs": inputs}                                    # noqa: E731
+    at = LTX_STEPS.index(until)
+    sigmas = lambda part: ", ".join(map(str, part))                                                         # noqa: E731
+    g["again"]["inputs"]["bypass"] = g["first"]["inputs"]["bypass"] = True                                  # no picture is the first frame
+    g["pos"]["inputs"]["text"] = g["pos"]["inputs"]["text"].removeprefix("Use the provided start image as the first frame. ")
+    charts = {k: v for k, v in g["in1"]["inputs"].items() if k not in ("positive", "negative", "latent")}
+    g |= {"plan": node("LTXICLoRALoaderModelOnly", model=["cast", 0], lora_name=LTX_PLAN, strength_model=1.0),
+          "deep_in": node("LoadVideo", file=depth), "deep": node("GetVideoComponents", video=["deep_in", 0]),
+          "held1": node("LTXAddVideoICLoRAGuide", positive=["cond", 0], negative=["cond", 1], vae=["vae", 0], latent=["first", 0], image=["deep", 0], frame_idx=0, strength=1.0,
+                        latent_downscale_factor=["plan", 1], crop="center", use_tiled_encode=False, tile_size=256, tile_overlap=64),
+          # the second half of the draft: the same noise goes on, without the plan
+          "free": node("LTXVCropGuides", positive=["in1", 0], negative=["in1", 1], latent=["s1_split", 0]),
+          "in3": node("ComfyUILTX25MSRMultiReferenceGuide", positive=["cond", 0], negative=["cond", 1], latent=["free", 2], **charts),
+          "av3": node("LTXVConcatAVLatent", video_latent=["in3", 2], audio_latent=["s1_split", 1]),
+          "s3_guide": node("LTXVDualCFGGuider", model=["cast", 0], positive=["in3", 0], negative=["in3", 1], video_cfg=1, audio_cfg=1),
+          "s3_sampler": node("KSamplerSelect", sampler_name="euler_ancestral"), "s3_sigmas": node("ManualSigmas", sigmas=sigmas(LTX_STEPS[at:])), "s3_noise": node("DisableNoise"),
+          "s3": node("SamplerCustomAdvanced", noise=["s3_noise", 0], guider=["s3_guide", 0], sampler=["s3_sampler", 0], sigmas=["s3_sigmas", 0], latent_image=["av3", 0]),
+          "s3_split": node("LTXVSeparateAVLatent", av_latent=["s3", 0])}
+    g["in1"]["inputs"] |= {"positive": ["held1", 0], "negative": ["held1", 1], "latent": ["held1", 2]}
+    g["s1_guide"]["inputs"]["model"], g["s1_sigmas"]["inputs"]["sigmas"] = ["plan", 0], sigmas(LTX_STEPS[:at + 1])
+    g["out1"]["inputs"] = {"positive": ["in3", 0], "negative": ["in3", 1], "latent": ["s3_split", 0]}
+    g["av2"]["inputs"]["audio_latent"] = ["s3_split", 1]
+    return g
+
+
 def seedvr2(images: list, width: int, height: int) -> dict:
     """SeedVR2 3B (one step, ComfyUI's own template): resize, then restore real
     detail at the new size; long clips are done in chunks to fit in VRAM."""
@@ -619,7 +653,9 @@ def relayvsr(images: list, detail: float = 0.6) -> dict:
 def music(cfg: dict, tags: str, seconds: float, bpm: int = 110, lyrics: str = "") -> dict:
     """ACE-Step 1.5 turbo: an instrumental bed for an ad (MIT; the project says
     it was trained only on licensed and royalty-free music)."""
+    from . import beat
     from .media import available_models
+    tags, named = beat.sheet(tags)
     if ACE_STEP not in available_models(cfg):
         raise RuntimeError("model file not installed: " + ACE_STEP)
     secs = round(max(5.0, min(float(seconds), 240.0)), 1)
@@ -630,7 +666,7 @@ def music(cfg: dict, tags: str, seconds: float, bpm: int = 110, lyrics: str = ""
             "clip": ["ckpt", 1], "tags": tags, "lyrics": lyrics.strip() or "[Instrumental]", "seed": seed, "bpm": int(bpm),
             "duration": secs, "timesignature": "4", "language": "en", "keyscale": "C major",
             "generate_audio_codes": True, "cfg_scale": 2.0, "temperature": 0.85, "top_p": 0.9, "top_k": 0,
-            "min_p": 0.0}},
+            "min_p": 0.0, **named}},
         "neg": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["pos", 0]}},
         "ms": {"class_type": "ModelSamplingAuraFlow", "inputs": {"model": ["ckpt", 0], "shift": 3}},
         "latent": {"class_type": "EmptyAceStep1.5LatentAudio", "inputs": {"seconds": secs, "batch_size": 1}},

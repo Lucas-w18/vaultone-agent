@@ -81,6 +81,30 @@ def test_failure_is_logged_backs_off_and_never_kills_the_loop(tmp_path):
     assert s.tick()[0]["job"] == "x" and len(calls) == 3
 
 
+def test_an_agent_that_finds_nothing_to_do_comes_less_often_until_there_is_work(tmp_path):
+    """The builder came every hour with an empty queue and held up the others in the line."""
+    clock, says, asked = Clock(), ["done: HEARTBEAT_OK"], []
+    s = Scheduler([Job("@b", 3600, lambda: says[-1], eases=True, woken=lambda last: bool(asked)), Job("watch", 3600, lambda: says[0])], str(tmp_path / "s.json"), clock=clock)
+
+    def hours(name):
+        """How many hours after its run it is due again."""
+        return (s.next_run(next(j for j in s.jobs if j.name == name)) - s.state[name]["last"]) / 3600
+    seen = []
+    for _ in range(6):
+        s.tick()
+        seen.append(hours("@b"))
+        clock.t += 6 * 3600
+    assert seen == [1, 1, 2, 4, 6, 6] and hours("watch") == 1      # the owner's own list keeps its pace
+    s.tick()
+    clock.t += 60
+    assert s.tick() == []
+    asked.append("a message")
+    says.append("done: built it")
+    assert [r["job"] for r in s.tick()] == ["@b"]                  # a message brings it at once, and work brings back its pace
+    asked.clear()
+    assert hours("@b") == 1
+
+
 def test_duplicate_names_refused(tmp_path):
     with pytest.raises(ValueError):
         Scheduler([Job("a", 1, lambda: 0), Job("a", 2, lambda: 0)], str(tmp_path / "s.json"))
@@ -230,3 +254,78 @@ def test_a_pause_holds_gpu_jobs_back_and_lets_the_rest_run(tmp_path):
     on[0] = False
     s.tick()
     assert ran == ["digest", "builder"]
+
+
+DIES = """
+import os, sys
+from harness.app import Project
+from harness.models.types import ModelConfig, Response, ToolCall
+from harness.scheduler import Scheduler, prompt_job
+
+class Client:
+    cfg = ModelConfig(name="fake", provider="ollama", model="f", base_url="http://x")
+    n = 0
+    def activate(self): pass
+    def complete(self, messages, tools=None):
+        self.n += 1
+        if self.n == 1:
+            return Response(tool_calls=[ToolCall("write_file", {"path": "one.txt", "content": "1"}, id="a")])
+        return Response(tool_calls=[ToolCall("write_file", {"path": "two.txt", "content": "2"}, id="b")])
+
+fake = Client()
+Project.client = lambda self, model=None: fake
+from harness.tools import Dispatcher
+real = Dispatcher.execute
+def execute(self, call):
+    res = real(self, call)
+    if call.id == "b":
+        os._exit(9)            # the power goes: nothing is cleaned up, nothing is saved any more
+    return res
+Dispatcher.execute = execute
+job = prompt_job(Project.at(sys.argv[1]), "@night", "6h", "write one.txt and two.txt")
+Scheduler([job], os.path.join(sys.argv[1], "s.json")).tick()
+"""
+
+
+def test_a_shift_goes_on_after_a_power_cut_and_knows_what_it_was_doing(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "DELEGATION.md").write_text("## Do\n- write_file: **\n")
+    assert subprocess.run([sys.executable, "-c", DIES, str(home)], cwd=Path(__file__).parents[1]).returncode == 9
+    seen = []
+
+    class Client(FakeClient):
+        def complete(self, messages, tools=None):
+            seen.append([dict(m) for m in messages])
+            return super().complete(messages, tools)
+    fake = Client([Response(text="both are there")])
+    monkeypatch.setattr(Project, "client", lambda self, model=None: fake)
+    job = prompt_job(Project.at(str(home)), "@night", "6h", "write one.txt and two.txt")
+    s = Scheduler([job], str(home / "s.json"))
+    assert [r["ok"] for r in s.tick()] == [True]                          # at once, not in six hours
+    calls = [c["function"]["arguments"] if "function" in c else c for m in seen[0] for c in m.get("tool_calls") or []]
+    assert "one.txt" in str(calls) and "two.txt" in str(calls)             # also the call it died in
+    assert "cut off" in seen[0][-1]["content"] and "interrupted" in str(seen[0])
+    assert s.tick() == [] and not (home / "running" / "_night.json").exists()
+
+
+def test_a_shift_that_brings_the_program_down_is_not_tried_for_ever(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    project, n = Project.at(str(home)), []
+
+    class Client(FakeClient):
+        def complete(self, messages, tools=None):
+            n.append(len(messages))
+            raise SystemExit
+    monkeypatch.setattr(Project, "client", lambda self, model=None: Client([]))
+    for left in (1, 2, 2):                                                 # the shift, once more, then not before its next slot
+        s = Scheduler([prompt_job(project, "@night", "6h", "go")], str(tmp_path / "s.json"))
+        if left == 2 and len(n) == 2:
+            assert s.tick() == []
+        else:
+            with pytest.raises(SystemExit):
+                s.tick()
+        assert len(n) == left
+    assert project.gate().check("write_file", {"path": project._h("running/_night.json"), "content": "x"}) == "never"

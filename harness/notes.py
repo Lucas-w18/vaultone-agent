@@ -3,6 +3,7 @@
     <home>/USER.md, MEMORY.md     loaded into every session
     <home>/memory/<topic>.md      one subject each; a session sees the topic and its first line, and reads the rest
                                   with memory_read when a task touches it
+A note names its neighbours as [[topic]]. Whoever reads one sees where to go on, in both directions, so nobody has to load it all.
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ MAX_CHARS = 20_000             # of one file
 MAX_TOPICS = 60
 ABOUT_CHARS = 140
 TOPIC = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
+LINK = re.compile(r"\[\[([a-z0-9][a-z0-9-]{0,47})\]\]")
 
 
 def _path(home: str, target: str) -> str:
@@ -37,19 +39,39 @@ def _text(path: str) -> str:
         return f.read()
 
 
+def about(home: str, topic: str) -> str:
+    """The first line of a note: what it is about."""
+    return next((ln.strip("# ").strip() for ln in _text(_path(home, topic)).splitlines() if ln.strip("# ")), "")[:ABOUT_CHARS]
+
+
+def graph(home: str) -> dict[str, set[str]]:
+    """Which note names which others."""
+    return {t: set(LINK.findall(_text(_path(home, t)))) - {t} for t in topics(home)}
+
+
+def faults(home: str) -> list[str]:
+    """What makes the notes hard to use: a link to nothing, a note nobody is led to, one that is nearly full."""
+    links = graph(home)
+    led = {x for names in links.values() for x in names}
+    return ([f"{t} links to {x}, which does not exist" for t, names in links.items() for x in sorted(names - set(links))]
+            + [f"nothing links to {t} and it links to nothing" for t, names in links.items() if len(links) > 1 and not names and t not in led]
+            + [f"{t} is nearly full; split it" for t in links if len(_text(_path(home, t))) > MAX_CHARS * .8])
+
+
 def index(home: str) -> str:
     """The list of notes for the system prompt."""
-    lines = []
-    for topic in topics(home):
-        first = next((ln.strip("# ").strip() for ln in _text(_path(home, topic)).splitlines() if ln.strip("# ")), "")
-        lines.append(f"- {topic}: {first[:ABOUT_CHARS]}")
+    lines = [f"- {topic}: {about(home, topic)}" for topic in topics(home)]
     return "## Notes (memory_read a topic before work it covers)\n" + "\n".join(lines) if lines else ""
 
 
 def read(home: str, target: str) -> str:
     text = _text(_path(home, target))
-    if text or target in ALWAYS:
+    if target in ALWAYS:
         return text or f"({target} is empty)"
+    if text:
+        links = graph(home)
+        near = sorted((links.get(target, set()) & set(links)) | {t for t, names in links.items() if target in names})
+        return text + ("\nNext to this note:\n" + "\n".join(f"- {t}: {about(home, t)}" for t in near) + "\n" if near else "")
     raise ValueError(f"no note {target!r}; topics: {', '.join(topics(home)) or 'none yet'}")
 
 

@@ -8,7 +8,7 @@ const ANGLE = { "eye level": "Eye level", "low angle": "From below", "high angle
 const LENS = [[18, "Very wide"], [28, "Wide"], [40, "Natural"], [65, "Long"], [100, "Very long"]];
 const MOVE = { static: "Stays still", "push in": "Goes closer", "pull back": "Goes back", "side tracking": "Goes beside", "backward tracking": "Goes ahead", "arc 180": "Goes around", "arc 360": "Goes far around",
   "vertical arc": "Rises over them", "crane up": "Goes up", "crane down": "Comes down", drone: "Flies high", fpv: "Flies low and fast", pov: "Somebody's eyes", selfie: "Held at arm's length", pendulum: "Swings left and right", handheld: "Held in the hand" };
-const POSE = { stand: "Stands", sit: "Sits", lean: "Leans forward", walk: "Walks", run: "Runs", reach: "Reaches out", startle: "Throws the arms up", lie: "Lies down", fall: "Lies face down" };
+const POSE = { stand: "Stands", sit: "Sits", floor: "Sits on the floor", lean: "Leans forward", walk: "Walks", run: "Runs", reach: "Reaches out", startle: "Throws the arms up", lie: "Lies down", fall: "Lies face down" };
 const STAY = ["static", "handheld", "selfie", "pov", "pendulum"];        // moves that stay about where they start
 const rad = Math.PI / 180, V = (x, y, z) => new T.Vector3(x, y, z);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), round = (v, n = 3) => +v.toFixed(n), list = (v) => v.toArray().map((x) => round(x, 4));
@@ -278,7 +278,7 @@ export function openPlan({ brief, tall, job, done }) {
           if (far > .15) return;
           const ways = [0, 45, -45, 90, -90, 135, -135, 180].map((d) => ({ x: round(a.x + Math.sin((a.face + d) * rad) * 1.2), z: round(a.z + Math.cos((a.face + d) * rad) * 1.2) }));
           const free = ways.find((w) => !plan.set.some((p) => (p.y || 0) < 1.6 && (p.y || 0) + p.h > .35 && over(p, w.x, w.z, .25))) || ways[0];           // ahead, unless something stands there
-          change(() => { k = 1; if (["sit", "lie"].includes(b.pose)) put(m.who, 1, { pose: "stand" }); put(m.who, 1, free); }); refit = true; say("Drag “end” to where the walk goes.");
+          change(() => { k = 1; if (["sit", "floor", "lie"].includes(b.pose)) put(m.who, 1, { pose: "stand" }); put(m.who, 1, free); }); refit = true; say("Drag “end” to where the walk goes.");
         });
       } else for (const p of Object.keys(POSE)) chip(POSE[p], [a, b][side].pose === p, () => change(() => also(put(m.who, side, { pose: p }))));
     } else if (sel) { all(name(plan.set[sel.i].thing)); segs.appendChild(el("p", "muted small", "Drag it over the floor. It stands there in every shot."));

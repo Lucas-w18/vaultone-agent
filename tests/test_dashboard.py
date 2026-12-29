@@ -76,6 +76,26 @@ def test_media_items_read_sidecars_and_pair_posters(tmp_path):
         dashboard.media_path(str(tmp_path), "../secret.png")
 
 
+def test_media_limit_keeps_older_hooks_but_skips_unshown_sidecars(tmp_path, monkeypatch):
+    m = tmp_path / "media"
+    m.mkdir()
+    for ts, name in enumerate(("a", "b", "a-hook2"), 100):
+        clip = m / f"{name}.mp4"
+        clip.touch()
+        os.utime(clip, (ts, ts))
+        (m / f"{name}.json").write_text(json.dumps({"hook": name}))
+    expected = dashboard.media_items(str(tmp_path))
+    reads, read = [], Path.read_text
+
+    def record(path, **kw):
+        reads.append(path.name)
+        return read(path, **kw)
+    monkeypatch.setattr(Path, "read_text", record)
+    assert dashboard.media_items(str(tmp_path), 1) == expected[:1]
+    assert [v["hook"] for v in expected[0]["versions"]] == ["a", "a-hook2"]
+    assert sorted(reads) == ["a-hook2.json", "a.json"]
+
+
 def test_files_never_leave_the_workspace_or_show_secrets(tmp_path):
     (tmp_path / "notes.md").write_text("hello", encoding="utf-8")
     (tmp_path / ".env").write_text("KEY=1", encoding="utf-8")

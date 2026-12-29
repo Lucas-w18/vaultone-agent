@@ -144,7 +144,7 @@ def _collar(mask, heads: float = 7.5) -> int:
         return y0 + round(tall * usual)
     neck = min((y for y in rows if y < y0 + tall * usual * 1.25), key=rows.get, default=min(rows))
     out = next((y for y in rows if y > neck and rows[y] > 1.3 * rows[neck]), 0)       # hair down to the shoulders shows no neck
-    return min(max(out, y0 + round(tall * usual)), y0 + round(tall * usual * 1.2)) if out else y0 + round(tall * usual * 1.08)
+    return min(max(out, y0 + round(tall * usual)), y0 + round(tall * usual * 1.2)) if out else y0 + round(tall * usual * 1.2)      # no neck to be seen: a heavy man's chin stayed on at 1.08
 
 
 def _no_head(im, mask, heads: float = 7.5) -> None:
@@ -161,8 +161,10 @@ def _shoulders(mask) -> int:
     """The row where the shoulders begin: much wider than the row halfway up to the top of the head. 0 when there is none in the picture."""
     small = mask.point(lambda v: 255 if v > 128 else 0).resize((100, 200))
     wide = [b[2] - b[0] if (b := small.crop((0, y, 100, y + 1)).getbbox()) else 0 for y in range(200)]
-    top = next((y for y, w in enumerate(wide) if w), 200)
-    return next((round(y * mask.height / 200) for y in range(top + 20, 200) if wide[y] > 1.6 * wide[(top + y) // 2] > 0), 0)
+    top = next((y for y, w in enumerate(wide) if w > 8), 200)      # a hair that stands up is not the top of the head
+    # and nobody's shoulders are nearer to the top of the head than the head is wide: a chart's face was a piece of forehead (12-27)
+    tall = lambda y: (y - top) * mask.height / 200 > .9 * wide[(top + y) // 2] * mask.width / 100                       # noqa: E731
+    return next((round(y * mask.height / 200) for y in range(top + 20, 200) if wide[y] > 1.6 * wide[(top + y) // 2] > 0 and tall(y)), 0)
 
 
 def _close(head, mask, shape: float, heads: float = 7.5):
@@ -186,6 +188,25 @@ def _close(head, mask, shape: float, heads: float = 7.5):
     return page
 
 
+def _one(mask):
+    """Only the largest piece of a cut-out. A second, floating face beside the back view was on a chart, and every shot was filmed from it (12-27)."""
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter
+    small = mask.resize((max(1, mask.width // 6), max(1, mask.height // 6))).point(lambda v: 255 if v > 100 else 0)
+    pieces, n = small.load(), 0
+    sizes = {}
+    for y in range(small.height):
+        for x in range(small.width):
+            if pieces[x, y] == 255 and n < 254:
+                n += 1
+                ImageDraw.floodfill(small, (x, y), n)
+                sizes[n] = small.histogram()[n]
+    if len(sizes) < 2:
+        return mask
+    keep = max(sizes, key=sizes.get)
+    body = small.point(lambda v: 255 if v == keep else 0).filter(ImageFilter.MaxFilter(3)).resize(mask.size, Image.NEAREST)
+    return ImageChops.darker(mask, body)
+
+
 def lay_out(face: bytes, front: bytes, back: bytes, size=(1536, 864), masks: tuple[bytes, ...] | None = None, heads: float = 7.5) -> bytes:
     """A character's chart in 16:9 on one flat grey, as the owner wants it: left the face in close-up, in the middle the whole body from the front with its head
     cropped off, right the whole body from behind. Only the close-up may show a face. `masks`: the cut-outs of the two bodies and of the face; without them
@@ -203,7 +224,7 @@ def lay_out(face: bytes, front: bytes, back: bytes, size=(1536, 864), masks: tup
     for i, png in enumerate((front, back)):
         im = Image.open(io.BytesIO(png)).convert("RGB")
         if masks:
-            mask = Image.open(io.BytesIO(masks[i])).convert("L").resize(im.size)
+            mask = _one(Image.open(io.BytesIO(masks[i])).convert("L").resize(im.size))
         else:
             mask = Image.new("L", im.size, 0)
             mask.paste(255, _figure(im))

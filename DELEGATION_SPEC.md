@@ -93,3 +93,9 @@ NTFS stream suffixes (`file::$DATA`) and `\\?\` prefixes are stripped first.
   commands can be obfuscated.
 - Prefer narrow Do rules over broad ones; let unmatched default to Ask.
 - No model participates in a decision. If you need judgment, use Ask.
+
+## In other apps
+
+`vaultone-gate` reads this file as a `PreToolUse` hook of Claude Code and Codex. It refuses what Never matches, asks (or, where a hook can't
+ask, stops) for what Ask matches, and stays silent for the rest, so the app's own permissions decide. Setup and limits:
+[docs/AGENT-FOLDER.md](docs/AGENT-FOLDER.md).

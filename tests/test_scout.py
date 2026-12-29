@@ -35,3 +35,18 @@ def test_only_new_and_usable_things_are_suggested_and_only_once(tmp_path):
 def test_the_licence_decides():
     assert scout.verdict("agpl-3.0", 1, 40) == scout.verdict("cc-by-nc-sa-4.0", 1, 40) == "not for products"
     assert scout.verdict("mit", 1, 40) == "" and "too big" in scout.verdict("mit", 41, 40) and scout.verdict("other", 1, 40)
+
+
+def test_a_new_model_that_thinks_is_named_once_and_by_the_size_it_would_have_here(tmp_path):
+    rows = {"org/thinker-30b": 30e9, "org/giant": 400e9, "somebody/thinker-30b-GGUF": 30e9}
+
+    def answer(request):
+        path = request.url.path
+        if path == "/api/models":
+            own = request.url.params["pipeline_tag"] == "text-generation"
+            return httpx.Response(200, json=[{**model(n), "tags": ["license:mit", *(["base_model:org/thinker-30b"] if "GGUF" in n else [])]} for n in rows] if own else [])
+        if path.startswith("/api/models/"):
+            return httpx.Response(200, json={"safetensors": {"total": rows[path[len("/api/models/"):]]}, "siblings": [{"rfilename": "model-1-of-9.safetensors", "size": 5e9}]})
+        return httpx.Response(500)
+    text = scout.look(str(tmp_path), httpx.Client(transport=httpx.MockTransport(answer)))
+    assert "thinking and code: org/thinker-30b (mit, 16.5 GB" in text and "giant" not in text and "GGUF" not in text

@@ -437,3 +437,19 @@ def test_a_model_that_finds_no_room_is_loaded_once_more(monkeypatch):
     p = providers.LlamaCppProvider(cfg(provider="llamacpp", base_url="http://127.0.0.1:8080/v1", model="muse"),
                                    httpx.Client(transport=httpx.MockTransport(answer)))
     assert p.complete([{"role": "user", "content": "x"}], None).text == "hi" and did == ["made room"]
+
+
+def test_the_sampling_of_the_model_card_goes_out_with_every_request(tmp_path, monkeypatch):
+    from harness import media
+    from harness.models.providers import OllamaProvider, OpenAIProvider
+    card = {"top_p": .95, "top_k": 64, "min_p": 0}
+    body = OpenAIProvider(cfg(provider="llamacpp", base_url="http://h", sampling=card))._request([], None)[0]
+    assert card.items() <= body.items()
+    assert card.items() <= OllamaProvider(cfg(sampling=card))._body([], None)["options"].items()
+    with pytest.raises(ValueError, match="sampling"):
+        cfg(sampling="top_k 64")
+    (tmp_path / "models.yaml").write_text(json.dumps({"models": {"eyes": {"provider": "llamacpp", "model": "m", "base_url": "http://h/v1", "think": "low", "sampling": card}}}))
+    monkeypatch.setattr(media.os.path, "expanduser", lambda p: str(tmp_path) if p == "~/.vaultone" else p)
+    seen = []
+    media.see("eyes", "what is it?", [], temperature=.8, http=scripted([{"choices": [{"message": {"content": "a cup"}}]}], seen))
+    assert card.items() <= seen[0][1].items() and seen[0][1]["temperature"] == .8

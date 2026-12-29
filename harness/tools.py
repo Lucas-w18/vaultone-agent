@@ -372,11 +372,17 @@ def _own_path() -> str:
     return f'export PATH={shlex.quote(":".join(own))}:"$PATH"; ' if own else ""
 
 
+def _python3() -> str:
+    """Windows answers `python3` with an advert for its store where Python was installed the ordinary way: 10 of 92 test runs lost a step to it (12-28)."""
+    store = lambda name: "windowsapps" in (shutil.which(name) or "windowsapps").lower()                          # noqa: E731
+    return 'python3() { python "$@"; }; ' if store("python3") and not store("python") else ""
+
+
 def shell_command(command: str) -> list[str]:
     """`bash` everywhere it exists (Git Bash on Windows); PowerShell or sh otherwise."""
     bash = _windows_bash() if os.name == "nt" else shutil.which("bash")
-    if bash and os.name != "nt":
-        command = _own_path() + command
+    if bash:
+        command = (_python3() if os.name == "nt" else _own_path()) + command
     if bash:
         return [bash, "-lc", command]
     if os.name == "nt":
@@ -635,7 +641,8 @@ class Dispatcher:
     def _run(self, name: str, args: dict, decision: str) -> ToolResult:
         try:
             if name.startswith("mcp__"):
-                return ToolResult(_clip(self.mcp.call(name, args)), False, decision)
+                from . import web
+                return ToolResult(_clip(web.UNTRUSTED.format(url=name.split("__")[1]) + self.mcp.call(name, args)), False, decision)
             out = getattr(self, "_t_" + name)(**args)
             text, imgs = out if isinstance(out, tuple) else (out, [])
             return ToolResult(_clip(text), False, decision, images=imgs)

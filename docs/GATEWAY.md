@@ -100,6 +100,15 @@ and do it." Give `board_post` only to an agent whose job is to find work: in tes
 and could also post made up tasks once it was empty. The tools appear once there is a board. An agent with its own `tools:` list needs them in that list, and a
 home created before this version needs `- board_*: *` under `## Do`.
 
+## Gesture controls
+
+Agents tab, top card: steer with earbuds, phone locked, without speaking. One pinch turns it on or off, two are yes,
+three are no; press and hold stays the earbuds' own. It says what needs you: all the choices, then one by one. With
+nothing to decide you get a short brief and it turns itself off. After other audio played, turn it on in the app; a phone shortcut that
+opens `/?gesture` needs one tap anywhere. `agents/captain.md` is the agent behind it: it can look things up and
+hand out work, and has no tool to post, spend, delete or change files. An approval takes two different gestures, and
+one about posting, money, deleting or sending stays on the screen.
+
 ## Notifications and the daily digest
 
 Put an ntfy topic or a Telegram bot in `<home>/notify.json` (the formats are in `harness/notify.py`). Pushed at once:

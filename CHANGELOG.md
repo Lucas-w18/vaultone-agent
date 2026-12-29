@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- `vaultone-gate`: your DELEGATION.md also works inside Claude Code and Codex, as a hook that checks every call. It only makes them stricter. Tried in both
+  apps: protected files, forbidden commands and pushes were stopped, ordinary edits went through.
+- A draft of an open format: [The agent is a folder](docs/AGENT-FOLDER.md). What exists already (AGENTS.md, skills, MCP) stays as it is; rules, trials and
+  receipts are the parts we add.
+- A scheduled agent goes on after a crash or a power cut: same session, once, and it looks first whether its last call went through. What it is about to do
+  is written down before it does it.
+- A skill's trial result is kept in the skill's own folder and shown by `vaultone skills`: on which model it helped, and by how much. It lapses when the
+  text changes.
+- `sampling` in models.yaml: what a model's card asks for besides the temperature (top_p, top_k, min_p). A server's own defaults are rarely the card's.
+- The phone app's lists open about three times faster when there are many chats or files: only what is shown is read.
+- code-video can draw a history with cut-out dolls: `film-dolls`, a 55-second true story with crowds and camera moves, made without a graphics card.
+- code-video has a new film to start from: `film-frame`, a history or a making-of in one fixed frame, with cuts that follow the voice.
+- `vaultone scout` also watches for new thinking models that fit a 16 GB card, and leaves out re-packed copies of old ones.
+- Music follows the tempo, key and meter you name: they go into the model's own fields. Before, every piece was asked for in C major and 4/4.
+- Films: a shot that was refused once is drawn from the person, the product and the place, not again from the same picture, which kept people in one pose.
 - macOS: ffmpeg is taken from `brew install ffmpeg-full`, because the plain one draws no captions.
 
 ## 0.4.0

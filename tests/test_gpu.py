@@ -197,7 +197,21 @@ def _stand(home, order, name, **kind):
     return t
 
 
-def test_the_line_goes_by_what_the_work_is_for_and_then_by_who_came_first(tmp_path):
+def test_a_self_test_stays_out_of_the_gaps_of_a_film(tmp_path, monkeypatch):
+    from harness import gpu
+    home, order = str(tmp_path), []
+    monkeypatch.setattr(gpu, "QUIET", 5.0)
+    with model_turn(home, soon=True):
+        t = _stand(home, order, "self-test", spare=True)
+    time.sleep(1)
+    with model_turn(home, soon=True, timeout=5):
+        order.append("the film's next step")
+    t.join(30)
+    assert order == ["the film's next step", "self-test"]
+
+
+def test_the_line_goes_by_what_the_work_is_for_and_then_by_who_came_first(tmp_path, monkeypatch):
+    monkeypatch.setattr("harness.gpu.QUIET", 0.0)
     home, order = str(tmp_path), []
     with model_turn(home):
         line = []

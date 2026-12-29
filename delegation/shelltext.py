@@ -6,6 +6,7 @@ read for certain it does not guess at: the caller then gets the whole command ba
 from __future__ import annotations
 
 import re
+import shlex
 
 # Outside a here-document: words that may expand a quoted star after all (another shell, find, git, a glob function).
 EXPANDERS = re.compile(r"\$\(|`|--(?:include|exclude)|shell\s*=\s*True|\b(?:find|fd|git|eval|exec|xargs|parallel|\w*sh|cmd|powershell|system|popen|"
@@ -285,3 +286,43 @@ def _braces(text: str) -> list[str]:
         else:
             done.append(todo.pop(0))
     return done + todo
+
+
+# Programs with no option that writes a file or starts another program. Not here, for that reason: find (-delete), sort (-o), uniq, tree, file (-C), sed.
+_READERS = frozenset({"cat", "head", "tail", "ls", "wc", "pwd", "echo", "grep", "cut", "stat", "true", "cd"})
+_QUIET = re.compile(r"(?<=\s)(?:2>&1|[12]?>\s?/dev/null)(?=[\s;|]|$)")              # sends output nowhere: writes no file
+_NOT_PLAIN = re.compile(r"[\\`\x00-\x08\x0a-\x1f\x7f]|\$[({'\"]")                    # escapes, substitutions, more than one line
+
+
+def only_reads(cmd: str) -> bool:
+    """Whether this command can do nothing but look: one line, every program in it a reader, no output into a file. `False` means "not
+    sure". Reading AGENTS.md this way is what the read tool may do anyway; 12 of 66 refusals in two weeks were `cat ~/.codex/AGENTS.md`."""
+    cmd = _QUIET.sub(" ", cmd.strip())
+    if _NOT_PLAIN.search(cmd):
+        return False
+    lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+    lex.whitespace_split, lex.commenters = True, ""
+    try:
+        words = list(lex)
+    except ValueError:                                       # a quote that does not close
+        return False
+    part: list[str] = []
+    for w in [*words, ";"]:
+        if w in (";", "&&", "||", "|"):
+            if part and not _reads(part):
+                return False
+            part = []
+        elif w and set(w) <= set("();<>|&"):                  # `>`, `&`, `(`: a file, the background, a subshell
+            return False
+        else:
+            part.append(w)
+    return bool(words)
+
+
+def _reads(part: list[str]) -> bool:
+    if part[0] != "git":
+        return part[0] in _READERS
+    rest = part[3:] if part[1:2] == ["-C"] else part[1:]
+    if any(w.startswith("--ou") or re.search(r"[$*?\[{]", w) for w in rest):          # git takes `--outp=x` for --output; a variable or star may hold one
+        return False
+    return rest[:1] in (["status"], ["log"]) or rest in (["branch"], ["branch", "-a"], ["branch", "--show-current"])

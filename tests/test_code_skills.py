@@ -244,12 +244,36 @@ def test_a_finished_still_is_thrown_onto_the_set_and_moves_with_it(tmp_path):
     assert 0 < red[1] <= red[0], red
 
 
-@pytest.mark.parametrize("name", ["film-map", "film-moon", "film-water"])
+@pytest.mark.parametrize("name", ["film-map", "film-moon", "film-water", "film-frame", "film-dolls"])
 def test_a_finished_film_is_taken_whole_and_has_nothing_to_fix(tmp_path, name):
     code, said = _run("code-video", "scene.py", "take", name, tmp_path / "f")
     assert code == 0 and "rewrite it" in said, said
     code, said = _run("code-video", "render.py", tmp_path / "f" / "scene.html", tmp_path / "s.jpg", "--sheet", 3, "--no-blur")
     assert code == 0 and "no problems found" in said, said
+
+
+def test_the_cuts_of_a_one_frame_film_follow_the_voice(tmp_path):
+    assert _run("code-video", "scene.py", "take", "film-frame", tmp_path / "f")[0] == 0
+    data = tmp_path / "f" / "film-frame.data.js"
+    code, said = _run("code-video", "frame.py", data, "0-2,2.5-4.5")
+    assert code == 0 and '--at "0.12,3.44"' in said, said                       # 2 s of voice and 1.2 s to look
+    now = data.read_text(encoding="utf-8")
+    assert "{ at: 3.32, num: \"1927\"" in now and "{ at: 3.74, num: \"1903\"" in now       # the second line runs on over the quick beat
+    assert "{ at: 6.44, stop: true } ], seconds: 8.84" in now
+    code, again = _run("code-video", "frame.py", data, "0-2,2.5-4.5")
+    assert again == said and data.read_text(encoding="utf-8") == now
+    code, said = _run("code-video", "frame.py", data, "0-2,2.5-4.5,5-6")
+    assert code != 0 and "3 lines in the recording, 2 in the film" in said
+
+
+def test_the_cuts_of_a_doll_film_follow_the_voice(tmp_path):
+    assert _run("code-video", "scene.py", "take", "film-dolls", tmp_path / "f")[0] == 0
+    data = tmp_path / "f" / "film-dolls.data.js"
+    spans = ",".join(f"{i * 3}-{i * 3 + 2}" for i in range(14))
+    code, said = _run("code-video", "frame.py", data, spans)
+    assert code == 0 and '--at "0.3,3.05,' in said, said                        # 2 s of voice, .5 after it, .25 before the next
+    assert "voice: [39, 41], before: 0.25" in data.read_text(encoding="utf-8")
+    assert _run("code-video", "frame.py", data, "0-2,3-5")[0] != 0
 
 
 def test_a_music_bed_is_as_long_as_the_film_and_stops_where_it_is_told(tmp_path):
@@ -304,6 +328,32 @@ def test_somebody_at_the_back_stands_out_from_the_wall_in_the_picture_of_distanc
         browser.close()
     x, y = seen["x"] * 640, seen["y"] * 360
     assert im.getpixel((int(x), int(y))) - im.getpixel((int(x + 60), int(y))) > 12
+
+
+def test_a_window_is_not_in_the_guide_of_the_video_model():
+    """The picture of the place has it on the left, the plan at the back: a cloth hung behind the man."""
+    import json
+
+    from playwright.sync_api import sync_playwright
+
+    from harness import crew
+    b = crew.read(json.dumps({"cast": [{"id": "dan", "look": "a man"}], "place": {"look": "a room"},
+                              "set": [{"thing": "back wall", "w": 7, "h": 2.8, "d": .15, "z": -2.3}, {"thing": "window", "w": 1.4, "h": 1.4, "d": .5, "x": 1.2, "y": 1, "z": -2}],
+                              "shots": [{"size": "wide shot", "who": ["dan"], "action": "x", "seconds": 3, "marks": [{"who": "dan", "x": 0, "z": -1.3, "face": 0}]}]}))
+    bare = {**b, "set": [x for x in b["set"] if x["thing"] != "window"]}
+    with sync_playwright() as p:
+        browser = p.chromium.launch(args=["--allow-file-access-from-files", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+        page = browser.new_page(viewport={"width": 640, "height": 360})
+        page.goto((SKILLS / "code-video" / "scripts" / "mockup.html").as_uri())
+        page.wait_for_function("window.ready", timeout=30000)
+        seen = {}
+        for name, brief in (("with", b), ("bare", bare)):
+            for how in ("depth()", "deep(0)"):
+                page.evaluate("([b, n]) => { shoot(b, n) }", [brief, 0])
+                page.evaluate(f"() => {{ {how} }}")
+                seen[name, how] = page.screenshot()
+        browser.close()
+    assert seen["with", "deep(0)"] == seen["bare", "deep(0)"] and seen["with", "depth()"] != seen["bare", "depth()"]      # the picture of the place is still drawn with it
 
 
 @pytest.mark.parametrize("film", ["film-turn", "film-air", "film-ask", "film-blank"])

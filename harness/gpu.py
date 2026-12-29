@@ -24,6 +24,7 @@ WAITING_FRESH = 3.0                             # seconds since a waiter last sa
 # How long each kind of work lets newer work go first. The owner is always next; an agent that has waited an hour stands
 # level with what was asked for just now, so nobody waits for ever; self-tests fill the time that nobody else wants.
 BEHIND = {"soon": 0.0, "agent": 3600.0, "spare": 12 * 3600.0}
+QUIET = 180.0                                   # seconds without the owner's work before a self-test may start: a film pauses between two steps
 SAMPLE = 20.0                                   # seconds between two looks at how busy the card is
 LOG_BYTES = 4_000_000
 
@@ -320,15 +321,26 @@ def model_turn(home: str | None = None, *, timeout: float = 3600.0, poll: float 
             time.sleep(poll)
     kind, came = "owner" if owner else "soon" if soon else "spare" if spare else "agent", time.time()
     place = _Place(path, kind, since or came)
+
+    def may() -> bool:
+        first = place.first()
+        with contextlib.suppress(OSError):
+            return first and (not spare or time.time() - os.path.getmtime(path + ".wanted") >= QUIET)
+        return first
     over, seen, began = threading.Event(), [], 0.0
     try:
-        with file_lock(path, timeout=timeout, poll=poll, on_wait=on_wait, on_poll=waiting, may=place.first if timeout else None,
+        with file_lock(path, timeout=timeout, poll=poll, on_wait=on_wait, on_poll=waiting, may=may if timeout else None,
                        busy="the model stayed busy for too long") as f:
             place.leave()
             began = time.time()
             threading.Thread(target=_watch, args=(over, seen), daemon=True).start()
-            with _turn(f, home, note, who, doing, owner, soon):
-                yield
+            try:
+                with _turn(f, home, note, who, doing, owner, soon):
+                    yield
+            finally:
+                if owner or soon:               # while the lock is still ours, or a self-test slips in
+                    with contextlib.suppress(OSError), open(path + ".wanted", "w"):
+                        pass
     finally:
         over.set()
         place.leave()

@@ -155,7 +155,7 @@ def test_a_product_is_in_the_story_as_itself(server, monkeypatch, tmp_path):
     os.makedirs(d)
     Image.new("RGB", (900, 900), "red").save(os.path.join(d, "photo.png"))
     with open(os.path.join(d, "product.json"), "w") as f:
-        json.dump({"thing": "rose bear", "look": "a bear of roses", "size": [.2, .25, .18], "parts": [[0, .3, 0, .3, .3, .3], [0, .7, 0, .3, .2, "x"], [0, 1]]}, f)
+        json.dump({"thing": "rose bear", "look": "a bear of roses", "filmed": "roses all round", "size": [.2, .25, .18], "parts": [[0, .3, 0, .3, .3, .3], [0, .7, 0, .3, .2, "x"], [0, 1]]}, f)
     assert placement.listed(home) == ["rose-bear"] and placement.load(home, "../x") is None
     without = json.loads(json.dumps(BRIEF))
     having = json.loads(json.dumps(BRIEF))
@@ -164,7 +164,7 @@ def test_a_product_is_in_the_story_as_itself(server, monkeypatch, tmp_path):
     monkeypatch.setattr(server.gw.studio, "_plan", lambda q: asked.append(q) or json.dumps(having if sum("Take it out" in x for x in asked) > 1 else without))
     b = server.gw.studio.brief({"idea": "a late gift", "product": "rose-bear"})["brief"]
     block = next(x for x in b["set"] if x["thing"] == "rose bear")
-    assert (block["w"], block["h"], block["d"]) == (.2, .25, .18) and block["parts"] == [[0, .3, 0, .3, .3, .3]] and crew.read(json.dumps(b))["set"][-1]["parts"] and b["props"][0]["look"] == "a bear of roses" and "Take it out and there is no story" in asked[0]
+    assert (block["w"], block["h"], block["d"]) == (.2, .25, .18) and block["parts"] == [[0, .3, 0, .3, .3, .3]] and crew.read(json.dumps(b))["set"][-1]["parts"] and b["props"][0]["look"] == "a bear of roses" and crew.read(json.dumps(b))["props"][0]["filmed"] == "roses all round" and "Take it out and there is no story" in asked[0]
     assert placement.put(home, b, str(tmp_path)) and Image.open(tmp_path / "prop-1.png").getpixel((5, 5)) == (255, 0, 0)
     assert not placement.put(home, {**b, "product": "gone"}, str(tmp_path))
     assert server.authed("POST", "/api/studio/reel", {"link": "https://youtu.be/abc", "product": "nothing"}).status == 400
@@ -204,3 +204,13 @@ def test_a_product_sheet_is_made_of_the_photo_and_says_when_the_back_is_a_guess(
     assert len(drawn) == 2                                                                    # a real back is never drawn
     b = {"product": "bear", "props": [{"thing": "bear", "look": "red"}]}
     assert placement.put(home, b, home) and Image.open(tmp_path / "ware-1.png").size == (1536, 864) and Image.open(tmp_path / "prop-1.png").size == (400, 400)
+
+
+def test_a_product_keeps_its_real_size_and_is_never_called_large():
+    from harness import placement
+    b = {"shots": [{"start": "the rose bear sits large in the big green armchair", "action": "the bear still sits large on the table"}, {"start": "a large window", "seconds": 4}],
+         "constant": ["the rose bear stays large in the picture whenever it is there"]}
+    placement.true_size(b, "rose bear")
+    assert b["shots"][0] == {"start": "the rose bear sits in the big green armchair", "action": "the bear still sits on the table"}
+    assert b["shots"][1] == {"start": "a large window", "seconds": 4} and b["constant"] == ["the rose bear stays whenever it is there"]
+    assert placement.measure(.25) == "25 cm tall, as tall as a person's head" and placement.measure(1.8) == "180 cm tall"

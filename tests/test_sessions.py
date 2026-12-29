@@ -1,10 +1,12 @@
 import json
+import os
 import shutil
 from pathlib import Path
 
 import pytest
 
 from harness.app import Project
+from harness.loop import RunResult
 from harness.models.types import Response, ToolCall
 from harness.sessions import Session, compact, estimate_tokens
 from tests.test_loop import FakeClient
@@ -34,6 +36,30 @@ def test_save_and_resume_roundtrip(project):
     assert r2.turns == 1 and r2.model == "fake"
     listing = Session.list(p.sessions_dir)
     assert listing[0]["id"] == s.id and listing[0]["first"] == "write a.txt"
+
+
+def test_gateway_reads_only_recent_sessions_and_preserves_tied_order(project, monkeypatch):
+    import builtins
+
+    from harness.gateway.core import Gateway
+    gw = Gateway(project)
+    folder = Path(project.sessions_dir)
+    folder.mkdir(exist_ok=True)
+    for i in range(201):
+        path = folder / f"{i:03}.jsonl"
+        path.write_text('{"type":"meta","model":"local"}\n')
+        os.utime(path, (100, 101 if i == 0 else 100))
+    all_rows = Session.list(str(folder))
+    assert len(all_rows) == 201
+    reads, original = [], builtins.open
+
+    def record(path, *args, **kwargs):
+        if str(path).endswith(".jsonl"):
+            reads.append(path)
+        return original(path, *args, **kwargs)
+    monkeypatch.setattr(builtins, "open", record)
+    assert gw.sessions() == [dict(r, live=False) for r in sorted(all_rows, key=lambda r: -r["updated"])[:200]]
+    assert len(reads) == 200
 
 
 def test_resume_survives_torn_last_line(project):
@@ -185,3 +211,30 @@ def test_a_session_starts_with_the_map_and_opens_notes_when_needed(project):
     for bad in ("../SOUL", "a/b", "Shop", ""):
         assert note("memory_write", target=bad, action="add", content="x").is_error
     assert note("write_file", path="../memory/shop-suppliers.md", content="x").decision == "never"
+
+
+def test_notes_name_their_neighbours_and_a_dead_link_is_found(tmp_path):
+    from harness import notes
+    home = str(tmp_path)
+    notes.write(home, "film", "add", "How a film is made.\nCheck it with [[review]].", None)
+    notes.write(home, "review", "add", "What a review looks for.", None)
+    assert "- review: What a review looks for." in notes.read(home, "film") and "- film: How a film is made." in notes.read(home, "review")
+    assert notes.faults(home) == []
+    notes.write(home, "film", "add", "Also [[lost]].", None)
+    notes.write(home, "alone", "add", "Nobody comes here.", None)
+    assert "lost" not in notes.read(home, "film").split("Next to this note:")[1]
+    assert notes.faults(home) == ["film links to lost, which does not exist", "nothing links to alone and it links to nothing"]
+
+
+def test_a_long_handoff_is_filed_whole_and_a_new_one_begins(project, monkeypatch):
+    from harness import sessions
+    p, home = project.handoff_path, os.path.dirname(project.handoff_path)
+    os.makedirs(home, exist_ok=True)
+    Path(p).write_text("old " * 50, encoding="utf-8")
+    monkeypatch.setattr(sessions, "HANDOFF_MAX", 100)
+    s = Session.create(project.sessions_dir, "m", "SYS")
+    s.turns = 1
+    s.append_handoff(p, "hello", RunResult(text="hi", messages=[], stop_reason="done", steps=1), [])
+    filed = os.listdir(os.path.join(home, "history"))
+    assert len(filed) == 1 and Path(home, "history", filed[0]).read_text(encoding="utf-8") == "old " * 50
+    assert "hello" in Path(p).read_text(encoding="utf-8") and "old" not in Path(p).read_text(encoding="utf-8")

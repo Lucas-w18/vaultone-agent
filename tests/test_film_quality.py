@@ -400,11 +400,59 @@ def test_a_sheet_with_a_mistake_is_drawn_again_once(tmp_path, monkeypatch):
     f = film.Film(str(tmp_path), {}, "ffmpeg", comfy=type("C", (), {"stop": lambda s: None, "start": lambda s: None})())
     monkeypatch.setattr("harness.media.unload_llms", lambda: None)
     f.cast()
-    assert len(looks) == 2 and "Plain cloth" in looks[1][0] and looks[0][1] == {"heads": 2.7} and f.read("cast-otto.png") == b"sheet 2" and f.read("cast-otto.before.png") == b"sheet 1"
+    assert not said and len(looks) == 2 and "Plain cloth" in looks[1][0] and looks[0][1] == {"heads": 2.7} and f.read("cast-otto.png") == b"sheet 2" and f.read("cast-otto.before.png") == b"sheet 1"
     monkeypatch.setattr(f, "_view", lambda n: [{"thing": "butter"}])
     assert "lamp" not in f._light(0) and "soft white light" in f._light(0).lower()
     monkeypatch.setattr(f, "_view", lambda n: [{"thing": "fridge lamp"}])
     assert "lamp" in f._light(0)
+
+
+def test_a_scrap_beside_the_body_is_taken_off_a_chart():
+    from PIL import Image, ImageDraw
+
+    from harness import previz
+    m = Image.new("L", (768, 1344), 0)
+    d = ImageDraw.Draw(m)
+    d.rectangle((300, 200, 600, 1300), fill=255)
+    body = m.copy()
+    d.ellipse((60, 100, 200, 300), fill=255)                      # the second face
+    got = previz._one(m)
+    assert got.getpixel((130, 200)) == 0 and got.tobytes() == body.tobytes()
+    assert previz._one(body) is body
+
+
+def test_a_hair_on_top_of_the_head_is_not_taken_for_the_head():
+    from PIL import Image, ImageDraw
+
+    from harness import previz
+    m = Image.new("L", (896, 1152), 0)
+    d = ImageDraw.Draw(m)
+    d.ellipse((230, 180, 670, 800), fill=255)                     # the head
+    d.rectangle((60, 820, 840, 1152), fill=255)                   # the shoulders
+    d.rectangle((350, 700, 550, 830), fill=255)
+    plain = previz._shoulders(m)
+    d.line((450, 40, 455, 200), fill=255, width=12)
+    assert 780 <= plain <= 840 and abs(previz._shoulders(m) - plain) <= 12
+
+
+def test_three_wrong_sheets_stop_the_film_before_it_is_shot(tmp_path, monkeypatch):
+    import json
+
+    import pytest
+
+    from harness import crew, film, previz, qa
+    b = crew.read(json.dumps({"title": "x", "medium": "stop motion", "cast": [{"id": "otto", "look": "a felt man"}], "place": {"look": "a fridge", "light": "soft"},
+                              "set": [{"thing": "butter", "w": 1, "h": .5, "d": 1}], "shots": [{"who": ["otto"], "action": "Otto looks up"}]}))
+    film.Film.begin(str(tmp_path), b, True)
+    drawn = []
+    monkeypatch.setattr(previz, "character_sheet", lambda *a, **k: drawn.append(1) or b"sheet")
+    monkeypatch.setattr(qa, "ask", lambda pics, q: {"ok": False, "problem": "two faces", "fix": "One face."})
+    monkeypatch.setattr(qa, "unload", lambda: None)
+    monkeypatch.setattr("harness.media.unload_llms", lambda: None)
+    f = film.Film(str(tmp_path), {}, "ffmpeg", comfy=type("C", (), {"stop": lambda s: None, "start": lambda s: None})())
+    with pytest.raises(RuntimeError, match="otto in 3 tries: One face"):
+        f.cast()
+    assert len(drawn) == 3 and not f.has("cast-otto.png") and f.has("cast-otto.refused.png")
 
 
 def test_a_wrong_product_is_drawn_again_alone_and_kept_only_when_it_is_right(tmp_path, monkeypatch):
@@ -492,14 +540,38 @@ def test_every_shot_gets_the_room_of_the_wide_one_and_a_worse_still_is_not_kept(
     assert len(ran) == 6                                                                      # done once
 
 
+def test_pictures_that_were_there_already_are_not_repainted(tmp_path, monkeypatch):
+    """Five stills repaired by hand went through the room pass again, and the bear came out with the ears of a cat."""
+    import json
+    shot = {"size": "medium shot", "who": [], "action": "x", "seconds": 3}
+    b = crew.read(json.dumps({"medium": "live action", "cast": [], "place": {"look": "a flat"}, "set": [{"thing": "bed", "w": 1, "h": .5, "d": 2}], "shots": [shot, shot]}))
+    film.Film.begin(str(tmp_path), b, True)
+    f, passes = film.Film(str(tmp_path), {}, "ffmpeg"), []
+    monkeypatch.setattr(qa, "unload", lambda: None)
+    monkeypatch.setattr(f, "_one_room", passes.append)
+    monkeypatch.setattr(f, "_pieces", lambda todo: [])
+    monkeypatch.setattr(f, "_closer", lambda todo: todo)
+    f.write("still1.png", b"by hand")
+    f.stills()
+    assert len(passes) == 1                              # shot 2 was drawn now
+    f.write("still2.png", b"by hand")
+    f.stills()
+    assert len(passes) == 1
+
+
 def test_a_caption_is_gone_when_the_next_one_comes(tmp_path):
     """Two at once stood on two lines, and "So he ran." jumped down when the one before it went."""
     f = film.Film.__new__(film.Film)
     f.folder, f.tall, f.b = str(tmp_path), True, {}
     f.size = (1088, 1920)
+    assert f._captions([(0.0, 0.0, 2.0, "Somebody left this in the lift.")])
+    assert [x.split("}")[1] for x in (tmp_path / "words.ass").read_text(encoding="utf-8").splitlines() if x.startswith("Dialogue")] == ["Somebody left this", "in the lift."]     # no word alone
     assert f._captions([(1.0, 0.0, 1.0, "It opened eleven times."), (2.1, 1.0, 2.0, "So he ran.")])
     rows = [x.split(",") for x in (tmp_path / "words.ass").read_text(encoding="utf-8").splitlines() if x.startswith("Dialogue")]
     assert rows[0][2] <= rows[1][1] and rows[-1][2] > rows[-1][1]
+    assert f._captions([(0.0, 0.0, 1.0, "He tried to get it back."), (5.0, 1.0, 2.0, "He ran.")])      # said in one second, read in the silence behind it
+    rows = [x.split(",") for x in (tmp_path / "words.ass").read_text(encoding="utf-8").splitlines() if x.startswith("Dialogue")]
+    assert float(rows[1][1].split(":")[2]) >= .8 and float(rows[1][2].split(":")[2]) < 5
 
 
 def test_a_room_keeps_its_colours_and_the_new_picture_its_light():
@@ -509,3 +581,19 @@ def test_a_room_keeps_its_colours_and_the_new_picture_its_light():
     made = film.Film._tint(blue, wall)
     (r, g, b), dark = made.getpixel((280, 160)), made.getpixel((40, 160))
     assert r > g > b and dark[0] > dark[2] and sum(dark) < .6 * (r + g + b)
+
+
+def test_a_late_voice_is_moved_onto_the_lips_and_kept_only_when_that_helped(tmp_path, monkeypatch):
+    from harness import spoken
+    f = film.Film.__new__(film.Film)
+    f.folder, f.ffmpeg, moved = str(tmp_path), "ffmpeg", []
+    monkeypatch.setattr(spoken, "pcm", lambda ff, p: "sound")
+    monkeypatch.setattr(spoken, "save", lambda *a: None)
+    monkeypatch.setattr(spoken, "moved", lambda s, k: moved.append(k) or s)
+    monkeypatch.setattr(f, "_ff", lambda *a: f.write("shot1.late.mp4", b"moved"))
+    for after, stays in ((0, b"moved"), (-4, b"as it was")):
+        f.write("shot1.mp4", b"as it was")
+        monkeypatch.setattr(f, "_lips", lambda n, after=after: {"offset": after, "words": 1})
+        assert f._on_the_lips(0, {"offset": -4, "words": 1})["offset"] == after and f.read("shot1.mp4") == stays
+    assert moved == [-4, -4] and [x.name for x in tmp_path.iterdir()] == ["shot1.mp4"]
+    assert f._on_the_lips(0, {"offset": -1})["offset"] == -1 and f._on_the_lips(0, None) is None and len(moved) == 2

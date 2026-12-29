@@ -1,6 +1,6 @@
 """Draw every shot of a film brief as a 3D mock-up: the first frame, and the whole shot moving.
 
-    python mockup.py brief.json folder [--size 1920x1088]        # folder/mock1.png, mock1.mp4, outside1.mp4 ... and what is where, as JSON
+    python mockup.py brief.json folder [--size 1920x1088]        # folder/mock1.png, mock1.mp4, depth1.mp4, outside1.mp4 ... and what is where, as JSON
     python mockup.py brief.json folder --clothe 2=still2.png     # folder/guide2.mp4: shot 2 with its finished still thrown onto the set
     --still leaves the clips out; --fps 24, and clips are drawn at half the size: they guide a video model, or show a person the plan.
     outside1.mp4 is the set from outside, with the film camera at work and its own picture in a corner.
@@ -80,7 +80,7 @@ def main() -> None:
             for n, shot in enumerate(brief["shots"]):
                 said = page.evaluate("([b, n]) => shoot(b, n)", [brief, n])
                 if scale == 1:
-                    out.append({**said, "motion": page.evaluate("f => check(f)", a.fps)})
+                    out.append({**said, "motion": page.evaluate("f => check(f)", a.fps), "clips": page.evaluate("() => clips()")})
                     page.evaluate("() => frame(0)")
                     page.screenshot(path=str(folder / f"mock{n + 1}.png"))
                     page.evaluate("() => depth()")
@@ -89,6 +89,7 @@ def main() -> None:
                     page.screenshot(path=str(folder / f"depth{n + 1}-fine.png"))
                 else:
                     clip(page, folder / f"mock{n + 1}.mp4", float(shot.get("seconds") or 5), a.fps, (w // 2, h // 2))
+                    clip(page, folder / f"depth{n + 1}.mp4", float(shot.get("seconds") or 5), a.fps, (w // 2, h // 2), "deep")
             page.close()
         if not a.still and not a.clothe and not a.room:
             page = browser.new_page(viewport={"width": 1280, "height": 720})

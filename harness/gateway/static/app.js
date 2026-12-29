@@ -22,7 +22,7 @@ async function api(method, path, body) {
   const r = await fetch(path, opt);
   if (r.status === 401) { location.reload(); throw new Error("logged out"); }
   const ver = r.headers.get("X-App-Version");          // the PC has a newer app: load it (once a minute at most)
-  if (ver && ver !== APP_VERSION && Date.now() - Number(load("reloaded") || 0) > 60000) {
+  if (ver && ver !== APP_VERSION && !(typeof gesture !== "undefined" && gesture.on) && Date.now() - Number(load("reloaded") || 0) > 60000) {
     store("reloaded", String(Date.now())); location.reload();
   }
   const data = await r.json().catch(() => ({}));
@@ -245,6 +245,40 @@ async function pickPhotos(ev) {
   showPhotos();
 }
 
+// speech: tap, talk, tap. The words land in the message box, so a misheard one is seen before anything is sent
+const TALK = 300;      // seconds, then it stops by itself
+let talk = null;
+async function speak() {
+  const m = $("mic"), t = $("text");
+  if (talk) { talk.stop(); return; }
+  if (!navigator.mediaDevices || !window.MediaRecorder) {      // a browser gives the microphone only to a secure (https) or local address
+    notice("The browser gives the microphone only to a secure https address. The microphone key of your keyboard works here too.");
+    return;
+  }
+  let mic;
+  try { mic = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { notice("no microphone: " + e.message); return; }
+  const parts = [], since = Date.now();
+  talk = new MediaRecorder(mic);
+  const tick = setInterval(() => {
+    const s = Math.floor((Date.now() - since) / 1000);
+    m.textContent = `■ ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    if (s >= TALK && talk) talk.stop();
+  }, 250);
+  talk.ondataavailable = (e) => parts.push(e.data);
+  talk.onstop = async () => {
+    clearInterval(tick); mic.getTracks().forEach((x) => x.stop());
+    talk = null; m.setAttribute("aria-pressed", "false"); m.textContent = "…"; m.disabled = true;
+    try {
+      const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(new Blob(parts)); });
+      const said = (await api("POST", "/api/hear", { audio: url.split(",")[1] })).text;
+      if (said) { t.value = (t.value.trim() + " " + said).trim(); t.dispatchEvent(new Event("input")); t.focus(); } else notice("I heard nothing.");
+    } catch (e) { notice(e.message); }
+    m.disabled = false; m.textContent = "🎤";
+  };
+  m.setAttribute("aria-pressed", "true"); m.textContent = "■ 0:00";
+  talk.start();
+}
+
 async function send(ev) {
   ev.preventDefault();
   const t = $("text"), text = t.value.trim();
@@ -266,6 +300,7 @@ async function init() {
 
   $("composer").addEventListener("submit", send);
   $("photo").addEventListener("change", pickPhotos);
+  $("mic").onclick = speak;
   $("text").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(pointer: fine)").matches) send(e);
   });

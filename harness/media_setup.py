@@ -65,6 +65,7 @@ SOURCES = {
     "z_image_turbo_bf16.safetensors": ("diffusion_models", "Comfy-Org/z_image_turbo/resolve/main/split_files/diffusion_models/z_image_turbo_bf16.safetensors"),
     "Z-Image-Turbo-Fun-Controlnet-Union-2.1-lite-2602-8steps.safetensors": ("model_patches", "alibaba-pai/Z-Image-Turbo-Fun-Controlnet-Union-2.1/resolve/main/Z-Image-Turbo-Fun-Controlnet-Union-2.1-lite-2602-8steps.safetensors"),
     "LTX-2.5-Licon-MSR-V2.safetensors": ("loras", "LiconStudio/LTX-2.5-Multiple-Subject-Reference/resolve/main/LTX-2.5-Licon-MSR-V2.safetensors"),
+    "ltx-2.3-22b-ic-lora-union-control-ref0.5.safetensors": ("loras", "Lightricks/LTX-2.3-22b-IC-LoRA-Union-Control/resolve/main/ltx-2.3-22b-ic-lora-union-control-ref0.5.safetensors"),
     "flux3-image-klein-bf16.safetensors": ("diffusion_models", "black-forest-labs/flux-3-image-klein-comfy/resolve/main/diffusion_models/flux3-image-klein-bf16.safetensors"),
     "qwen3vl_4b_bf16.safetensors": ("text_encoders", "black-forest-labs/flux-3-image-klein-comfy/resolve/main/text_encoders/qwen3vl_4b_bf16.safetensors"),
 }
@@ -84,6 +85,7 @@ PIECES = [
     ("talk", "lip-sync fallback when LTX is missing (InfiniteTalk)", wf.TALK, "Apache-2.0"),
     ("film", "films: stills that keep to the 3D plan", (wf.Z_FULL, wf.Z_LITE), "Apache-2.0"),
     ("film_cast", "films: the cast and the place stay the same while the camera moves (needs the ComfyUI-LTX2.5-MSR nodes)", (wf.LTX_CAST,), "Apache-2.0"),
+    ("film_plan", "films: camera, places and sizes come from the 3D plan (needs the ComfyUI-LTXVideo nodes)", (wf.LTX_PLAN,), "LTX-2 Community (free under $10M a year)"),
     ("film_actors", 'films: the same face and clothes in every still; off until "flux3": true is in media.json', wf.FLUX3,
      "FLUX 3 Klein: own licence with a revenue limit, its pictures must not train other models; gated"),
     ("refine", "optional detail pass, 4K masters (needs ComfyUI-LTXVideo nodes)", (wf.REFINE,),

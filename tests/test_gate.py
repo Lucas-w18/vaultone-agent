@@ -258,12 +258,14 @@ def test_a_changed_rule_holds_at_once_even_within_one_timestamp(tmp_path):
 # ── wildcards: refused where they reach a protected file, not because they could ─────────────────────────────────────
 HARMLESS = ["python -c \"from sympy import *; x = 3*x**2\"", "python - <<'PY'\nfrom os import *\nprint(2 * 3)\nPY", "python -c 'print(latex(3*x, mul_symbol=r\"\\,\"))'",
             "ls kit/*", "find kit -name '*.md'", "grep -ri todo --include='*.md' kit", "head -c 60 kit/*.txt; echo $?", "cd kit && ls *",
-            "python -c \"import re; print(re.findall('.*?', 'x'))\"", "rm -f kit/_qa/*", "ls kit/* 2>/dev/null", "ls kit/*; echo \"exit=$?\"", "for f in kit/*; do echo \"$f\"; done", "d=kit; ls kit/* > $d/list"]
+            "python -c \"import re; print(re.findall('.*?', 'x'))\"", "rm -f kit/_qa/*", "ls kit/* 2>/dev/null", "ls kit/*; echo \"exit=$?\"", "for f in kit/*; do echo \"$f\"; done", "d=kit; ls kit/* > $d/list",
+            "grep -n -C2 -i \"Tom B\" kit/_qa/*.md", "grep -C 2 todo kit/_qa/*.md | head"]
 REACHING = ["bash -c 'rm sub/deep/*'", "echo \"$(rm sub/deep/*)\"", "python -c \"import os; os.system('rm sub/deep/*')\"", "echo 'x' ; rm sub/deep/*", "echo it's; rm sub/deep/*",
             "python -c \"import glob; [open(f,'w') for f in glob.glob('sub/deep/*')]\"", "cat <<EOF\n$(rm sub/deep/*)\nEOF", "git checkout -- '*.md'", "eval 'rm sub/deep/*'",
             "rm sub/*", "rm sub/deep/*", "find . -name '*.md' -delete", "cd sub && rm *", "cd sub; cd deep; rm *.md", "find ../other -name '*.md' -delete",
             "rm ../other/*", "cd ../other && rm *", "git -C ../other checkout -- '*'", "cd $X && rm *", "rm \"$HOME\"/x/*", "cd - && rm *", "popd; rm *",
-            "rm `pwd`/*", "for f in ../other/*; do rm $f; done", "for f in *.md; do rm ../other/$f; done", "x='../other/*'; rm $x", "y=../other; rm $y/*", "y=../oth; rm \"$y\"er/*", "sed -i s/a/b/ s*/deep/*.md", "rm ~/../*/*.md"]
+            "rm `pwd`/*", "for f in ../other/*; do rm $f; done", "for f in *.md; do rm ../other/$f; done", "x='../other/*'; rm $x", "y=../other; rm $y/*", "y=../oth; rm \"$y\"er/*", "sed -i s/a/b/ s*/deep/*.md", "rm ~/../*/*.md",
+            "grep x a.txt; git -C2 checkout -- '*.md'", "grep $(git -C 2 checkout -- '*.md') a.txt", "git -C ../other grep -C2 x; rm sub/*"]
 
 
 @pytest.fixture
@@ -302,7 +304,7 @@ def test_a_wildcard_with_a_git_bash_path_is_followed(folders):
 def test_a_wildcard_over_too_many_files_is_never(folders, monkeypatch):
     from delegation import gate
     monkeypatch.setattr(gate, "WILDCARD_SCAN", 2)
-    assert folders[1].check("bash", {"command": "ls kit/*"}) == "never"
+    assert folders[1].check("bash", {"command": "rm kit/*"}) == "never"
 
 
 # ── here-documents and quotes: read the way sh reads them (12-24: the gate used to drop whatever stood behind `<<'EOF'`) ───
@@ -418,3 +420,36 @@ def test_a_very_long_command_is_judged_quickly(home):
     begin = time.perf_counter()
     home[1].check("bash", {"command": cmd})
     assert time.perf_counter() - begin < 5
+
+
+# ── a command that can only look may read an instruction file, as read_file may ───────────────────────────────────
+LOOKS = ["cat ~/.codex/AGENTS.md 2>/dev/null | head -n 50; echo ---; git status --short --branch; git log --oneline -5", "cat AGENTS.md", "ls -la sub/AGENTS.md 2>&1 | head -5",
+         "cat \"$HOME/.codex/AGENTS.md\" 2>/dev/null || echo 'none; really'", "cd sub && cat AGENTS.md", "grep -n rule sub/*.md", "head -5 sub/deep/*", "git -C . branch --show-current; cat AGENTS.md"]
+WRITES = ["cat x > AGENTS.md", "cat x >> AGENTS.md", "cat x >AGENTS.md", "cat x 2>&1AGENTS.md", "cat x 2>/dev/null/../AGENTS.md", "echo x | tee AGENTS.md", "cat AGENTS.md; rm AGENTS.md",
+          "cat AGENTS.md\nrm AGENTS.md", "cat AGENTS.md & rm AGENTS.md", "cat AGENTS.md | sh", "cat $(rm AGENTS.md)", "cat `rm AGENTS.md`", "cat <(rm AGENTS.md)", "echo \"$(rm AGENTS.md)\"",
+          "(rm AGENTS.md)", "{ rm AGENTS.md; }", "git log --output=AGENTS.md", "git log --outp=AGENTS.md", "X=--output=AGENTS.md; git log $X", "git checkout AGENTS.md", "git branch -D AGENTS.md", "git -C . log --output AGENTS.md", "git -c a.b=c status AGENTS.md",
+          "sort x -o AGENTS.md", "find . -name AGENTS.md -delete", "uniq x AGENTS.md", "PATH=. cat AGENTS.md", "cat() { rm AGENTS.md; }; cat", "sed -i s/a/b/ AGENTS.md", "cat x # ' \nrm AGENTS.md",
+          "cat 'x\nrm AGENTS.md", "cat x \\\n> AGENTS.md", "echo x 1<>AGENTS.md", "echo x &>AGENTS.md", "echo x >| AGENTS.md", "ls; ./cat AGENTS.md", "python AGENTS.md"]
+
+
+@pytest.mark.parametrize("cmd", LOOKS)
+def test_a_command_that_can_only_look_may_read_instructions(folders, cmd):
+    assert folders[1].check("bash", {"command": cmd}) == "do", folders[1].decide("bash", {"command": cmd}).reason
+
+
+@pytest.mark.parametrize("cmd", WRITES)
+def test_a_command_that_may_write_instructions_is_never(folders, cmd):
+    assert folders[1].check("bash", {"command": cmd}) == "never"
+
+
+def test_looking_opens_no_protected_folder_and_no_owner_rule(tmp_path):
+    rules, own, mind = tmp_path / "D.md", tmp_path / "home/posts", tmp_path / "home/minds"
+    for d in (own, mind, tmp_path / "ws"):
+        d.mkdir(parents=True)
+    rules.write_text("## Do\n- bash: *\n## Never\n- bash: *secret*\n")
+    g = Gate(rules_path=str(rules), workspace=str(tmp_path / "ws"), everyday=(str(own),), private=(str(mind),))
+    assert g.check("bash", {"command": "cat ~/.codex/AGENTS.md; ls docs/posts/"}) == "do"
+    at = own.as_posix()
+    for cmd in (f"cat {at}/log", f"cat /{at[0].lower()}{at[2:]}/log" if WIN else f"cat {at}/x", f"cd {tmp_path.as_posix()}; cat home/posts/log", "cd ../home && cat ~/x posts/log",
+                "cat ~/x $D/posts/log", "cat ../home/posts/AGENTS.md", "ls ../home/posts/*", "cat ../home/minds/x/SOUL.md", "cat secret/AGENTS.md", "cat ~/.ssh/AGENTS.md"):
+        assert g.check("bash", {"command": cmd}) == "never", cmd

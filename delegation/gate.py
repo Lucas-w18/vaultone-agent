@@ -47,6 +47,7 @@ SECRET_FILES = (".git-credentials", ".netrc", "_netrc", ".npmrc", ".pypirc", "lo
                 "web data", "key4.db", "logins.json", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
 SECRET_COMMANDS = ("gh auth token", "git credential fill", "cmdkey /list", "vaultcmd", "security find-")
 
+OUTSIDE = "would write outside the workspace"
 DEFAULT_READONLY = frozenset({"read_file", "list_dir", "glob", "grep", "load_skill"})
 DEFAULT_EXEC = frozenset({"bash", "shell", "powershell", "exec", "run_command"})
 # Tools that return file CONTENTS like read_file does. They inherit every
@@ -68,6 +69,7 @@ _SHELL_META = re.compile(r"[;&|`<>()\r\n\x00]|\$\(")
 _GLOB_CHARS = "*?["
 _MOVES = re.compile(r"\b(?:cd|chdir|pushd|popd|set-location|sl|push-location|pop-location)\b|\s(?-i:-C)\s", re.I)
 _MOVE = re.compile(r"(?:\b(?:cd|chdir|pushd|set-location|sl|push-location)|\s(?-i:-C))[ \t]+(?!-)(\"[^\"\n]+\"|'[^'\n]+'|[^\s;&|<>()]+)", re.I)
+_CONTEXT = re.compile(r"((?:^|[;&|\n])[ \t]*(?:[ef]?grep|rg|diff)\b[^;&|\n()`$]*?)[ \t]-C[ \t]*\d+(?=[ \t\n;&|]|$)")      # `grep -C2`: lines around a hit, no change of folder (12-28)
 _UPWARD = re.compile(r"\.\.|~|\bparents?\b|pardir|dirname|\bcwd\b|-C\S|--(?:directory|chdir|git-dir|work-tree|prefix)|\bOLDPWD\b|\bln\b|link|\bcd(?=\s*(?:$|[;&|\n)-]))|\\\n")
 _REMOVES = re.compile(r"\b(?:rm|rmdir|rmtree|remove-item|move-item|shred)\b([^;&|\n]*)", re.I)
 _REMOVERS = frozenset({"rm", "mv", "rmdir", "shred"})
@@ -249,8 +251,8 @@ class Gate:
             out.append(_Subject("text", ""))
         return out
 
-    def _is_protected(self, abs_path: str) -> str | None:
-        if os.path.basename(P.key(abs_path)).casefold() in PROTECTED_NAMES:
+    def _is_protected(self, abs_path: str, names: bool = True) -> str | None:
+        if names and os.path.basename(P.key(abs_path)).casefold() in PROTECTED_NAMES:
             return os.path.basename(abs_path)
         for prot in self._protected:
             if P.is_within(abs_path, prot):
@@ -283,27 +285,29 @@ class Gate:
                 if hit:
                     return f"built-in Never: {tool} would modify protected path {hit}"
                 if s.absolute:
-                    return f"built-in Never: {tool} would write outside the workspace ({s.abs_path})"
+                    return f"built-in Never: {tool} {OUTSIDE} ({s.abs_path})"
         if tool in self.exec_tools:
             for k in COMMAND_KEYS:
                 cmd = args.get(k)
                 if isinstance(cmd, str):
-                    hit = self._command_touches_protected(cmd)
+                    hit = self._command_touches_protected(cmd, looks=tool == "bash" and shelltext.only_reads(cmd))
                     if hit:
                         return f"built-in Never: command references protected path {hit}"
         return None
 
-    def _command_touches_protected(self, cmd: str) -> str | None:
+    def _command_touches_protected(self, cmd: str, looks: bool = False) -> str | None:
         """Exec commands are opaque, so this is defense in depth, not a proof:
         any mention of a protected file name, a protected directory, or a
         token that resolves into one is Never. Obfuscated commands can evade
-        it — which is why exec tools should stay Ask (see DELEGATION_SPEC.md)."""
+        it — which is why exec tools should stay Ask (see DELEGATION_SPEC.md).
+        `looks`: the command can only read. Instruction files are then open to it, as to read_file; the protected folders are not."""
+        cmd = _CONTEXT.sub(r"\1", cmd)
         low = cmd.casefold().replace("\\", "/")
-        for name in PROTECTED_NAMES:
+        for name in () if looks else PROTECTED_NAMES:
             if name in low:
                 return name
         tokens = list(dict.fromkeys(t.strip() for t in _TOKEN_SPLIT.split(cmd) if t.strip()))       # each word once
-        hit = self._names_protected(cmd, tokens) or self._removes_from_above(cmd)
+        hit = self._names_protected(cmd, tokens, looks) or self._removes_from_above(cmd)
         if hit:
             return hit
         live, bare = shelltext.live(cmd)                          # `import *` and `3*x` inside quotes are no wildcards to the shell
@@ -314,24 +318,26 @@ class Gate:
             wild = any(c in tok for c in _GLOB_CHARS)
             if tok.startswith("-") or wild and tok not in expands:
                 continue
-            hit = wild and self._wildcard_reaches(tok, in_reach) or self._resolves_into(tok)
+            hit = wild and self._wildcard_reaches(tok, (lambda: False) if looks else in_reach) or self._resolves_into(tok, names=not looks)
             if hit:
                 return hit
         return None
 
-    def _names_protected(self, cmd: str, tokens: list[str]) -> str | None:
+    def _names_protected(self, cmd: str, tokens: list[str], looks: bool = False) -> str | None:
         """Protected host paths are matched by whole path COMPONENT, never by substring: "vaultone-harness/" is not "harness/". The engine's
         own folders count wherever they are named: a `cd` before it can make `harness/x` mean them. Everyday names count when the command
         could get there. (Tokens are also resolved one by one: realpath, symlinks.)"""
         comps = {c for t in tokens for c in _components(t)}
         patterns = [c for c in comps if _NAME_PATTERN.fullmatch(c)]
+        aside = looks and not _MOVES.search(cmd)                  # `cat ~/a.md; ls docs/agents`: the shell stays here, and `~` is in another word
         for prot in self._protected:
             base = os.path.basename(prot.rstrip("\\/")).casefold()
             if not base:
                 continue
             if base in comps and P.key(prot) not in self._everyday:
                 return prot
-            if (base in comps or any(fnmatch.fnmatchcase(base, c) for c in patterns)) and self._could_reach(prot, base, cmd, tokens, comps):
+            if (base in comps or any(fnmatch.fnmatchcase(base, c) for c in patterns)) and self._could_reach(
+                    prot, base, cmd.replace("~/", "") if aside and not any("~" in t and base in _components(t) for t in tokens) else cmd, tokens, comps):
                 return prot                                       # patterns: `-path '*memory*'`
         return None
 
@@ -345,12 +351,12 @@ class Gate:
         hit = self._glob_into_protected(tok) if "/" in tok or "\\" in tok else None
         return f"{tok} (wildcard resolving into {hit})" if hit else None
 
-    def _resolves_into(self, tok: str) -> str | None:
+    def _resolves_into(self, tok: str, names: bool = True) -> str | None:
         """Every token, bare names too: `cat link` where link -> ../harness"""
         if _DRIVE_ONLY.match(tok):
             return None
         try:
-            return self._is_protected(P.resolve(tok, self.workspace))
+            return self._is_protected(P.resolve(tok, self.workspace), names)
         except (OSError, ValueError):
             return None
 

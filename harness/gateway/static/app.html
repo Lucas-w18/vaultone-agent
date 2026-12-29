@@ -17,6 +17,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="stylesheet" href="/app.css">
 <script src="/app.js" defer></script>
+<script src="/gesture.js" defer></script>
 </head>
 <body>
 
@@ -41,6 +42,7 @@
   <form id="composer" class="composer">
     <label class="attach" for="photo" title="Add photos"><span id="photo-count">📷</span></label>
     <input type="file" id="photo" accept="image/*" multiple hidden>
+    <button id="mic" type="button" class="mic" aria-label="Speak" aria-pressed="false">🎤</button>
     <textarea id="text" rows="1" placeholder="Message…" enterkeyhint="send"></textarea>
     <button id="send" type="submit">Send</button>
   </form>
@@ -54,6 +56,12 @@
     <button id="agents-refresh" class="link right" title="Refresh">↻</button>
   </header>
   <div id="agents-dash" class="page">
+    <div id="gesture" class="card gesture">
+      <div class="gesture-top"><h3>Gesture controls</h3><button id="g-on" aria-pressed="false">Turn on</button></div>
+      <p id="g-say" class="g-say" aria-live="polite">Steer with your earbuds, phone locked. Turn it on here once, after that one pinch does it.</p>
+      <div class="btns"><button id="g-yes" disabled>Yes<small>2 pinches</small></button><button id="g-no" disabled>No<small>3 pinches</small></button></div>
+      <p class="small">1 pinch turns it on, 1 pinch turns it off. Press and hold stays noise control.</p>
+    </div>
     <div id="dash-digest"></div>
     <div id="dash-messages"></div>
     <div id="dash-posts"></div>
@@ -186,6 +194,8 @@
   <button data-tab="media"><span>🎬</span>Media</button>
   <button data-tab="system"><span>🖥️</span>System</button>
 </nav>
+
+<button id="g-start" class="g-start" hidden>Tap anywhere to start<small>Gesture controls</small></button>
 
 <!-- ── full-screen viewer (a video, an image, a file) ───────────────────── -->
 <div id="viewer" class="sheet" hidden>

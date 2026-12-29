@@ -22,7 +22,9 @@ WATCH = {
     "models": {"image-to-video": "video from a picture", "text-to-video": "video", "image-to-image": "picture editing",
                "text-to-image": "pictures", "text-to-speech": "voices", "text-to-audio": "music and sound", "image-to-3d": "3D models"},
     "repos": ["ggml-org/llama.cpp", "comfyanonymous/ComfyUI", "Lightricks/LTX-2", "gepa-ai/gepa", "huggingface/oppi", "mrdoob/three.js"],
-    "max_gb": 40, "min_trending": 15,
+    # models that think: every one has a dozen re-packed copies, so only the original is named, by its size at 4 bits a weight
+    "thinkers": {"text-generation": "thinking and code", "image-text-to-text": "thinking, with eyes"},
+    "max_gb": 40, "max_thinker_gb": 24, "min_trending": 15,          # 24: a 16 GB card and some of the computer's own memory
 }
 OPEN = ("apache-2.0", "mit", "bsd-3-clause", "bsd-2-clause", "openrail", "cc-by-4.0", "cc0-1.0", "zlib")
 ADULT = re.compile(r"nsfw|sexy|porn|hentai|nude|uncensored|eros", re.I)
@@ -57,17 +59,24 @@ def _get(http: httpx.Client, url: str, **params):
 
 def models(http: httpx.Client, cfg: dict, seen: set[str]) -> list[dict]:
     out = []
-    for tag, what in cfg["models"].items():
-        rows = _get(http, "https://huggingface.co/api/models", pipeline_tag=tag, sort="trendingScore", direction=-1, limit=12, full="true")
+    for tag, what in {**cfg["models"], **cfg["thinkers"]}.items():
+        thinks = tag in cfg["thinkers"]
+        rows = _get(http, "https://huggingface.co/api/models", pipeline_tag=tag, sort="trendingScore", direction=-1, limit=30 if thinks else 12, full="true")
         for m in rows or []:
             if m["id"] in seen or (m.get("trendingScore") or 0) < cfg["min_trending"] or ADULT.search(m["id"]):
+                continue
+            if thinks and any(str(t).startswith("base_model:") for t in m.get("tags") or []):
                 continue
             files = _get(http, f"https://huggingface.co/api/models/{m['id']}", blobs="true") or {}
             sizes = [s.get("size") or 0 for s in files.get("siblings") or [] if str(s.get("rfilename")).endswith((".safetensors", ".gguf", ".pt", ".bin"))]
             licence = next((t[8:] for t in m.get("tags") or [] if t.startswith("license:")), "unknown")
             gb = max(sizes, default=0) / 1e9                     # its largest file: repos hold many versions side by side
+            if thinks:                                           # in many pieces, at full size: what counts is what is left at 4 bits, plus the room it works in
+                if not (weights := (files.get("safetensors") or {}).get("total")):
+                    continue
+                gb = weights * .55 / 1e9
             out.append({"id": m["id"], "what": what, "since": str(m.get("createdAt"))[:10], "trending": m.get("trendingScore"),
-                        "licence": licence, "gb": round(gb, 1), "but": verdict(licence, gb, cfg["max_gb"]), "gated": bool(m.get("gated"))})
+                        "licence": licence, "gb": round(gb, 1), "but": verdict(licence, gb, cfg["max_thinker_gb" if thinks else "max_gb"]), "gated": bool(m.get("gated"))})
             seen.add(m["id"])
     return out
 

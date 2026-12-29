@@ -32,6 +32,12 @@ sets up [llama.cpp](https://github.com/ggml-org/llama.cpp), and starts it when i
 **With a key.** Any model behind Anthropic, OpenAI, OpenRouter or a compatible service. Local and cloud models can be used side
 by side; which one does what is a setting.
 
+**A first job**, in the folder of any project:
+
+```sh
+vaultone run "Find one likely bug here, show how to reproduce it, and fix it with a test"
+```
+
 | Then, if you like | |
 |---|---|
 | `vaultone media setup` | the best tools for pictures, video and music on your PC, and ComfyUI to run them, on one yes |
@@ -60,6 +66,20 @@ VaultOne reads the common file formats and protocols, so what you made in one to
 `vaultone bring` changes nothing in the other tools. Keys it finds in their settings go to one private file, not into the
 connector list, and what comes in asks before it acts.
 
+**And the other way round: your rules in the tools you already use.** Write down once what may happen without you, what needs
+your yes and what never happens. The same file is enforced here, in Claude Code and in Codex, by code that checks every call:
+
+```markdown
+## Ask
+- bash: git push*
+## Never
+- read_file: **/.env
+- edit_file: migrations/**
+```
+
+Two minutes to set up: [The agent is a folder](docs/AGENT-FOLDER.md). It also describes the idea behind this project: instructions,
+rules, playbooks and memory are plain files you own, and any model can pick them up and go on.
+
 ## What it does
 
 **Works while you are away.** An agent is one markdown file: its job, its model, its tools, and when it wakes. Agents keep
@@ -75,8 +95,12 @@ A second model can check the work of the first.
   sound, music and the cut. The people, the room and a product stay the same from shot to shot.
 - **A style from a reel:** paste a link and it works out how the video is made, then writes a new story in that style.
 - **Video ads** from one product photo, with a judge that looks for the usual AI mistakes and has bad takes redone.
-- **Animations** in code (explainers, launches, maps) with a voice-over.
+- **Animations** in code (explainers, launches, maps, true stories) with a voice-over, no graphics card needed.
 - **Images, music, voices, 3D models** you can spin, and **small games** that a bot plays before you do.
+
+![Four moments of a 55-second film drawn entirely in code: a hunter and a tied bear, a camp, the bear in the hunter's glasses, hundreds of teddy bears](https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/docs/images/film-in-code.webp)
+
+*Drawn by code, spoken by a voice on the same PC. Start your own from it: `film-dolls` in the [code-video skill](harness/builtin_skills/code-video/SKILL.md).*
 
 **Reads the web for you.** `@lens` follows what you name, drops what you don't want, and writes a briefing with its sources and
 the strongest other side.

@@ -24,7 +24,7 @@ from . import lexicon
 SIZES = ("extreme wide shot", "wide shot", "medium shot", "medium close-up", "close-up", "extreme close-up")
 ANGLES = ("eye level", "low angle", "high angle", "overhead", "over the shoulder", "from behind", "side view")
 BODIES = ("cat", "dog", "mouse")                        # the animals the 3D plan can build
-POSES = ("stand", "sit", "lean", "walk", "run", "reach", "startle", "lie", "fall")
+POSES = ("stand", "sit", "floor", "lean", "walk", "run", "reach", "startle", "lie", "fall")
 # rig names in the code-video skill's scripts/blockout.html, and what LTX is told about them
 MOVES = {
     "static": "the camera stays still",
@@ -40,13 +40,13 @@ MOVES = {
     "drone": "the camera flies forward high above the place, looking down ahead",
     "fpv": "the camera races forward low through the place, banking a little",
     "pov": "the camera is someone's eyes, walking, with the small sway of steps",
-    "selfie": "{s} holds the camera at arm's length, and it sways a little with the arm",
+    "selfie": "the camera is an arm's length from {s} and sways a little",
     "pendulum": "the camera swings from one side to the other and back in one smooth arc",
     "handheld": "the camera is handheld, with small natural shifts of weight",
 }
 MEDIA = {
     "film": {"format": "Film still", "real": True, "stock": "35mm film, natural colour, soft contrast, fine grain"},
-    "phone": {"format": "Plain unedited snapshot that fills the whole frame", "real": True, "stock": "deep focus, slight sensor noise, plain colours"},
+    "phone": {"format": "Plain unedited snapshot that fills the whole frame", "moving": "Raw vertical iPhone video that somebody films by hand at home, everything sharp from front to back, natural uneven light,", "real": True, "stock": "deep focus, slight sensor noise, plain colours"},
     "commercial": {"format": "Advertising photograph", "real": True, "stock": "clean colour, crisp detail, soft roll-off in the highlights"},
     "documentary": {"format": "Documentary photograph", "real": True, "stock": "available light, muted colour, visible grain"},
     "2d animation": {"format": "Frame from a hand-drawn 2D animated film", "real": False, "heads": 5, "stock": "flat shapes, painted backgrounds, dry brush texture, a limited palette"},
@@ -67,12 +67,12 @@ Answer with JSON only:
 {{"title": "short",
  "logline": "2 sentences: who, where, what changes from start to end, how it feels",
  "medium": "one of: {media}",
- "cast": [{{"id": "one lower-case word", "tall": "height in metres: 1.72 for a man, 1.2 for a child of 7, the height of its back for an animal", "body": "only for an animal: cat, dog or mouse", "heads": "only in an animated medium: how many heads high the figure is, 2.5 for a round puppet, 7 for a grown person", "look": "a man or a woman of what age, build, hair, face with one imperfection, exact clothes and their colours", "manner": "posture and how they move", "voice": "pitch, pace, accent"}}],
+ "cast": [{{"id": "one lower-case word", "tall": "height in metres: 1.72 for a man, 1.2 for a child of 7, the height of its back for an animal", "body": "only for an animal: cat, dog or mouse", "heads": "only in an animated medium: how many heads high the figure is, 2.5 for a round puppet, 7 for a grown person", "look": "a man or a woman of what age, build, hair, face with one imperfection, exact clothes and their colours; only what stays the same in the whole film, never an expression, mood or pose", "manner": "posture and how they move", "voice": "pitch, pace, accent"}}],
  "place": {{"look": "what is there, materials, wear, colours, what lies about", "when": "time of day and weather", "light": "a light from the list below, then its source in this place, from which side, hard or soft, and where it stays dark", "sounds": ["1 to 3 steady quiet sounds of the place, each in 2 to 5 plain words, e.g. rain on a window"]}},
  "set": [{{"thing": "counter", "x": 0, "z": 0, "w": 4, "h": 1.05, "d": 0.7, "y": 0, "turn": 0, "round": false, "colour": "#e8dcc0"}}],
  "props": [{{"thing": "a thing of the set the story is about, by its name there; 0 to 2 of them", "look": "what it is, shape, material, colours, one mark of use"}}],
  "camera": {{"lens": "a focal length and why the picture looks as it does, e.g. 35mm, the room stays readable behind them", "stock": "film stock or texture", "palette": "3 or 4 named colours", "contrast": "how deep the shadows go"}},
- "shots": [{{"size": "one of: {sizes}", "angle": "one of: {angles}", "move": "one of: {moves}", "seconds": "a number from 3 to 8: a close-up short, the last shot longer", "who": ["ids in the picture, left to right"], "join": "cut, or continue when the camera simply keeps rolling from the shot before", "start": "the first frame: where each one is, what their hands hold, what stands on the table", "marks": [{{"who": "id", "x": 0, "z": -0.9, "y": 0, "face": 0, "pose": "one of: {poses}", "to": {{"x": 0, "z": 0, "face": 0, "pose": "only what is different at the end of the shot, or leave to out"}}}}], "focus": "the id the shot is about, hands when it is about what they do, a thing of the set when nobody is in the shot, or empty for everyone", "action": "1 to 3 beats in the present tense, each something a body does, joined with then", "face": "what the face shows from the first second to the last, small and exact: tired eyes, then the corners of the mouth lift; empty when no face is seen", "line": "words spoken in this shot, or empty", "speaker": "id or empty", "say": "what a narrator says over this shot, one short spoken sentence, or empty; a film has a narrator or people who speak, never both", "sounds": [{{"what": "a cup put down on a table", "at": 2.5}}], "end": "the last frame: what is different from the first"}}],
+ "shots": [{{"size": "one of: {sizes}", "angle": "one of: {angles}", "move": "one of: {moves}", "seconds": "a number from 3 to 8: a close-up short, the last shot longer", "who": ["ids in the picture, left to right"], "where": "only when the camera sees another corner than the whole place shows, like the inside of a lift or one door: everything that is there, seen from this camera; the same words in every shot of that corner; else empty", "when": "only when this shot is at another time than the place's, like the night after a morning: the time of day and where its light comes from; the same words in every shot of that time; else empty", "elsewhere": "true only when \"where\" is another place altogether, not a corner of the same one", "join": "cut, or continue when the camera simply keeps rolling from the shot before", "start": "the first frame: where each one is, what their hands hold, what stands on the table", "marks": [{{"who": "id", "x": 0, "z": -0.9, "y": 0, "face": 0, "pose": "one of: {poses}", "to": {{"x": 0, "z": 0, "face": 0, "pose": "only what is different at the end of the shot, or leave to out"}}}}], "focus": "the id the shot is about, hands when it is about what they do, a thing of the set when nobody is in the shot, or empty for everyone", "action": "1 to 3 beats in the present tense, each something a body does, joined with then", "face": "what the face shows from the first second to the last, small and exact: tired eyes, then the corners of the mouth lift; empty when no face is seen", "line": "words spoken in this shot, or empty", "speaker": "id or empty", "say": "what a narrator says over this shot, one short spoken sentence, or empty; a film has a narrator or people who speak, never both", "sounds": [{{"what": "a cup put down on a table", "at": 2.5}}], "end": "the last frame: what is different from the first"}}],
  "music": "instruments, mood and tempo of quiet music under the whole film, no vocals; or empty when silence is stronger", "score": {{"from": "the number of the shot the music comes in with; 1, or later when something in the story starts it"}},
  "narrator": "Miles, a warm man, or Zoey, a young woman; empty without a narrator",
  "constant": ["what must never change between shots"]}}
@@ -82,8 +82,10 @@ The trade's own words, to choose from (use the exact names):
 
 The set is a 3D model of the place, in metres, built once for all shots: 4 to 14 blocks for the walls, furniture, the lamps and windows
 the light comes from and large things a viewer would remember, each in its real size and colour. x goes right, z comes towards the viewer, y is the height of its underside (a window
-in a wall has y 1). Leave the side of z above 3 open. "marks" say where people are at the start of the shot, on the same map: standing on free
-floor, not inside a block; a seated person has y = seat height minus 0.45. face 0 looks towards +z, 90 to +x, 180 away, -90 to -x; people who talk
+in a wall has y 1). Leave the side of z above 3 open. A small thing one shot needs is a block too, named with its colour and material ("plain white mug of coffee"), in its real size, standing on the table or seat beside
+what the story is about and never in front of it, with "only": [the numbers of the shots it is there in]. What stands in another place in another shot gets one block for each place, each
+with its own "only". "marks" say where people are at the start of the shot, on the same map: standing on free
+floor, not inside a block; a seated person has y = seat height minus 0.45; who sits on the bare floor has the pose floor and y 0. face 0 looks towards +z, 90 to +x, 180 away, -90 to -x; people who talk
 face each other, people who touch stand 0.9 apart. A walk is 1.2 metres a second, a run 3, from the mark to its "to". When more happens than one move, "path" beside "to" has the moments between, k from 0 to 1: [{{"k": 0.6, "x": 1, "z": 0.5, "pose": "run"}}, {{"k": 0.8, "pose": "fall"}}]; "look" turns only the head, in degrees. The next shot starts where people ended. An over-the-shoulder shot needs both people in "who".
 
 The shots are ONE continuous moment, cut the way an editor cuts:
@@ -200,6 +202,8 @@ def _marks(s: dict, who: list[str], before: dict) -> list[dict]:
         m = said.get(w) or before.get(w) or {"x": (i - (len(who) - 1) / 2) * 0.9, "z": 0, "face": 35 - 70 * i / (len(who) - 1) if len(who) > 1 else 0}
         out.append({"who": w, "x": _num(m.get("x"), -40, 40, 0), "z": _num(m.get("z"), -40, 40, 0), "y": _num(m.get("y"), -30, 6, 0),
                     "face": _num(m.get("face"), -360, 360, 0), "pose": _pick(m.get("pose"), POSES, "stand"), "lead": not focus or w == focus})
+        if out[-1]["pose"] == "sit" and out[-1]["y"] < -.2:                  # "seat height minus 0.45" without a seat: the legs were in the floor, and filmed like that (12-27)
+            out[-1] |= {"pose": "floor", "y": 0}
         to = m.get("to") if isinstance(m.get("to"), dict) else {}
         end = {**{k: _num(to[k], *lim, out[-1].get(k, 0)) for k, lim in (("x", (-40, 40)), ("z", (-40, 40)), ("y", (0, 6)), ("face", (-360, 360)), ("look", (-80, 80))) if k in to},
                **({"pose": _pick(to["pose"], POSES, out[-1]["pose"])} if to.get("pose") else {})}
@@ -262,7 +266,7 @@ def read(answer: str) -> dict:
     known, out, before = {c["id"] for c in cast}, [], {}
     b["set"] = _set(b.get("set"))
     names = {p["thing"] for p in b["set"]}
-    b["props"] = [{"thing": p["thing"], "look": str(p["look"])} for p in b.get("props") or [] if isinstance(p, dict) and p.get("thing") in names and p.get("look")][:2]
+    b["props"] = [{"thing": p["thing"], "look": str(p["look"]), **({"filmed": str(p["filmed"])} if p.get("filmed") else {})} for p in b.get("props") or [] if isinstance(p, dict) and p.get("thing") in names and p.get("look")][:2]
     b["lens"] = _num(next(iter(re.findall(r"\b(\d{2,3})\s?mm", str(b["camera"].get("lens") or ""))), 40), 18, 100, 40)
     for s in b.get("shots") or []:
         if not isinstance(s, dict) or not s.get("action"):
@@ -276,19 +280,74 @@ def read(answer: str) -> dict:
         out.append({**{k: v for k, v in s.items() if k not in ("camera", "lens", "own")}, "size": _pick(s.get("size"), SIZES, "medium shot"), "angle": _pick(s.get("angle"), ANGLES, "eye level"),
                     "move": _pick(s.get("move"), MOVES, "static"), "who": who, "seconds": seconds,
                     "speaker": speaker if speaker in known else (who[0] if s.get("line") and who else ""), **_by_hand(s)})
+        if out[-1]["move"] == "selfie":
+            out[-1].update({k: _own_lens(out[-1][k]) for k in ("start", "action", "face", "end") if out[-1].get(k)})
         out[-1].update(marks=_marks(out[-1], who, before), hands=_hands(out[-1]), sounds=_sounds(s.get("sounds")),
                        join="continue" if len(out) > 1 and str(s.get("join") or "").strip().lower().startswith("cont") else "cut")
     if not out:
         raise ValueError("the brief has no shots")
-    if any(s.get("line") for s in out):                  # two kinds of voice in one film fight for the same second
-        for s in out:
-            s["say"] = ""
-    for s in out:
-        s["say"] = " ".join(str(s.get("say") or "").split())[:240]
+    for s in out:                                        # two kinds of voice fight for the same second: where somebody speaks the narrator is silent
+        s["say"] = "" if s.get("line") else " ".join(str(s.get("say") or "").split())[:240]
         if s["say"]:
             s["seconds"] = min(10.0, max(s["seconds"], math.ceil(2 * (len(s["say"].split()) / WORDS + .6)) / 2))
     b["shots"] = _flow(out)
     return b
+
+
+def _own_lens(text) -> str:
+    """A selfie without the word phone: told "speaks into the phone", the video model gave the man a second one, held it to his ear and let him shout (12-28)."""
+    text = re.sub(r"\bfilms (?:himself|herself|themsel\w+|itself)\b(?: with (?:his|her|their|a|the) (?:own )?(?:phone|camera))?", "is seen from close by", str(text))
+    return re.sub(r"\b(?:his|her|their|the|a) (?:own )?(?:smart|i)?(?:phone|camera)\b", "the lens", text)
+
+
+def _seated(shots: list[dict], things: list[dict]) -> list[dict]:
+    """Whoever sits on something sits at its height. The planner is told how to work it out, and a man hung 35 cm over his sofa in three shots (12-27)."""
+    for i, s in enumerate(shots, 1):
+        for m in s["marks"]:
+            for at in (m, *([{**m, **m["to"]}] if m.get("to") else [])):
+                seats = [p["y"] + p["h"] for p in things if (not p.get("only") or i in p["only"]) and .3 <= p["y"] + p["h"] <= .9 and p["y"] < .3 and not p.get("turn")
+                         and abs(at["x"] - p["x"]) <= p["w"] / 2 and abs(at["z"] - p["z"]) <= p["d"] / 2]
+                if at.get("pose") == "sit" and seats:
+                    (m if at is m else m["to"])["y"] = round(max(0.0, min(seats) - .45), 2)
+    return shots
+
+
+def apart(b: dict, seen: list[dict], things: bool = False) -> list[str]:
+    """Moves whoever is inside something out of it by the shortest way the 3D set measured, and says what is still inside what. A chair's back that somebody
+    faces was put on the wrong side: it changes sides. Grandpa's legs were 34 cm deep in an armchair in six shots, and the films grew a second man there (12-28).
+    `things`: the furniture gives way, with what stands on it, for somebody caught between two pieces."""
+    left, moved = [], set()
+    for n, (s, x) in enumerate(zip(b["shots"], seen, strict=True), 1):
+        for c in x.get("clips") or []:
+            left.append(f"shot {n}: {c['who']} is {round(100 * c['deep'])} cm inside the {c['thing']}")
+            thing, (dx, dz) = b["set"][c["block"]], c["push"]
+            m = next((m for m in s["marks"] if m["who"] == c["who"]), None)
+            if (n, c["who"]) in moved or c["block"] in moved:
+                continue
+            if m and m["pose"] == "sit" and re.search(r"\bback$", thing["thing"], re.I) and not thing.get("turn"):
+                turn = math.radians(m.get("face") or 0)
+                seat = next((p for p in b["set"] if p is not thing and abs(p["y"] + p["h"] - thing["y"]) < .06 and math.hypot(p["x"] - thing["x"], p["z"] - thing["z"]) < .7), None)
+                if seat and (thing["x"] - seat["x"]) * math.sin(turn) + (thing["z"] - seat["z"]) * math.cos(turn) > .05:
+                    thing["x"], thing["z"] = round(2 * seat["x"] - thing["x"], 3), round(2 * seat["z"] - thing["z"], 3)
+                    moved.add(c["block"])
+                    continue
+            if m and things:
+                on = [p for p in b["set"] if p is thing or abs(p["y"] - thing["y"] - thing["h"]) < .03 and abs(p["x"] - thing["x"]) < thing["w"] / 2 and abs(p["z"] - thing["z"]) < thing["d"] / 2]
+                for p in on:
+                    p["x"], p["z"] = round(p["x"] - dx, 3), round(p["z"] - dz, 3)
+                moved.update(i for i, p in enumerate(b["set"]) if any(p is q for q in on))
+                continue
+            if not m:                                    # the product: its own block moves
+                i = next((i for i, p in enumerate(b["set"]) if p["thing"] == c["who"] and (not p.get("only") or n in p["only"])), None)
+                if i is None or i in moved:
+                    continue
+                m = b["set"][i]
+                moved.add(i)
+            moved.add((n, c["who"]))
+            for at in (m, m.get("to") or {}):
+                if "x" in at or at is m:
+                    at["x"], at["z"] = round(at.get("x", m["x"]) + dx, 3), round(at.get("z", m["z"]) + dz, 3)
+    return left
 
 
 NEAR = {"extreme wide shot": 0, "wide shot": 1, "medium shot": 2, "medium close-up": 3, "close-up": 4, "extreme close-up": 5}
@@ -340,7 +399,7 @@ def check(b: dict, shape: bool = True) -> list[str]:
             if was := left.get(m["who"]):
                 turn = abs((m["face"] - was["face"] + 180) % 360 - 180)
                 new = {**({"x": m["x"], "z": m["z"]} if _apart(m, was) > .6 else {}), **({"face": m["face"]} if turn > 60 else {}),
-                       **({"pose": m["pose"]} if (m["pose"] == "sit") != (was["pose"] == "sit") else {})}
+                       **({"pose": m["pose"]} if m["pose"] != was["pose"] and {"sit", "floor"} & {m["pose"], was["pose"]} else {})}
                 if new:
                     jumps.add(was["shot"])
                     out.append(f'{m["who"]} jumps between shot {was["shot"]} and shot {i}. Either let it happen in shot {was["shot"]}: "to": {json.dumps(new)} in that mark, '
@@ -352,8 +411,8 @@ def check(b: dict, shape: bool = True) -> list[str]:
         if ends and i not in jumps:                      # said, but not on the map: the 3D plan, and the film after it, would stand still
             if way < .4 and re.search(WALKS, action, re.I):
                 out.append(f'Somebody walks in shot {i}, but no mark says where to: add "to" with x and z.')
-            if re.search(SITS, action, re.I) and not any(m["pose"] == "sit" for m in ends):
-                out.append(f'Somebody sits down in shot {i}, but no mark does: add "to" with "pose": "sit".')
+            if re.search(SITS, action, re.I) and not any(m["pose"] in ("sit", "floor") for m in ends):
+                out.append(f'Somebody sits down in shot {i}, but no mark does: add "to" with "pose": "sit", or "floor" on the bare floor.')
         if len(ends) == 2 and re.search(TOUCHES, action, re.I) and (d := _apart(*ends)) > REACH:
             out.append(f"In shot {i} {ends[0]['who']} and {ends[1]['who']} are {d:.1f} m apart and can't reach each other. Put them 0.9 m apart, with their seats, in every shot, "
                        "or let one walk over first.")
@@ -438,6 +497,112 @@ def plan(ask, question: str, shape: bool = True) -> dict:
     return b
 
 
+# ── the stage: everybody a shot names is in its picture ─────────────────────
+SEAT = r"\b(armchair|chair|couch|sofa)(?: (?:one|two|three|left|right|\d))?$"             # "beach chair two" stayed a solid block, the bear on top of it (12-27)
+
+
+def _word(thing: str) -> str:
+    return rf"\b{re.escape(thing.split()[-1])}s?\b"
+
+
+def staged(b: dict) -> dict:
+    """The plan as it can be filmed. Three of four plans of one night had the product outside the picture or 2 % of its height, and people sat inside solid chairs (12-27).
+    So: a chair is a seat and a back, the product's seat stands beside the seat of whoever is with it, and a shot that names both gets a camera that sees both."""
+    out = []
+    for x in b["set"]:
+        if x["h"] > .6 and re.search(SEAT, x["thing"], re.I) and not x.get("parts"):
+            way, deep = math.radians(x["turn"]), min(.14, x["d"] * .25)
+            back = (x["d"] - deep) / 2
+            out += [{**x, "h": .45}, {**x, "thing": x["thing"] + " back", "h": round(x["h"] - .45, 3), "y": round(x["y"] + .45, 3), "d": round(deep, 3),
+                                      "x": round(x["x"] - math.sin(way) * back, 3), "z": round(x["z"] - math.cos(way) * back, 3)}]
+            for q in b["set"]:                           # what stood on top of the solid block sits on the seat now, not in the air over it
+                if q is not x and abs(q["y"] - x["y"] - x["h"]) < .05 and abs(q["x"] - x["x"]) <= x["w"] / 2 and abs(q["z"] - x["z"]) <= x["d"] / 2:
+                    q["y"] = round(x["y"] + .45, 3)
+        else:
+            out.append(x)
+    b["set"], b["shots"] = out, _seated(b["shots"], out)
+    thing = b["props"][0]["thing"] if b.get("product") and b.get("props") else ""      # bind() puts it first; by its name the "rose-bear-heart" was not found (12-27)
+    ware = next((x for x in out if x["thing"] == thing), None)
+    if not ware:
+        return b
+    both = [s for s in b["shots"] if s["marks"] and not s.get("elsewhere") and not s.get("camera") and s["size"] != "extreme close-up" and s["size"] != "close-up"
+            and re.search(_word(thing), f"{s.get('start')} {s['action']}", re.I)]
+    under = lambda x, z, y: next((q for q in out if q is not ware and abs(q["x"] - x) <= q["w"] / 2 and abs(q["z"] - z) <= q["d"] / 2 and abs(q["y"] + q["h"] - y) < .12), None)  # noqa: E731
+    mine = under(ware["x"], ware["z"], ware["y"])
+    for m in [m for s in both for m in s["marks"] if m["lead"] and m["pose"] == "sit"][:1]:
+        theirs = under(m["x"], m["z"], m["y"] + .45)
+        if mine and theirs and mine is not theirs and abs(ware["z"] - m["z"]) < .5:
+            by = round(m["x"] + math.copysign((mine["w"] + theirs["w"]) / 2 + .03, ware["x"] - m["x"]) - mine["x"], 3)
+            if abs(ware["x"] + by - m["x"]) < abs(ware["x"] - m["x"]):
+                for q in [q for q in out if q is not theirs and (q is ware or abs(q["x"] - mine["x"]) < .2 and abs(q["z"] - mine["z"]) <= mine["d"] / 2 + .1 and abs(q["w"] - mine["w"]) < .1)]:
+                    q["x"] = round(q["x"] + by, 3)
+    last = None
+    for s in both:
+        if view := _sees(b, s, ware, last):
+            last = view.pop("turn")
+            s["camera"], s["lens"] = view, 40.0
+    if seen := [s["camera"]["at"] for s in both if s.get("camera")]:                # it faces the camera: side-on the video model gave a faceless bear a snout (12-27)
+        ware["turn"] = round(math.degrees(math.atan2(sum(p[0] - ware["x"] for p in seen), sum(p[2] - ware["z"] for p in seen))), 1)
+    return b
+
+
+def _sees(b: dict, s: dict, ware: dict, last: float | None = None) -> dict | None:
+    """Where a camera stands that has the leading face and the product in one upright picture, both large, neither behind something. None when there is no such place.
+    `last`: the side the shot before was seen from. A cut to nearly the same view looks like a mistake, so it moves by 30 degrees or more where it can: five shots of seven had one view (12-27)."""
+    m = next((m for m in s["marks"] if m["lead"]), s["marks"][0])
+    k = float(person(b, m["who"]).get("tall") or 1.72) / 1.72
+    eye = (m["x"], m["y"] + {"sit": 1.17, "floor": .75, "lean": 1.5}.get(m["pose"], 1.62) * k, m["z"])
+    half, wide = 18 / 40, 9 / 16
+    box = [(ware["x"] + i * ware["w"] / 2, ware["y"] + j * ware["h"], ware["z"] + l * ware["d"] / 2) for i in (-1, 1) for j in (0, 1) for l in (-1, 1)]  # noqa: E741
+    head, chest = [(eye[0] + i * .11, eye[1] + j, eye[2]) for i in (-1, 1) for j in (-.13, .15)], [(eye[0] + i * .2, eye[1] - .4, eye[2]) for i in (-1, 1)]
+    mid = (ware["x"], ware["y"] + ware["h"] / 2, ware["z"])
+    solid = [x for x in b["set"] if x is not ware and not x.get("only")]
+    want, best = {"medium close-up": .2, "medium shot": .16}.get(s["size"], .12), None
+
+    def hidden(a, c) -> bool:
+        """Whether a block stands between two points."""
+        for x in solid:
+            t0, t1 = 0.0, .97
+            for p, q, low, high in ((a[0], c[0], x["x"] - x["w"] / 2, x["x"] + x["w"] / 2), (a[1], c[1], x["y"], x["y"] + x["h"]), (a[2], c[2], x["z"] - x["d"] / 2, x["z"] + x["d"] / 2)):
+                if abs(q - p) < 1e-9:
+                    if not low < p < high:
+                        t1 = -1
+                    continue
+                u, v = sorted(((low - p) / (q - p), (high - p) / (q - p)))
+                t0, t1 = max(t0, u), min(t1, v)
+            if t0 < t1:
+                return True
+        return False
+    for turn in range(-75, 76, 15):
+        for far in (.9, 1.1, 1.3, 1.6, 1.9, 2.3, 2.8, 3.4):
+            for up in (-.1, .1, .3):
+                for part in (.35, .5, .65):
+                    aim = tuple(e + (w - e) * part for e, w in zip(eye, mid, strict=True))
+                    at = (aim[0] + far * math.sin(math.radians(turn)), eye[1] + up, aim[2] + far * math.cos(math.radians(turn)))
+                    fwd = [(q - p) / math.dist(at, aim) for p, q in zip(at, aim, strict=True)]
+                    flat = math.hypot(fwd[0], fwd[2])
+                    right = (-fwd[2] / flat, 0, fwd[0] / flat)
+                    top = (right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0])
+
+                    def on(points):
+                        d = [[q - p for p, q in zip(at, x, strict=True)] for x in points]  # noqa: B023
+                        deep = [sum(i * j for i, j in zip(v, fwd, strict=True)) for v in d]  # noqa: B023
+                        if min(deep) < .4:
+                            return None
+                        xs = [sum(i * j for i, j in zip(v, right, strict=True)) / z / half / wide for v, z in zip(d, deep, strict=True)]  # noqa: B023
+                        ys = [sum(i * j for i, j in zip(v, top, strict=True)) / z / half for v, z in zip(d, deep, strict=True)]  # noqa: B023
+                        return min(xs), max(xs), min(ys), max(ys)
+                    f, w, c = on(head), on(box), on(chest)
+                    if not f or not w or not c or max(-f[0], f[1], -w[0], w[1]) > .92 or f[3] > .85 or w[2] < -.95 or min(f[1], w[1]) > max(f[0], w[0]) and min(f[3], w[3]) > max(f[2], w[2]):
+                        continue
+                    face = abs((math.degrees(math.atan2(at[0] - eye[0], at[2] - eye[2])) - m["face"] - m.get("look", 0) + 180) % 360 - 180)
+                    cost = (abs(math.log((f[3] - f[2]) / 2 / want)) + 1.2 * max(0, math.log(.3 / ((w[3] - w[2]) / 2))) + max(0, face - 40) / 40 + max(0, -.95 - c[2]) + abs(turn) / 300
+                            + max(0, .15 - f[3]) + 3 * (hidden(at, eye) + hidden(at, mid)) + (last is not None and abs(turn - last) < 30) * .8)
+                    if best is None or cost < best[0]:
+                        best = cost, {"at": [round(v, 3) for v in at], "aim": [round(v, 3) for v in aim], "turn": turn}
+    return best[1] if best and best[0] < 3 else None
+
+
 # ── what every model is told in the same words ──────────────────────────────
 def _s(text) -> str:
     """A sentence: trimmed, capital first, one full stop."""
@@ -511,14 +676,74 @@ def plain(look: str) -> str:
 
 def called(b: dict, who: str) -> str:
     """What to call somebody who can be seen: "the tired waitress". A model knows no names."""
-    first = re.split(r",| of about | of \d| with | in a | in an | wearing ", str(person(b, who).get("look") or "the person"))[0].strip(" .")
-    return "the " + re.sub(r"^(a|an|the)\s+", "", first, flags=re.I)
+    look = str(person(b, who).get("look") or "the person")
+    first = re.sub(r"^(a|an|the)\s+", "", re.split(r",| of about | of \d| with | in a | in an | wearing ", look)[0].strip(" ."), flags=re.I)
+    years = re.match(r"(?:an? )?(?:man|woman) of (?:about )?(\d+)", look, re.I)
+    return f"the {'old ' if years and int(years[1]) >= 65 else ''}{first}"
+
+
+def tag(look: str, words: int = 34) -> str:
+    """What tells somebody or something apart, in one line: "A man of 80, bald on top, brown knitted cardigan". The video model has the chart for the rest. With the whole
+    description as a label a man wore the bear's roses, with "the old man" he was some old man (12-27)."""
+    out: list[str] = []
+    for i, part in enumerate(x.strip(" .") for x in str(look).split(",")):
+        if i and re.search(r"\b(skin|pores|wrinkles?|eyebrows?|brows|nose|jaw|lips|eyes|build|cheeks?|face|writing|handwriting|print(?:ed)?)\b", part, re.I):
+            continue
+        if out and len(" ".join([*out, part]).split()) > words:
+            break
+        out.append(part)
+    return ", ".join(x for x in out if x)
+
+
+def extras(b: dict, n: int, things: list[str]) -> list[dict]:
+    """The small things that are only in this shot: a mug, a bowl of popcorn. No picture shows them, so they have to be named: the video model saw a flat block in the
+    plan next to the rose bear, and a croissant became a block of roses, a bowl a tub with roses on it (12-28)."""
+    return [o for o in b.get("set") or [] if n + 1 in (o.get("only") or []) and o["thing"] not in things and max(o["w"], o["d"]) < .5]
+
+
+def placed(b: dict, n: int, things: list[str]) -> str:
+    """Where everybody and each of `things` is in a shot, told from the 3D plan alone. The writer's own words said "leans in behind its shoulder" of a man the plan had
+    beside it, and the video model filmed both: two men, two bears (12-27)."""
+    small = extras(b, n, things)
+    here = [o for o in b.get("set") or [] if n + 1 in (o.get("only") or [n + 1]) and o not in small]
+
+    def under(x: float, z: float, y: float) -> str:
+        ways = [o for o in here if o["thing"] not in things and abs(o.get("y", 0) + o["h"] - y) < .16 and not re.search(r"\b(floor|wall|back|rug|carpet)\b", o["thing"])
+                and math.hypot(o["x"] - x, o["z"] - z) < max(o["w"], o["d"]) / 2 + .1]
+        return min(ways, key=lambda o: math.hypot(o["x"] - x, o["z"] - z))["thing"] if ways else ""
+    out, marks = [], b["shots"][n].get("marks") or []
+    for m in marks:
+        on = under(m["x"], m["z"], .45 + (m.get("y") or 0)) if m.get("pose") in ("sit", "lie") else ""
+        how = {"sit": "sits", "lie": "lies", "kneel": "kneels", "crouch": "crouches"}.get(m.get("pose"), "stands")
+        out.append(f"{_s(called(b, m['who']))[:-1]} {how}{' on the ' + on if on else ''}.")
+    for o in {o["thing"]: o for o in sorted(here, key=lambda o: bool(o.get("only"))) if o["thing"] in things}.values():      # one that is only in this shot stands for the other
+        near = min(marks, key=lambda m: math.hypot(m["x"] - o["x"], m["z"] - o["z"]), default=None)
+        on = under(o["x"], o["z"], o["y"]) if o.get("y") else ""
+        which = "another" if any(x.endswith(f" on the {on}.") for x in out) else "the"
+        out.append(f"The {o['thing']} is{f' on {which} {on}' if on else ' there'}" + (f" beside {called(b, near['who'])}" if near and math.hypot(near["x"] - o["x"], near["z"] - o["z"]) < 1.3 else "") + ".")
+    for o in small:
+        on = under(o["x"], o["z"], o["y"]) if o.get("y") else ""
+        out.append(f"{_s(re.sub(r'^(?:an?|the) ', '', o['thing']))[:-1]}{f' on the {on}' if on else ''}, real and whole.")
+    return " ".join(out)
+
+
+def once(text: str, things: list[str]) -> str:
+    """What happens, without saying again where everybody sits. "The bear sits in the armchair; the man beside it looks down" after "The man sits on the chair. The bear is on
+    the armchair" gave two men and two bears, three times in a row (12-27)."""
+    for t in things:
+        # a clause that only seats the thing goes; what it wears stays: "the rose bear with a small blanket over its legs"
+        text = re.sub(rf"\bthe {re.escape(t)} (?:sits|is sitting|stands|rests|is)\b[^,;.]*(?:, (?=an? )([^;.]*)|)([;.]) *",
+                      lambda m, t=t: f"the {t} with {m[1]}{m[2]} " if m[1] else "", text, flags=re.I)
+        text = re.sub(rf",? with the {re.escape(t)} (?:on|in|at) the [^,;.]*?(?=,|;|\.| then | and |$)", "", text, flags=re.I)
+        text = re.sub(rf" (?:beside|next to|behind) the {re.escape(t)}\b(?: (?:on|in) the [\w ]+?(?=,|;|\.| then | and |$))?", "", text, flags=re.I)
+    text = re.sub(r" (?:beside|next to|behind) (?:it|him|her|them)\b", "", text, flags=re.I)
+    return re.sub(r"(^|[.;] )([a-z])", lambda m: m[1] + m[2].upper(), text.strip())
 
 
 def nameless(b: dict, text: str) -> str:
     """The same words with "the waitress" for "Mia". With "a man of 28 on the right" and "Dan stands at the door" in one prompt a picture gets two men."""
     for c in b["cast"]:
-        text = re.sub(rf"\b(?:the\s+)?{re.escape(c['id'])}\b", called(b, c["id"]), str(text or ""), flags=re.I)
+        text = re.sub(rf"\b(?:the\s+)?(?:(?:old|young|little)\s+)?{re.escape(c['id'])}\b", called(b, c["id"]), str(text or ""), flags=re.I)
     return text
 
 
@@ -561,13 +786,22 @@ def still(b: dict, n: int) -> str:
         _s(", ".join(x for x in (str(b["camera"].get("lens") or "").strip(" ."), grade(b)) if x))) if x)
 
 
+def _bare(b: dict, text: str) -> str:
+    """Words about the place without the people and things of the story: "the man and the bear stay readable" painted both into the empty train (12-27)."""
+    about = "|".join([*(_word(p["thing"]) for p in b.get("props") or []), *(rf"\b{re.escape(c['id'])}\b" for c in b["cast"]), r"\b(?:faces?|people|person|passengers?|m[ae]n|wom[ae]n)\b"])
+    return ", ".join(x for x in re.split(r",\s*", text) if not re.search(about, x, re.I))
+
+
 def scene_look(b: dict) -> str:
     """`look` for film_from_3d: the place, light and film, without the people."""
-    return " ".join(x for x in (_s(b["place"].get("look")), _s(b["place"].get("when")), light(b),
-                                _s(", ".join(x for x in (str(b["camera"].get("lens") or "").strip(" ."), grade(b)) if x))) if x)
+    return " ".join(x for x in (_s(_bare(b, str(b["place"].get("look") or ""))), _s(b["place"].get("when")), light(b),
+                                _s(", ".join(x for x in (_bare(b, str(b["camera"].get("lens") or "")).strip(" ."), grade(b)) if x))) if x)
 
 
 GREY = "a plain solid mid-grey background"
+
+
+BELOW_WAIST = r"(?:\b(?:and|with|over)\s+)?(?:\b(?!and\b|with\b|over\b)[\w-]+\s+){0,4}\b(?:trousers|pants|jeans|skirt|shorts|shoes?|boots?|sneakers|sandals|socks?|slippers|leggings|tights|heels)\b"
 
 
 def sheet_panels(look: str, real: bool = True, stock: str = "") -> dict[str, str]:
@@ -575,10 +809,12 @@ def sheet_panels(look: str, real: bool = True, stock: str = "") -> dict[str, str
     are drawn from the face (as image 1). previz.character_sheet puts them side by side. "plain" is the face for Ideogram: told like a snapshot it draws skin,
     told like a portrait it draws a model."""
     end = ("Soft even light from the front left. " + ("Real skin with pores and uneven tone. " if real else "") + _s(stock)).strip() + " No props, no writing."
-    keep = "The same person as in image 1: the same face, hair, skin tone, clothes and colours."
-    return {"plain": f"A plain, unedited close-up photograph of the face of {look.strip(' .')}. The head fills most of the picture, from the hair to the collar, no hands. Facing the camera "
+    keep = "The same person as in image 1: the same face, hair, skin tone, clothes and colours. One person, once, in one single picture."
+    # told of trousers and shoes, the close-up showed them: a boy from above with a giant head (12-26)
+    head = ", ".join(x for x in (re.split(BELOW_WAIST, part, maxsplit=1, flags=re.I)[0].strip() for part in look.strip(" .").split(", ")) if x) or look.strip(" .")
+    return {"plain": f"A plain, unedited close-up photograph of the face of {head}. The head fills most of the picture, from the hair to the collar, no hands, the camera at the height of the eyes. Facing the camera "
                      "with a neutral, relaxed face, not posing. Nothing behind but an even mid-grey wall, soft daylight from one side. Visible pores, fine hairs, uneven skin tone, a few stray hairs. Sharp eyes, natural colours, slight sensor noise.",
-            "face": f"Close-up portrait, the head filling most of the picture, of {look.strip(' .')}. Facing the camera, neutral expression, mouth closed, on {GREY}. {end}",
+            "face": f"Close-up portrait, the head filling most of the picture, of {head}. Facing the camera, neutral expression, mouth closed, on {GREY}. {end}",
             "front": f"{keep} Now a full body picture from head to shoes, standing upright, facing the camera, arms relaxed at the sides, feet on the "
                      f"ground, space above the head and below the shoes, on {GREY}. {look.strip(' .')}. {end}",
             "back": f"{keep} Now a full body picture from head to shoes, seen exactly from behind, the back of the head to the camera, standing "

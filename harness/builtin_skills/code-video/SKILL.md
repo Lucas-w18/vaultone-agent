@@ -27,6 +27,8 @@ python scripts/narrate.py out.mp4 voice.wav final.mp4 --lines "0-1.4,1.9-3.7" --
 | `film-map` | a map, places, comparing sizes |
 | `film-moon` | paper collage: old pictures, one surprising fact |
 | `film-water` | a realistic 3D object with one unbroken camera move: globe, water, light, timed to a narrator |
+| `film-dolls` | a true story told by the one it happened to: drawn dolls, camera moves, crowds, no graphics card. Rewrite its .data.js and its scenes; the figures are in `film-dolls.figures.js` |
+| `film-frame` | a history or a making-of in one fixed frame: the counter rolls, only the picture changes. Rewrite its .data.js; `frame.py` sets the cuts by the voice |
 | `film-blank` | anything else on motion.js |
 | `filmed-table.py` | a real-looking shot of an object: read `references/filmed.md` |
 

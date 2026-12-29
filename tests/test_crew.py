@@ -1,5 +1,6 @@
 """One brief, said to each model the way its makers ask, with the same words for the same person in every shot."""
 import json
+import math
 
 import pytest
 
@@ -248,3 +249,97 @@ def test_somebody_who_speaks_shows_the_mouth():
 def test_a_person_whose_name_is_a_job_is_not_called_the_the():
     b = crew.read(json.dumps({"cast": [{"id": "baker", "look": "a baker of 23"}], "place": {"look": "y"}, "shots": [{"size": "wide shot", "who": ["baker"], "action": "The baker looks up, then baker smiles"}]}))
     assert crew.nameless(b, b["shots"][0]["action"]) == "the baker looks up, then the baker smiles"
+
+
+def _two_seats(size="medium shot"):
+    box = {"y": 0, "d": .6, "turn": 0, "colour": "#445566"}
+    b = crew.read(json.dumps({"cast": [{"id": "man", "look": "a man of 50 in a grey jacket", "tall": 1.8}], "place": {"look": "a small room with two chairs, the bear on one of them, a window"},
+                              "camera": {"lens": "35mm, the man and the bear stay readable"},
+                              "set": [{"thing": "back wall", "x": 0, "z": -2, "w": 6, "h": 3, **box, "d": .1}, {"thing": "wooden chair", "x": -1.2, "z": -1, "w": .5, "h": .9, **box},
+                                      {"thing": "green armchair", "x": 1.2, "z": -1, "w": .9, "h": .9, **box}, {"thing": "rose bear", "x": 1.2, "z": -1, "w": .2, "h": .25, **box, "y": .45, "d": .2}],
+                              "props": [{"thing": "rose bear", "look": "a bear made of roses"}],
+                              "shots": [{"size": size, "action": "man looks at the bear", "who": ["man"], "marks": [{"who": "man", "x": -1.2, "z": -1, "face": 60, "pose": "sit"}]},
+                                        {"size": "close-up", "action": "man frowns", "who": ["man"]}]}))
+    b["product"] = "rose-bear"
+    return b
+
+
+def test_a_shot_that_names_somebody_and_the_product_gets_a_camera_that_sees_both():
+    b = crew.staged(_two_seats())
+    seat, back, bear = (next(x for x in b["set"] if x["thing"] == t) for t in ("wooden chair", "wooden chair back", "rose bear"))
+    assert seat["h"] == .45 and back["y"] == .45 and back["z"] < seat["z"]                # a seat to sit on and a back behind it, no solid block
+    assert abs(bear["x"] + 1.2) < .8                                                      # two metres apart nobody fits beside it in an upright picture
+    at, aim = b["shots"][0]["camera"]["at"], b["shots"][0]["camera"]["aim"]
+    assert 0 < abs(bear["turn"]) < 90 and (bear["turn"] > 0) == (at[0] > bear["x"])        # its front to the camera
+    assert at[2] > -1 and -1.2 <= aim[0] <= bear["x"] and "camera" not in b["shots"][1]   # from the open side, between the two; a face alone keeps its own camera
+    assert [x["thing"] for x in crew.staged(json.loads(json.dumps(b)))["set"]] == [x["thing"] for x in b["set"]]
+
+
+def test_a_camera_somebody_placed_by_hand_stays_and_a_film_without_a_product_too():
+    b = _two_seats()
+    b["shots"][0]["camera"] = mine = {"at": [0, 1, 3], "aim": [0, 1, 0]}
+    assert crew.staged(b)["shots"][0]["camera"] == mine
+    b = _two_seats()
+    b.pop("product")
+    assert "camera" not in crew.staged(b)["shots"][0]
+
+
+def test_the_empty_place_is_described_without_the_people_and_things_of_the_story():
+    said = crew.scene_look(_two_seats())
+    assert "two chairs" in said and "a window" in said and "35mm" in said and "bear" not in said and "man" not in said
+
+
+def test_the_camera_changes_sides_between_two_shots_of_the_same_two():
+    b = _two_seats()
+    b["shots"] = [b["shots"][0], json.loads(json.dumps(b["shots"][0]))]
+    one, two = (s["camera"] for s in crew.staged(b)["shots"])
+    side = lambda v: math.degrees(math.atan2(v["at"][0] - v["aim"][0], v["at"][2] - v["aim"][2]))      # noqa: E731
+    assert abs(side(one) - side(two)) > 25 and "turn" not in one                          # the same view twice in a row looks like a mistake
+
+
+def test_somebody_of_eighty_is_called_old():
+    """"The man" was any man of fifty to the video model (12-27)."""
+    b = {"cast": [{"id": "a", "look": "a man of 80, bald on top"}, {"id": "b", "look": "a woman of about 30 with red hair"}, {"id": "c", "look": "an old woman of 82"}]}
+    assert [crew.called(b, x) for x in "abc"] == ["the old man", "the woman", "the old woman"]
+
+
+def test_where_everybody_is_comes_from_the_plan_and_not_from_the_story():
+    """The words had him behind the bear, the plan beside it: two men and two bears were filmed (12-27)."""
+    at = {"turn": 0, "w": .6, "d": .6}
+    b = {"cast": [{"id": "a", "look": "a man of 80, bald"}], "shots": [{"start": "a leans in behind the shoulder of the bear", "marks": [{"who": "a", "x": -.7, "z": 0, "pose": "sit"}]}] * 2,
+         "set": [{"thing": "wooden chair", "x": -.7, "z": 0, "y": 0, "h": .45, **at}, {"thing": "armchair", "x": 0, "z": 0, "y": 0, "h": .45, **at}, {"thing": "table top", "x": 2, "z": 0, "y": .7, "h": .05, **at},
+                 {"thing": "rose bear", "x": 0, "z": 0, "y": .45, "h": .25, **at}, {"thing": "rose bear", "x": 2, "z": 0, "y": .75, "h": .25, "only": [2], **at}]}
+    assert crew.placed(b, 0, ["rose bear"]) == "The old man sits on the wooden chair. The rose bear is on the armchair beside the old man."
+    assert crew.placed(b, 1, ["rose bear"]) == "The old man sits on the wooden chair. The rose bear is on the table top."
+    assert crew.placed(b, 0, []) == "The old man sits on the wooden chair."
+    mug = {"thing": "white mug of coffee", "w": .09, "h": .1, "d": .09, "x": 2.1, "y": .75, "z": .1, "only": [2]}      # seen as a bare block it became roses
+    b["set"].append(mug)
+    assert crew.placed(b, 1, ["rose bear"]).endswith("White mug of coffee on the table top, real and whole.") and "mug" not in crew.placed(b, 0, ["rose bear"])
+
+
+def test_the_action_does_not_seat_anybody_a_second_time():
+    assert crew.once("The rose bear sits in the green armchair facing the camera, a small checked blanket over its legs; the old man beside it looks down at it.", ["rose bear"]) \
+        == "The rose bear with a small checked blanket over its legs; The old man looks down at it."
+    assert crew.once("The rose bear sits in the armchair; the old man leans towards it and tells it something, his brows going up.", ["rose bear"]) == "The old man leans towards it and tells it something, his brows going up."
+    assert crew.once("The man sits upright with the rose bear on the seat beside him, then he looks down at it.", ["rose bear"]) == "The man sits upright, then he looks down at it."
+    assert crew.once("The man stands behind the rose bear then stares at it.", ["rose bear"]) == "The man stands then stares at it."
+    assert crew.once("The man takes the rose bear and lifts it.", ["rose bear"]) == "The man takes the rose bear and lifts it."
+
+
+def test_a_chair_with_a_number_is_a_seat_and_what_stands_on_it_sits():
+    b = _two_seats()
+    for x in b["set"]:
+        x["thing"] = {"wooden chair": "beach chair one", "green armchair": "beach chair two"}.get(x["thing"], x["thing"])
+        x["y"] = .9 if x["thing"] == "rose bear" else x["y"]
+    for order in (list, reversed):
+        c = json.loads(json.dumps(b))
+        c["set"] = list(order(c["set"]))
+        at = {x["thing"]: x for x in crew.staged(c)["set"]}
+        assert crew.staged({**json.loads(json.dumps(c)), "product": "rose-bear-heart"})["shots"][0].get("camera")
+        assert at["beach chair two"]["h"] == at["rose bear"]["y"] == .45 and "beach chair one back" in at
+
+
+def test_who_films_himself_gets_no_second_phone():
+    shot = {"size": "close-up", "seconds": 3, "who": ["a"], "start": "a films himself with his phone by the door", "action": "a looks into the phone and speaks into it", "line": "Fine."}
+    b = crew.read(json.dumps({"cast": [{"id": "a", "look": "a man of 28"}], "place": {"look": "a room"}, "shots": [{**shot, "move": "selfie"}, {**shot, "move": "static"}]}))
+    assert "phone" not in crew.motion(b, 0) + b["shots"][0]["start"] and "into the lens" in crew.motion(b, 0) and "into the phone" in crew.motion(b, 1)

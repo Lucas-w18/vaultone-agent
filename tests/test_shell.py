@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from harness import shell
+from harness import shell, tools
 from harness.models import ModelClient, ModelConfig
 from harness.models.parse import tidy_args
 from harness.models.types import ToolCall
@@ -170,3 +170,13 @@ def test_a_lean_run_starts_small_and_reads_the_projects_own_instructions(tmp_pat
     (tmp_path / "CLAUDE.md").write_text("Use tabs.")
     text = lean.prompt(str(tmp_path))
     assert "Use tabs." in text and "{" not in text and len(text) // 4 + spec_tokens(d.specs()) < 1100
+
+
+def test_python3_is_python_where_windows_only_has_an_advert_for_it(monkeypatch):
+    where = {"python3": r"C:\Microsoft\WindowsApps\python3.exe", "python": r"C:\Python314\python.exe"}
+    monkeypatch.setattr(tools.shutil, "which", lambda name: where.get(name))
+    assert 'python "$@"' in tools._python3()
+    where["python3"] = r"C:\Python314\python3.exe"
+    assert tools._python3() == ""
+    where.update(python3=None, python=r"C:\Microsoft\WindowsApps\python.exe")          # no Python at all: its own message is the honest one
+    assert tools._python3() == ""

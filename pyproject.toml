@@ -33,11 +33,13 @@ browser = ["playwright>=1.40"]   # then: playwright install chromium
 terminal = ["pywinpty>=3; sys_platform == 'win32'"]   # the PC's terminal in the phone app
 evolve = ["gepa>=0.1.4"]   # improve --evolve: a longer search for better working rules
 reels = ["yt-dlp>=2026.12"]   # "Copy a reel" from a pasted link; each site's own terms apply
+speech = ["onnx-asr>=0.13", "onnxruntime>=1.18"]   # talk to the app; plus the Parakeet model files (docs/MEDIA.md)
 ads = ["kokoro-onnx>=0.4", "soundfile>=0.12"]   # make_ad voiceover; plus ffmpeg + Kokoro model files (docs/MEDIA.md)
 
 [project.scripts]
 harness = "harness.cli:main"
 vaultone = "harness.cli:main"
+vaultone-gate = "delegation.hook:main"   # DELEGATION.md as a hook in Claude Code and Codex
 
 [tool.setuptools.packages.find]
 include = ["delegation*", "harness*"]

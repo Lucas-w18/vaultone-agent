@@ -2,7 +2,7 @@
 
 A product is a folder <home>/products/<name>/ with photo.png (the thing alone on a plain ground) and product.json:
 {"thing": "rose bear", "look": "what it is, exactly", "size": [w, h, d] in metres, "gift": "who gives or uses it, and why",
-"behind": "what is seen from behind, without the parts of the front",
+"behind": "what is seen from behind, without the parts of the front", "filmed": "for the video model: only what is there, never what is not (else it draws it)",
 "parts": [[x, y, z, rx, ry, rz], ...]}, the rounded lumps of its shape in shares of its size (x and z from the middle, y from the ground); without them it is a box.
 back.png beside it is a real photo from behind. sheet.png is made from them: see sheet().
 """
@@ -53,7 +53,7 @@ def load(home: str, name: str) -> dict | None:
         w, h, deep = (min(3.0, max(.02, float(x))) for x in p["size"])
         if not os.path.isfile(os.path.join(d, "photo.png")):
             return None
-        return {"name": os.path.basename(d), "thing": str(p["thing"])[:40], "look": str(p["look"])[:400], "gift": str(p.get("gift") or "")[:300], "behind": str(p.get("behind") or "")[:400], "size": [w, h, deep], "parts": crew._parts(p.get("parts"))}
+        return {"name": os.path.basename(d), "thing": str(p["thing"])[:40], "look": str(p["look"])[:400], "filmed": str(p.get("filmed") or "")[:400], "gift": str(p.get("gift") or "")[:300], "behind": str(p.get("behind") or "")[:400], "size": [w, h, deep], "parts": crew._parts(p.get("parts"))}
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -64,21 +64,87 @@ def asked(p: dict) -> str:
     return STORY.format(thing=p["thing"], look=p["look"].strip(" ."), gift=p["gift"], w=w, h=h, d=d)
 
 
+def measure(h: float) -> str:
+    """A height a picture model can see: next to something on every person."""
+    like = next((x for top, x in ((.12, "as tall as a finger is long"), (.2, "as tall as a hand is long"), (.32, "as tall as a person's head"), (.5, "as tall as a forearm is long")) if h < top), "")
+    return f"{round(h * 100)} cm tall" + (f", {like}" if like else "")
+
+
+def found(chart, place, picture) -> tuple[float, float, float, float] | None:
+    """Where the product is in a picture (left, top, right, bottom, 0 to 1), by its own colour and without asking a model: () when it is not there. The three pictures
+    are PIL images. None: its colour can't tell, because it has several, or because the empty place has it too."""
+    import numpy as np
+
+    def hsv(im, size):
+        a = np.asarray(im.convert("RGB").resize(size).convert("HSV")).astype(int)
+        return a[..., 0] * 360 / 255, a[..., 1], a[..., 2]
+    h, s, v = hsv(chart, (400, 400))
+    strong = (s > 140) & (v > 30)
+    n = np.histogram(h[strong], 36, (0, 360))[0]
+    near = n + np.roll(n, 1) + np.roll(n, -1)
+    if strong.mean() < .02 or near.max() < .8 * n.sum():
+        return None
+    pure, bright = np.percentile(s[strong], 10) * .9, np.percentile(v[strong], 10) * .7             # brown floorboards have the hue of red roses
+    hue, size = int(near.argmax()) * 10 + 5, (144, 256) if picture.height > picture.width else (256, 144)
+
+    def of_it(im):
+        h, s, v = hsv(im, size)
+        return (s > pure) & (v > bright) & (np.abs((h - hue + 180) % 360 - 180) < 16)
+    if of_it(place).mean() > .02:
+        return None
+    left, best = of_it(picture), []
+    while left.any():                                         # the largest piece in one
+        y, x = (int(v[0]) for v in np.nonzero(left))
+        todo, piece, left[y, x] = [(y, x)], [], False
+        while todo:
+            y, x = todo.pop()
+            piece.append((y, x))
+            for p, q in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
+                if 0 <= p < size[1] and 0 <= q < size[0] and left[p, q]:
+                    left[p, q] = False
+                    todo.append((p, q))
+        best = max(best, piece, key=len)
+    if len(best) < 40:
+        return ()
+    ys, xs = [p[0] for p in best], [p[1] for p in best]
+    return min(xs) / size[0], min(ys) / size[1], (max(xs) + 1) / size[0], (max(ys) + 1) / size[1]
+
+
+def overlap(chart, place, picture, box: list[float]) -> float | None:
+    """How well the product stands where the 3D plan put it, 0 to 1: `box` is its place there. One good take had .81, fifteen refused by eye .44 or less (12-27)."""
+    a = found(chart, place, picture)
+    if not a:
+        return a if a is None else 0.0
+    both = max(0, min(a[2], box[2]) - max(a[0], box[0])) * max(0, min(a[3], box[3]) - max(a[1], box[1]))
+    return both / ((a[2] - a[0]) * (a[3] - a[1]) + (box[2] - box[0]) * (box[3] - box[1]) - both)
+
+
+def true_size(b: dict, thing: str) -> dict:
+    """"The bear sits large on the chair" meant large in the picture; the video model made it fill the armchair, and small again in the next shot (12-27)."""
+    big = re.compile(rf"(\b{re.escape(thing.split()[-1])}\b(?:[ ,]+(?:still|sits|stays|stands|lies|is|remains|there))*)[ ,]+(?:very )?(?:large|big|huge)\b(?: in (?:the )?(?:frame|picture))?", re.I)
+    for s in b["shots"]:
+        s.update({k: big.sub(r"\1", v) for k, v in s.items() if isinstance(v, str)})
+    if b.get("constant"):
+        b["constant"] = [big.sub(r"\1", x) if isinstance(x, str) else x for x in b["constant"]]
+    return b
+
+
 def bind(b: dict, p: dict) -> dict:
     """The plan with the product as it really is: its own size and look, first among the props. ValueError when the crew left it out."""
     block = next((x for x in b["set"] if x["thing"].lower() == p["thing"].lower()), None) or next((x for x in b["set"] if p["thing"].lower() in x["thing"].lower()), None)
     if not block:
         raise ValueError(f"the {p['thing']} is not in the set")
-    old, block["thing"] = block["thing"], p["thing"]
-    block["w"], block["h"], block["d"] = p["size"]
-    if p["parts"]:
-        block["parts"] = p["parts"]
+    old = block["thing"]
+    for x in [x for x in b["set"] if x["thing"] == old]:      # one block for every place it stands in
+        x["thing"], (x["w"], x["h"], x["d"]) = p["thing"], p["size"]
+        if p["parts"]:
+            x["parts"] = p["parts"]
     others = [x for x in b.get("props") or [] if x["thing"] not in (old, p["thing"])]
-    b["props"], b["product"] = [{"thing": p["thing"], "look": p["look"]}, *others][:2], p["name"]
+    b["props"], b["product"] = [{"thing": p["thing"], "look": p["look"], **({"filmed": p["filmed"]} if p.get("filmed") else {})}, *others][:2], p["name"]
     for s in b["shots"]:
         if s.get("focus") == old:
             s["focus"] = p["thing"]
-    return b
+    return true_size(b, p["thing"])
 
 
 BACK = ("The camera has walked round to the other side: a photograph of the BACK of the {thing} from image 1, which now faces away from the camera, towards the wall. Its front is not visible any more, nor anything that is only on the front. "

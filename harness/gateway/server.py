@@ -43,7 +43,7 @@ SEND_BODY = 12 * 1024 * 1024      # a message with up to MAX_IMAGES photos
 MAX_IMAGES = 4
 B64_RE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
 SSE_KEEPALIVE = 15.0
-CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' blob:; img-src 'self' data: blob:; media-src 'self'; manifest-src 'self'; "
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self' blob:; img-src 'self' data: blob:; media-src 'self' blob:; manifest-src 'self'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 TERMINAL_CSP = CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'")      # xterm.js writes its own styles
 # A game the agent wrote (Godot web build) is untrusted code. `sandbox allow-scripts` gives it an opaque origin:
@@ -57,6 +57,8 @@ GAME_CSP = ("sandbox allow-scripts allow-pointer-lock; default-src 'self'; "
 TOOL_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 STATIC = {"/app.js": ("app.js", "text/javascript; charset=utf-8"),
+          "/login.js": ("login.js", "text/javascript; charset=utf-8"),
+          "/gesture.js": ("gesture.js", "text/javascript; charset=utf-8"),
           "/app.css": ("app.css", "text/css; charset=utf-8"),
           "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
           "/model-viewer.js": ("model-viewer.js", "text/javascript; charset=utf-8"),   # Apache-2.0, Google
@@ -141,11 +143,13 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _read_post(self) -> bytes:
         limit = MAX_BODY
-        if self.path == "/api/studio/train":
+        if not self.auth.cookie_ok(self.headers.get("Cookie")):
+            pass                                        # the body is read before the login is checked: a stranger gets no room for a video
+        elif self.path == "/api/studio/train":
             limit = 4 * SEND_BODY  # up to 30 training photos
         elif self.path == "/api/studio/reel":
             limit = 9 * SEND_BODY  # one video of up to 80 MB
-        elif self.path.endswith(("/send", "/file")) or self.path.startswith("/api/studio/"):
+        elif self.path.endswith(("/send", "/file", "/hear")) or self.path.startswith("/api/studio/"):
             limit = SEND_BODY
         try:
             return self._body(limit)
@@ -395,6 +399,9 @@ ROUTES: dict[tuple[str, str], _Endpoint] = {
     ("GET", "/api/board"): lambda r: r.gw.board(),
     ("POST", "/api/board"): lambda r: r.gw.board_add(r.data),
     ("POST", "/api/board/<id>"): lambda r, tid: r.gw.board_reopen(tid, r.data),
+    ("POST", "/api/hear"): lambda r: r.gw.hear(r._text("audio")),
+    ("POST", "/api/gesture"): lambda r: r.gw.gesture_call(r.data),
+    ("GET", "/api/gesture/voice/<key>"): lambda r, key: r._file(*r.gw.gesture_voice(key)),
     ("GET", "/api/words"): lambda r: r.gw.words(urllib.parse.parse_qs(r.query).get("q", [""])[0]),
     ("GET", "/book/<file>"): lambda r, name: r._file(*r.gw.word_picture(name)),
     ("GET", "/api/studio"): _Handler._studio,

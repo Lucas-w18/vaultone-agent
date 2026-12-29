@@ -85,7 +85,7 @@ def allowed_hosts(binds: list[str], port: int, extra_names: list[str] = ()) -> s
             hosts.add(f"localhost:{port}")
     for n in extra_names:
         if n:
-            hosts.add(f"{n.lower()}:{port}")
+            hosts |= {f"{n.lower()}:{port}", n.lower()}      # without a port: the same name over https (`tailscale serve`), where a phone may use its microphone
     return {h.lower() for h in hosts}
 
 

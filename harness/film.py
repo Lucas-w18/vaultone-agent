@@ -1,15 +1,18 @@
-"""From a brief to a film, in the order a studio works: a 3D mock-up of every shot, the cast, a still drawn over each mock-up, touch-ups,
-then every still moving, and one cut with sound.
+"""From a brief to a film, in the order a studio works. Everything runs on this computer.
 
-The mock-up decides the camera and where everybody is, because the picture models ignore words like "overhead" or "close-up". The set is
-built once, so a cut to another angle lands in the same room. The character sheets decide who it is, the brief the light and the
-film stock. Each step leaves its result in the film's folder and is skipped when that is there: a restart loses nothing, and
-one still can be done again without the others.
+1. The set in 3D: plain figures and blocks say where everybody stands and how the camera goes, because picture models ignore words like "overhead".
+   Geometry checks it: jumps, bodies in furniture or in the floor, heads out of the picture (mockup.html, crew.check).
+2. The pieces, each a picture of its own: a chart of every character (the face large, front, back), a chart of the product, the empty place and its corners.
+3. The video model puts a shot together from the pieces along the moving 3D plan (_pieces). A still is drawn first only where that cannot work:
+   somebody speaks, hands fill the picture, or no take was right.
+4. A line somebody says is recorded first; the lips are made for the recording and the head is filmed large for clean teeth (_voiced, spoken.py).
+5. The narrator, the music, sounds, captions and the cut (narrate, score, cut).
+A local model that sees watches the charts, stills and takes; a recogniser reads the words back; SyncNet measures the lips.
 
-The shapes stay plain on purpose: they decide who stands where and how the camera goes, nothing else. Drawn over detailed bodies the same shots came
-out worse (12-23, 12 pairs).
+Each step leaves its result in the film's folder and is skipped when that is there: a restart loses nothing, and one piece can be made again without the
+others. The shapes stay plain on purpose: drawn over detailed bodies the same shots came out worse (12-23, 12 pairs).
 
-  brief.json  mock1.png  outside1.mp4  cast-<id>.png  still1.png  shot1.mp4  film.mp4
+  brief.json  mock1.mp4  cast-<id>.png  prop-1.png  place.png  line1.wav  shot1.mp4  voice.wav  music.mp3  film.mp4
 """
 from __future__ import annotations
 
@@ -19,14 +22,19 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
+import time
 
 from . import crew
 
 WIDE, TALL = (1920, 1088), (1088, 1920)
 KIT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "builtin_skills", "code-video", "scripts")
 FIGURES = ("yellow", "blue", "red", "green")            # the dummies in mockup.html, in the order of the cast
+PAINTS = {"yellow": "#f2c21a", "blue": "#2f66d8", "red": "#d43c34", "green": "#2f9e57", "purple": "#8a5fb5", "orange": "#e8822a", "pink": "#e58fb0", "brown": "#7a5236", "teal": "#1f8f8a", "grey": "#5b6068"}
+SHADES = {"gray": "grey", "lilac": "purple", "violet": "purple", "lavender": "purple", "navy": "blue", "denim": "blue", "burgundy": "red", "maroon": "red", "turquoise": "teal", "olive": "green"}
+WORN = r"\b(%s)(?:[ -][\w-]+){0,3}?[ -](?:t-shirt|shirt|jacket|cardigan|coat|jumper|sweater|dress|hoodie|blouse|top|suit|raincoat|overalls)\b"
 TAKES = 3
 FINE = 20                                             # steps of the editor. The 4-step shortcut gave metallic hair, hard contrast and a visible square round a face
 CUT = 4.2                                             # the square around a face, in heads
@@ -44,11 +52,6 @@ PUT = ("Edit image 1. Put {things} of image 2, cut out on grey there, back at th
 PRODUCT = ("Edit image 1. The {thing} in it becomes exactly the {thing} from image 2: the same surface, the same small parts in the same size and number, the same shape and colours, nothing added "
            "({look}). It keeps the place, size and direction it has in image 1, lit by the light of image 1, with its soft shadow on what it stands on. There is only one of it. Everything else in "
            "image 1 stays exactly as it is. An unretouched photograph.")
-WARE = ("Image 1 is a photo of a real product, the {thing}: {look}. Image 2 is cut out of a film still in which this same product stands. Somebody will buy it because of the film, so it has to be the real one.\n"
-        "Compare them part by part: 1. the outline and the proportions of its parts; 2. what the surface is made of, and how large and how many its small parts are; 3. the colours, allowing for the light; "
-        "4. everything on it, such as ribbons, bows, labels and print: there, in the same place, in the same colour; 5. nothing added that the real one doesn't have, such as eyes, a nose, a mouth, legs or a box; "
-        "6. there is one of it, whole. Another side of it, softness, or print too small to read are not mistakes.\n"
-        'Answer with JSON only: {{"ok": true or false, "problem": "what differs, or empty", "fix": "one short sentence for the artist, or empty"}}')
 RIGHT = ("The FIRST image is a 3D mock-up of a film shot, made of simple shapes. The SECOND is the first frame of the film made from it.\n"
          "The cone on a figure's head is its nose. {sides}Look like a strict director. 1. Does the second show the same number of people, in the same places and about the same size, looking the same way? "
          "2. Is the camera's height, angle and distance the same? 3. Is everybody whole, with two arms, two legs and normal hands, nobody copied or "
@@ -71,13 +74,57 @@ DAILIES = ("The FIRST image is the first frame of a film shot. The SECOND is a s
            "Small changes of light and unclear details are fine.\n"
            'End with one line of JSON: {{"ok": true or false, "problem": "the worst fault and at which moment, or empty", "fix": "what must be seen instead, in '
            'one positive sentence, or empty"}}')
+# What a take is held to: only what could not happen in front of a camera. Held to the plan, all seven good first takes of a film were refused, for a cat's ears and who
+# sat on which side (12-26). Exam of 12-27, 19 takes marked by eye: WHOLE catches 7 of 9 bad ones, IMPOSSIBLE one more, and both leave all 10 good ones alone.
+WHOLE = """Three pictures out of one short film shot: its beginning, middle and end. In it there may only be: {want}.
+Look at one body after the other, from head to foot. First write the list, one line for every person, animal, figure and doll you see anywhere in each picture, also small ones at the edge and in the background: what kind of HEAD it has, what BODY the head sits on, the colours of its clothes (both sleeves), how big it is beside the others.
+Then compare your list with who may be there, and answer yes or no with a few words:
+1. Is somebody there twice, or is there a body nobody named?
+2. Does a head sit on the wrong body (an animal's or a bear's head on a person), or is a head a smooth coloured ball, a hood without a face, a dummy?
+3. Is somebody in bright plain yellow, green or red from head to foot, or do two sleeves have different colours?
+4. Is a person, an animal or the bear see-through, melted into another one, or much too small or too large?
+5. Does the bear, if it is there, have eyes, a nose or a mouth?
+6. Does something float in the air that nothing holds?
+Not faults: something from the list that is not in view (unless it must be there), where somebody stands, which way they look, the pose, the ears, the light, blur.
+End with one line of JSON: {{"slop": true or false, "what": "the fault, or empty"}}"""
+IMPOSSIBLE = """Image 1 shows twelve moments of one short film shot, left to right, top to bottom. You know nothing about the story, and it does not matter: strange but possible things are fine, so are odd framing, an unusual pose, blur in fast movement and small changes of light.
+You look for one thing only: what could not happen in front of a real camera. First take stock, in a few words each:
+- Every person and animal: whose head is on whose body? Count heads, arms, legs, tails. Is anybody there twice, or a different size than people are?
+- Hands, paws and faces from moment to moment: does one turn into something else, melt into another body, grow, vanish?
+- Clothes and things: does anything change colour or shape, float, appear from nowhere, let you see through it? Is somebody a plain coloured dummy?
+- The room: does it dissolve into another one?
+Then decide: "slop" only when a viewer would notice it at normal speed and think "that is AI". End with one line of JSON: {"slop": true or false, "what": "the impossible thing and the moment, or empty"}"""
+LEAST_BAD = ("Three takes of the same film shot. Image 1 is a sheet of twelve moments of take 1, image 2 of take 2, image 3 of take 3, each left to right, top to bottom.\nThe shot should show: {want}.\n"
+        "Which take goes into the film? Judge like a strict director, in this order: nothing appears, vanishes, melts or doubles; everybody is a whole, normal person or animal, once; faces and hands are right; "
+        "the action happens; it looks like real footage.\nFirst write one short line about the worst fault of each take, then end with one line of JSON: "
+        '{{"best": 1, 2 or 3}}')            # exam of 12-27: right for 4 of 5 shots whose best take a person had chosen, in every order (chance: 1 of 3)
+PIECED = ((.909375, 77), (.909375, 78), (.725, 5))        # until which step the 3D plan holds the video model, and the seed. Held longer, people sit stiffer (12-27)
+CLOSER = ("The FIRST image is a still from a film, the SECOND the reference sheet of its actor. Check by looking, not by guessing: Is it the same person: face shape, eyes, nose, mouth, "
+          "hair colour, beard, age, and the same clothes? Is there exactly one person? Is a real place seen behind the person? The empty grey of the sheet there is a fault. Are face, eyes, teeth and any hand right? Does it look like a photograph and not like plastic? Is there no writing?\n"
+          'End with one line of JSON: {"ok": true or false, "problem": "the worst fault, or empty", "fix": "what must be seen instead, in one positive sentence, or empty"}')
+RAW = "A raw unretouched phone video frame, vertical, everything in focus, plain natural light, normal colours, no filter. Skin with pores."
+MASTER = ("The FIRST image is a photograph, the SECOND the chart of its actor, the THIRD the product in it. Check by looking, not by guessing: Is it the same person in the same clothes, once, with a whole body and normal hands? "
+          "Is the {thing} the same product, whole, once, touched by nobody? {tall}Are the person and it side by side in a real place?\n"
+          'End with one line of JSON: {{"ok": true or false, "problem": "the worst fault, or empty"}}')
+MOMENT = ("The FIRST picture is the master, the SECOND a new moment of the same film; it may be closer. The second must show this: {see}\nCheck by looking, not by guessing, one after the other: What do head, eyes, arms and body do "
+          "in the second picture, and is that what the text says? Is it the place and the time of day the text says? Is it the same person in the same clothes? {thing} Are face, hands and limbs right, nothing twice, nothing cut in two?\n"
+          'End with one line of JSON: {{"ok": true or false, "problem": "the worst fault, or empty", "fix": "what must be seen instead, as one positive sentence about pose, place and light, or empty"}}')
+NEAREST = ("The FIRST picture is the master, the next {n} are tries at a new moment of the same film, numbered 1 to {n}. The moment: {see}\nWhich try would a director keep? First: normal people and hands, {thing}. "
+           'Then: it shows the moment. Then: how real it looks.\nEnd with one line of JSON: {{"best": the number}}')
+SEEDS = (23, 42, 7, 11)                                  # none of them 5: with the seed of the picture it is given, the editor makes that picture again, whatever the words say (12-28)
+WARE = ("The FIRST picture is the real product. The SECOND is the same product cut out of one frame of a film: other light, another angle, a little blur and larger or fewer details are all right.\n"
+        "Go over the product in the second picture from the top to the bottom, part by part. Say for each part what covers it and in which colour. "
+        "It is a fault when a part is made of something the product does not have: bare skin, a face, a mouth, eyes, a hand, another thing growing out of it, a part twice or missing.\n"
+        'End with one line of JSON: {"ok": true or false, "problem": "which part and what is on it, or empty", "fix": "what must be seen there instead, in one short sentence, or empty"}')
+CHARTS = 3               # tries at a character sheet
 CHART = ("This is the reference sheet of one character for a film, on plain grey. Everything later is drawn from it, so one mistake here is in every shot. The character: {look}\n"
          "Check each point by looking, not by guessing:\n"
          "1. Left: one large close-up of the face, from the front, eyes open, nothing of the head cut off at the sides.\n"
-         "2. Middle: the whole body from the front down to the shoes, WITHOUT a head. Any chin, beard, mouth, ear, hat or face left on it is a mistake.\n"
+         "2. Middle: the whole body from the front down to the feet, WITHOUT a head. Any chin, beard, mouth, ear, hat or face left on it is a mistake.\n"
          "3. Right: the whole body from BEHIND, with the back of the head. A face, buttons, a zip or an open coat on this side is a mistake.\n"
          "4. Both bodies wear the same clothes, colours and shoes, the ones in the description, and belong to the same character as the face.\n"
-         "5. Two arms, two hands, two legs, two shoes each; nothing doubled, melted, floating or missing.\n"
+         "5. Two arms, two hands, two legs, two feet each; bare feet are right on both bodies when the description names no shoes; nothing doubled, melted, floating or missing. Exactly one face on the whole sheet: a second face or a scrap of skin beside a body is a mistake.\n"
+         "6. The skin of the face is healthy and even, one natural tone: bright red, purple, yellow or green patches are a mistake.\n"
          'Answer with JSON only: {{"ok": true or false, "problem": "which point and what is wrong, or empty", "fix": "one short sentence for the artist, or empty"}}')
 LIKE = ("The FIRST image is an actor's chart: the face large on the left. The next {n} are drafts of a film frame, numbered 1 to {n}. In which draft is it most clearly the same person: "
         "age and wrinkles, face shape, eyes, nose, mouth, hair, and the same clothes? Compare the skin and the age first.\nEnd with one line of JSON: {{\"best\": the number}}")
@@ -218,11 +265,12 @@ class Film:
 
     # ── the steps ────────────────────────────────────────────────────────────
     def mock(self) -> None:
-        if all(self.has(f"mock{i + 1}.{x}") for i in range(self.count) for x in ("png", "mp4")):
+        if all(self.has(f"{x}{i + 1}.mp4") for i in range(self.count) for x in ("mock", "depth")):
             return
         self.say("Building the set in 3D")
+        self._apart_first()
         with open(self.path("set.json"), "w", encoding="utf-8") as f:
-            json.dump(self.b, f)
+            json.dump({**self.b, "cast": self._painted()}, f)
         p = subprocess.run([sys.executable, os.path.join(KIT, "mockup.py"), self.path("set.json"), self.folder, "--size", "{}x{}".format(*self.size)],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=900)
         if p.returncode:
@@ -234,6 +282,28 @@ class Film:
                 self.say(f"Shot {n}, movement: {wrong}")
             if seen.get("gone") and "close-up" not in self.b["shots"][n - 1]["size"]:
                 self.say(f"Shot {n}: the {seen['gone'][0]} is outside the picture. Move the camera in the 3D plan if it should be seen")
+
+    def _apart_first(self) -> None:
+        """Nobody inside a chair before anything is drawn: the video model films what the plan shows. Moved out as far as it goes; what is left stops the film."""
+        def look() -> list[dict]:
+            os.makedirs(self.path("apart"), exist_ok=True)
+            with open(self.path("apart/set.json"), "w", encoding="utf-8") as f:
+                json.dump(self.b, f)
+            p = subprocess.run([sys.executable, os.path.join(KIT, "mockup.py"), self.path("apart/set.json"), self.path("apart"), "--still", "--size", "272x480" if self.tall else "480x272"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=300)
+            if p.returncode:
+                raise RuntimeError("the 3D mock-up failed: " + p.stderr.strip()[-300:])
+            return json.loads(p.stdout.strip().splitlines()[-1])
+        first = left = crew.apart(self.b, look())
+        for turn in range(8):
+            if not left:
+                break
+            left = crew.apart(self.b, look(), things=turn > 2)
+        if first:
+            self.begin(self.folder, self.b, self.tall)
+            self.say("Moved apart in the plan: " + "; ".join(first))
+        if left:
+            raise RuntimeError("the 3D plan still has bodies inside things: " + "; ".join(left))
 
     def replan(self, brief: dict) -> None:
         """The owner moved something in the 3D plan. What was drawn from the old one goes; its first frames stay aside until settle() has compared them."""
@@ -281,25 +351,30 @@ class Film:
         from . import previz
         seen = {w for s in self.b["shots"] for w in s["who"]}
         m, new, fix = crew.MEDIA[self.b["medium"]], [p for p in self.b["cast"] if p["id"] in seen and not self.has(f"cast-{p['id']}.png")], {}
-        for take in range(2):
+        for take in range(CHARTS):
             for p in new:
                 self.say(f"Casting {p['id']}" + (", again" if take else ""))
                 self.write(f"cast-{p['id']}.png", previz.character_sheet(self.cfg, self.c, (p["look"] if self.real else f"{p['look']}, {m['format'].lower()}") + fix.get(p["id"], ""),
                                                                          self.real, m["stock"], **({"heads": p["heads"]} if p.get("heads") else {})))
-            if new := self._charts(new, fix):
-                self.say(f"The sheet of {new[0]['id']} has a mistake: {fix[new[0]['id']].strip()}")
-            else:
+            new = self._charts(new, fix)
+            if not new:
                 break
+            self.say(f"The sheet of {new[0]['id']} has a mistake: {fix[new[0]['id']].strip()}")
+        for p in new:                                    # an hour of filming from a wrong chart is a wrong film
+            os.replace(self.path(f"cast-{p['id']}.png"), self.path(f"cast-{p['id']}.refused.png"))
+        if new:
+            raise RuntimeError(f"no good character sheet of {new[0]['id']} in {CHARTS} tries: {fix[new[0]['id']].strip(' .')}")
         for k, p in enumerate(self.b.get("props") or []):
             if not self.has(f"prop-{k + 1}.png"):
                 self.say(f"Drawing the {p['thing']}")
                 self.write(f"prop-{k + 1}.png", previz.prop_sheet(self.cfg, self.c, p["look"]))
 
     def _charts(self, new: list[dict], fix: dict[str, str]) -> list[dict]:
-        """Whose sheet has to be drawn again. A second one with a mistake too stays: the stills are checked against it anyway."""
+        """Whose sheet has to be drawn again, and in `fix` what to change. Every try is looked at, also the last."""
         from . import qa
-        if not new or fix:
+        if not new:
             return []
+        fix.clear()
         self.say("Checking the character sheets")
         self.c.stop()                                    # the judge needs the memory
         self._up = False
@@ -309,7 +384,8 @@ class Film:
                 fix[p["id"]] = ". " + str(v.get("fix") or v["problem"]).strip()
         qa.unload()
         for w in fix:
-            self.write(f"cast-{w}.before.png", self.read(f"cast-{w}.png"))
+            if not self.has(f"cast-{w}.before.png"):
+                self.write(f"cast-{w}.before.png", self.read(f"cast-{w}.png"))
         return [p for p in new if p["id"] in fix]
 
     def cuts(self) -> list[int]:
@@ -332,7 +408,26 @@ class Film:
             return False
 
     def _figure(self, who: str) -> str:
-        return FIGURES[[c["id"] for c in self.b["cast"]].index(who) % 4]
+        """The colour of somebody's dummy, by name: the one the plan on the disk was drawn with."""
+        k = [c["id"] for c in self.b["cast"]].index(who)
+        with contextlib.suppress(OSError, ValueError, LookupError, TypeError):
+            return json.loads(self.read("set.json"))["cast"][k]["paint"][0]
+        return FIGURES[k % 4]
+
+    def _painted(self) -> list[dict]:
+        """The cast, each dummy in the colour of its own clothes. A colour of the plan gets through into the film: a yellow dummy gave a boy in yellow, a red one next
+        to a red bear a woman dressed as the bear (12-26). In its own colour that does no harm. Never the colour of the product, nor one twice."""
+        names, taken, own = "|".join(PAINTS), {c for x in self.b.get("props") or [] for c in re.findall(rf"\b({'|'.join(PAINTS)})\b", f"{x.get('thing', '')} {x.get('look', '')}".lower())}, {}
+        for c in self.b["cast"]:
+            worn = next((x for x in re.findall(WORN % names, re.sub(r"\w+", lambda m: SHADES.get(m[0], m[0]), str(c.get("look") or "").lower())) if x not in taken), None)
+            if worn:
+                own[c["id"]] = worn
+                taken.add(worn)
+        for c in self.b["cast"]:
+            if c["id"] not in own:
+                own[c["id"]] = next((x for x in (*FIGURES, *PAINTS) if x not in taken), "blue")
+                taken.add(own[c["id"]])
+        return [{**c, "paint": [own[c["id"]], PAINTS[own[c["id"]]]]} for c in self.b["cast"]]
 
     def _prompt(self, n: int) -> str:
         """The still from its mock-up, in words only. It names nothing the camera doesn't see: told about the whole diner, the picture model steps back
@@ -357,31 +452,80 @@ class Film:
 
     def place(self) -> None:
         """The scene sheet: the whole set without people. Every closer shot takes its walls, lamps and materials from it."""
-        from . import workflows as wf
         if self.has("place.png"):
             return
         self.say("Drawing the place")
+        self.write("place.png", self._empty())
+
+    def _empty(self, n: int | None = None) -> bytes:
+        """The set without people, drawn as a photograph: all of it, or what the camera of shot n sees."""
+        from . import workflows as wf
         os.makedirs(self.path("empty"), exist_ok=True)
+        b, shot = (self.b, self.b["shots"][0]) if n is None else (self._at(n), self.b["shots"][n])
+        # without the things the story is about: a bear on this sheet came back in every shot, orange and as large as a child (12-26)
+        about = {p["thing"] for p in self.b.get("props") or []}
+        room = [x for x in b["set"] if x["thing"] not in about]
+        whole = {"size": "wide shot", "angle": "eye level", "move": "static", "camera": None, "lens": None}
+        if n is not None:
+            whole, room = {"move": "static"}, [{k: v for k, v in x.items() if k != "only"} for x in room if not x.get("only") or n + 1 in x["only"]]
         with open(self.path("empty/set.json"), "w", encoding="utf-8") as f:
-            json.dump({**self.b, "shots": [{**self.b["shots"][0], "who": [], "marks": [], "size": "wide shot", "angle": "eye level", "move": "static", "camera": None, "lens": None}]}, f)
+            json.dump({**b, "set": room, "shots": [{**shot, "who": [], "marks": [], **whole}]}, f)
         p = subprocess.run([sys.executable, os.path.join(KIT, "mockup.py"), self.path("empty/set.json"), self.path("empty"), "--still", "--size", "{}x{}".format(*self.size)],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=300)
         if p.returncode:
             raise RuntimeError("the empty set failed: " + p.stderr.strip()[-300:])
-        things = ", ".join(dict.fromkeys(self._thing(x["thing"]) for x in self.b["set"] if x["thing"] and not x.get("only")))
+        things = ", ".join(dict.fromkeys(self._thing(x["thing"]) for x in room if x["thing"] and not x.get("only")))
+        if n is not None and self.real and wf.flux3_ok(self.cfg) and not shot.get("elsewhere") and self.has("place.png"):
+            # every corner drawn by itself was another kitchen, six in one film; with the first picture beside the plan it was one (12-26)
+            return self.run(wf.flux3(
+                [self.c.upload(self.read("empty/mock1.png"), "film-corner.png"), self.c.upload(self.read("place.png"), "film-master.png")],
+                f"Turn the 3D mock-up in image 1 into a real photograph. Keep its exact camera, perspective and the place and size of every shape. The shapes are {things}: give each its real "
+                f"form and material. {crew._s(b['place'].get('look'))} It is another corner of the same place as in image 2: the same walls, the same materials, the same light. "
+                f"{crew.light(self.b)} {crew._s(crew.grade(self.b))} One real unretouched photograph of an empty room, every surface plain and unprinted.", *self.size, seed=5))      # FLUX 3 has no negatives: what is there is said
         if self._in_one_go():                            # by the model that draws the stills, so it is the same room in the same light
             from . import media
             m, fine = crew.MEDIA[self.b["medium"]], "empty/depth1-fine.png"
-            self.write("place.png", self.run(wf.shaped(
-                self.c.upload(self.read("empty/depth1.png"), "film-empty.png"), f"{m['format']}, wide shot of an empty place, nobody is there. {crew.scene_look(self.b)} In it: {things}. "
+            return self.run(wf.shaped(
+                self.c.upload(self.read("empty/depth1.png"), "film-empty.png"), f"{m['format']}, wide shot of an empty place, nobody is there. {crew.scene_look(b)} In it: {things}. "
                 f"{ROOF if any(self._ceiling(n) for n in range(self.count)) else ''} {crew.light(self.b)} {crew._s(crew.grade(self.b))} No text.", *self.size, have=media.available_models(self.cfg),
-                fine=self.c.upload(self.read(fine), "film-empty-fine.png") if self.has(fine) else "")))
-            return
-        self.write("place.png", self.run(wf.scene(
+                fine=self.c.upload(self.read(fine), "film-empty-fine.png") if self.has(fine) else ""))
+        return self.run(wf.scene(
             self.cfg, self.c.upload(self.read("empty/mock1.png"), "film-empty.png"),
             f"Turn the 3D mock-up in image 1 into a real {crew.MEDIA[self.b['medium']]['format'].lower()} of an empty place without people. Keep its exact camera angle, perspective "
-            f"and the place, size and colour of every shape. The shapes are {things}: give each its real form and material. {crew.scene_look(self.b)} Nobody is in the picture. No text.",
-            self.size[0] * 7 // 10, self.size[1] * 7 // 10)))
+            f"and the place, size and colour of every shape. The shapes are {things}: give each its real form and material. {crew.scene_look(b)} Nobody is in the picture. No text.",
+            self.size[0] * 7 // 10, self.size[1] * 7 // 10))
+
+    def _at(self, n: int) -> dict:
+        """The brief as shot n sees it: with the words of its own corner of the place ("where") and of its own time of day ("when"), where the shot names one."""
+        where, when = self._own(n)
+        # one light for a whole film said "window light in the morning shots, floor lamp in the night shots" to every shot (12-28)
+        return {**self.b, "place": {**self.b["place"], **({"look": where} if where else {}), **({"when": when, "light": when} if when else {})}} if where or when else self.b
+
+    def _own(self, n: int) -> tuple[str, str]:
+        where, when = (str(self.b["shots"][n].get(k) or "").strip() for k in ("where", "when"))
+        return where, "" if when == str(self.b["place"].get("when") or "").strip() else when
+
+    def _scene(self, n: int) -> str:
+        """The scene picture of shot n. The video model rebuilds the scene picture it is given: with the landing alone, a shot inside the lift and one at a
+        door both became the landing again (12-26). So a shot that sees another corner, or the place at another time, has its own picture."""
+        own = self._own(n)
+        name = next((f"place-{i + 1}.png" for i in range(self.count) if any(own) and self._own(i) == own), "place.png")
+        return name if self.has(name) else "place.png"
+
+    def corners(self) -> None:
+        """A scene picture for every other corner the shots name, seen by the camera of the first shot there. Drawn out of the 3D set, with the first scene
+        picture beside it: asked for another side of that picture alone, the editor gave the same view again (12-26). The same corner at another time of
+        day is the first picture with other light: the same room."""
+        from . import workflows as wf
+        seen = set()
+        for i in range(self.count):
+            own, name = self._own(i), f"place-{i + 1}.png"
+            if any(own) and own not in seen and not self.has(name) and self.has("place.png"):
+                self.say("Drawing another corner of the place" if own[0] else "Drawing the place in another light")
+                self.write(name, self._empty(i) if own[0] or not wf.flux3_ok(self.cfg) else self.run(wf.flux3(
+                    [self.c.upload(self.read("place.png"), "film-master.png")], f"Relight the photograph in image 1: {crew._s(own[1])} Every wall, piece of furniture and thing keeps its place, "
+                    "shape, material and colour, and the camera stays where it is. One real unretouched photograph.", *self.size, seed=5)))
+            seen.add(own)
 
     def _dress(self, n: int, who: list[str], room: bool = False) -> str:
         """The second pass: the people of the character sheets and the walls of the scene sheet, in the finished framing."""
@@ -495,6 +639,7 @@ class Film:
         """A still for every shot that has none; {shot: what the check still found} for the ones to look at."""
         from . import qa
         todo, fixes, notes = [i for i in self.cuts() if not self.has(f"still{i + 1}.png")], {}, {}
+        todo, drew = self._closer(self._pieces(self._mastered(todo))), bool(todo)
         for take in range(TAKES):
             if not todo:
                 break
@@ -532,20 +677,375 @@ class Film:
             notes = {i: v["problem"] or "the check was not happy" for i, v in said.items() if not v["ok"]}
             todo = list(notes)
             fixes = {i: " " + said[i]["fix"] for i in todo if said[i].get("fix")}
-            with open(self.path("notes.jsonl"), "a", encoding="utf-8") as f:
-                f.writelines(json.dumps({"shot": i + 1, "take": take + 1, **v}, ensure_ascii=False) + "\n" for i, v in said.items())
+            for i, v in said.items():
+                self._note(i, take + 1, **v)
         for i in todo:                                   # none was right: the best of them, not the last
             best = self._best(i)
             self.write(f"still{i + 1}.png", self.read(f"take{i + 1}-{best}.png"))
         qa.unload()
-        self._one_room(notes)
+        if drew:                                         # pictures repaired by hand came back repainted: a bear with the ears of a cat (12-28)
+            self._one_room(notes)
         return notes
+
+    def _apart(self, n: int) -> bool:
+        """Whether the video model puts this shot together itself: out of the charts, the empty place and the moving plan, without a still. In the A/B of 12-26
+        it kept the faces, the product and the light that a still put together first had lost. Close-ups too, since the plan's figures wear the colours of
+        their actors and the whole chart is sent (before that they stayed plastic dolls). Not where somebody speaks: over a moving plan nobody does."""
+        from . import media
+        from . import workflows as wf
+        s = self.b["shots"][n]
+        return bool(self.real and self.b.get("pieces", True) and n in self.cuts() and not s.get("line") and not s.get("hands") and self.has("place.png")
+                    and self.has(f"depth{n + 1}.mp4") and all(self.has(f"cast-{w}.png") for w in self._who(n)) and len(self._who(n)) + len(self._props(n)) < 5
+                    and {wf.LTX_CAST, wf.LTX_PLAN} <= set(media.available_models(self.cfg)) and all(media.has_nodes(self.cfg, x) for x in ("ComfyUI-LTX2.5-MSR", "ComfyUI-LTXVideo")))
+
+    def _key(self, n: int) -> str:
+        """What the video model is told about its pieces: which picture is who, in one line each, where everybody is, and what happens. The 3D plan is not
+        mentioned: it sees it. Whoever is named is tied to a picture at once, or one gets the looks of the other."""
+        who, things, at = self._who(n), self._props(n), self._at(n)
+        names = [*(crew.called(self.b, w) for w in who), *(f"the {self.b['props'][k]['thing']}" for k in things)]
+        looks = [*(crew.tag(crew.person(self.b, w)["look"]) for w in who),
+                 *(self.b["props"][k].get("filmed") or crew.tag(re.sub(r",? *\b(?:no|without(?: any)?) [\w ]+(?:, [\w ]+)*? (?:or|and) \w+", "", self.b["props"][k]["look"])) for k in things)]      # what a video model is told is not there, it draws (12-27)
+        said = crew.placed(at, n, [self.b["props"][k]["thing"] for k in things])
+        for i, name in enumerate(names, 1):
+            said, there = re.subn(rf"\b{re.escape(name)}\b", rf"\g<0> from Image {i}", said, count=1, flags=re.I)
+            said += "" if there else f" {crew._s(name + f' from Image {i} is in the picture')}"
+        # LTX-2.5's own guide: the shot first, one light told once. It was told three times, with notes in brackets and what it is not (12-27)
+        light = " ".join(x for x in (crew.light(at) or crew._s(at["place"].get("when")), crew._s(crew.grade(at))) if x)
+        light = re.sub(r"\s*\([^)]*\)|,\s*(?:no|not|without)\b[^,.;]*|,[^,.;]*\bshots?\b[^,.;]*", "", light)
+        shot = self.b["shots"][n]
+        shot = crew._s(", ".join(x for x in (shot.get("size"), shot.get("angle")) if x))
+        return " ".join([*(f"Image {i}: {crew._s(name)[:-1]}. {crew._s(x)}" for i, (name, x) in enumerate(zip(names, looks, strict=True), 1)),
+                         f"Image {len(names) + 1}: the empty place{'' if names else ', ' + str(at['place'].get('look') or '')}.", f"{crew.MEDIA[self.b['medium']].get('moving', 'A real live-action film')} in the place of Image {len(names) + 1}.", shot, crew._s(said),
+                         *(f"The {self.b['props'][k]['thing']} stays there the whole time, still, its front turned to the camera{re.sub('.* as tall as', ', no bigger than', self._tall(k, '{}'))}." for k in things),      # "in full view, 25 cm tall" made it stand up on the floor (12-27)
+                         crew.once(crew.motion(self.b, n), [self.b["props"][k]["thing"] for k in things]).replace(", the same picture coming to life", "").replace("Everything that is not named stays still and unchanged.", "").strip(),
+                         f"{crew._s(names[0] + ' is alone')[:-1]}, nobody else is around." if len(who) == 1 else "Nobody else is around." if who else "Nobody is in the picture.", "Real skin with pores, natural small movements." if who else "", light,
+                         crew._s("The sound: " + ", ".join(crew.bed(at))) if crew.bed(at) else "The sound: a quiet room."])      # the sixth thing LTX's guide asks for; without it the model invented a sound of its own (12-28)
+
+    def _note(self, n: int, take: int, **what) -> None:
+        """What was said of a take, with its date: `tally` counts them, so a change to the studio shows in its next films."""
+        with open(self.path("notes.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M"), "shot": n + 1, "take": take, **what}, ensure_ascii=False) + "\n")
+
+    def _tall(self, k: int, text: str) -> str:
+        """The real height of a product, for whoever films or judges it. '' for a thing whose size nobody measured."""
+        from . import placement
+        thing = self.b["props"][k]["thing"]
+        h = next((x["h"] for x in self.b["set"] if x["thing"] == thing), 0) if self.b.get("product") else 0
+        return text.format(placement.measure(h)) if h else ""
+
+    def _mastered(self, todo: list[int]) -> list[int]:
+        """The stills of a phone film out of one picture: the person beside the product in the place, and every shot a change of that picture. The same face, room, light
+        and product size in all of them, where shots put together one by one differed (Grandpa went from 5 to 8 of 10 with it, The Guard kept its bear, 12-28).
+        Back come the shots that need another way: two people, hands, a selfie."""
+        from . import qa
+        from . import workflows as wf
+        shots = [i for i in todo if self.b["shots"][i].get("see") and len(self._who(i)) == 1 and not self.b["shots"][i].get("hands") and self.b["shots"][i]["move"] != "selfie"]
+        if not (shots and self.real and self.b["medium"] == "phone" and self.b.get("props") and wf.flux3_ok(self.cfg)):
+            return todo
+        for w in dict.fromkeys(self._who(i)[0] for i in shots):
+            mine = [i for i in shots if self._who(i)[0] == w]
+            if not self.has(f"cast-{w}.png") or not self._master(w, mine):
+                continue
+            fixes, tries, near, thing = {}, {i: [] for i in mine}, self._near(w, mine), self.b["props"][0]["thing"]
+            for seed in SEEDS:
+                left = [i for i in mine if not self.has(f"still{i + 1}.png")]
+                if not left:
+                    break
+                for i in left:
+                    self.say(f"Shot {i + 1} of {self.count}: out of the master picture" + (", again" if tries[i] else ""))
+                    if tries[i]:                         # refused once: the person stood as in the master, whatever the words said (The Fridge Apology, 12-29)
+                        images = [self._face(w), *([self._photo(0)] if self._shows(i) else [])]
+                        text = self._anew(i, w)
+                    else:
+                        images, text = [near(i), self._face(w)], self._moment(i)
+                    tries[i].append(self.run(wf.flux3([self.c.upload(x, f"film-{'anew' if tries[i] else 'near'}{i + 1}-{k}.png") for k, x in enumerate(images)], fixes.get(i, "") + text, *self.size, seed=seed)))
+                self.say("Checking the pictures")
+                self.c.stop()
+                self._up = False
+                for i in left:
+                    v = qa.ask([self.read(f"master-{w}.png"), tries[i][-1]], MOMENT.format(see=self.b["shots"][i]["see"], thing=f"Is the {thing} whole, the same, and as large beside the person as in the master?"
+                               if self._shows(i) else f"Is there no {thing}?"))
+                    self._note(i, len(tries[i]), master=True, **v)
+                    if v["ok"]:
+                        self.write(f"still{i + 1}.png", tries[i][-1])
+                    else:
+                        fixes[i] = f"Take care: {v['fix']} " if v.get("fix") else ""
+            for i in mine:
+                if not self.has(f"still{i + 1}.png"):    # a strict judge refused good ones over a gap of two fingers: the best of them
+                    self.write(f"still{i + 1}.png", tries[i][self._number(NEAREST.format(n=len(tries[i]), see=self.b["shots"][i]["see"], thing=f"the {thing} whole and as large beside the person as in the master" if self._shows(i) else f"no {thing} in the picture"), [self.read(f"master-{w}.png"), *tries[i]])])
+            qa.unload()
+        return [i for i in todo if not self.has(f"still{i + 1}.png")]
+
+    def _shows(self, i: int) -> bool:
+        return bool(re.search(rf"\b{re.escape(self.b['props'][0]['thing'].split()[-1])}\b", self.b["shots"][i]["see"], re.I))
+
+    def _number(self, ask: str, pictures: list[bytes]) -> int:
+        """Which of the pictures after the first the judge names, counted from 0; the last when it names none."""
+        from . import qa
+        from .media import see
+        try:
+            return max(0, min(len(pictures) - 1, int(re.findall(r'"best":\s*"?(\d+)', see(qa.VLM, ask, pictures, side=1024))[-1])) - 1)
+        except Exception:                                # noqa: BLE001 - no answer: the last try had the judge's own corrections in it
+            return len(pictures) - 2
+
+    def _face(self, w: str) -> bytes:
+        """The large head of a chart alone."""
+        from PIL import Image
+        out = io.BytesIO()
+        with Image.open(io.BytesIO(self.read(f"cast-{w}.png"))) as im:
+            im.convert("RGB").crop((0, 0, round(im.width * .44), im.height)).save(out, "PNG")
+        return out.getvalue()
+
+    def _master(self, w: str, shots: list[int]) -> bool:
+        """The master picture of somebody: with the product, in the place, as the first shot that shows both tells it. False when no try was right."""
+        from . import qa
+        from . import workflows as wf
+        name, p = f"master-{w}.png", self.b["props"][0]
+        first = next((i for i in shots if self._shows(i) and not self._away(i)), None)
+        if self.has(name) or first is None:
+            return self.has(name)
+        look, place = crew.person(self.b, w)["look"].strip(" ."), self.b["place"]
+        text = (f"{self.b['shots'][first]['see']} The person is exactly the one of image 1: {look}. The {p['thing']} is the one of image 2: {p['look'].strip(' .')}. {self._tall(0, 'It is {}. ')}"
+                f"It stands free on its own, whole in the picture, its front to us, touched by nobody. The place: {crew._s(place.get('look'))} {crew.light(self.b)} {RAW}")
+        for seed in (5, 6, 8):
+            self.say(f"The master picture of {crew.called(self.b, w)}")
+            png = self.run(wf.flux3([self.c.upload(self._face(w), f"film-face-{w}.png"), self.c.upload(self._photo(0), "film-ware.png")], text, *self.size, seed=seed))
+            self.c.stop()
+            self._up = False
+            v = qa.ask([png, self.read(f"cast-{w}.png"), self._photo(0)], MASTER.format(thing=p["thing"], tall=self._tall(0, "It is {}: is it about that large beside the person? ")))
+            qa.unload()
+            self._note(first, seed, master=w, **v)
+            if v["ok"]:
+                self.write(name, png)
+                return True
+        return False
+
+    def _away(self, i: int) -> bool:
+        return bool(self.b["shots"][i].get("elsewhere")) or "elsewhere" in (self.b["shots"][i].get("see") or "").lower()
+
+    def _near(self, w: str, shots: list[int]):
+        """The master cut to the framing of a shot, before anything is drawn: told "close-up", the editor drew a bare wall behind the face, and the window was gone (12-28)."""
+        import numpy as np
+        from PIL import Image
+
+        from . import media, phone_edit
+        from . import workflows as wf
+        whole, box = self.read(f"master-{w}.png"), None
+        near = {i for i in shots if "close" in self.b["shots"][i]["size"] and not self._shows(i)}
+        if near and wf.CUTTER in media.available_models(self.cfg):
+            with Image.open(io.BytesIO(self.run(wf.cutout_mask(self.c.upload(whole, "film-master.png"))))) as m:
+                box = phone_edit.outline(phone_edit.head(np.asarray(m.convert("L").resize((108, 192))) > 128))
+
+        def cut(i: int) -> bytes:
+            size = self.b["shots"][i]["size"]
+            if not box or i not in near:
+                return whole
+            k = min(1.0, max(.3, (box[3] - box[1]) / (.2 if "medium" in size else .32)))
+            x, y, out = min(max(0, (box[0] + box[2] - k) / 2), 1 - k), min(max(0, box[1] - .16 * k), 1 - k), io.BytesIO()
+            with Image.open(io.BytesIO(whole)) as im:
+                W, H = im.size
+                im.convert("RGB").crop((round(x * W), round(y * H), round((x + k) * W), round((y + k) * H))).resize((W, H), Image.LANCZOS).save(out, "PNG")
+            return out.getvalue()
+        return cut
+
+    def _anew(self, i: int, w: str) -> str:
+        """Shot i without the master: with that picture in front of it the editor kept the man where he stood in 18 of 18 tries; from his chart, the product's own photo and
+        the place in words he stood where the shot has him in 4 of 4, the same man with the same bear (12-29)."""
+        where, told, what = self.b["shots"][i]["see"].partition(": ")
+        at = self._at(i)["place"]
+        return (f"A photograph: {what if told else where} The person is the one of image 1: {crew.person(self.b, w)['look'].strip(' .')}. "
+                + (f"The {self.b['props'][0]['thing']} is the one of image 2, exactly. " if self._shows(i) else "")
+                + f"The place: {crew._s(at.get('look'))} {crew._s(at.get('when'))} {RAW}")
+
+    def _moment(self, i: int) -> str:
+        """What changes in the master for shot i, and what stays."""
+        where, told, what = self.b["shots"][i]["see"].partition(": ")
+        where, what = (where, what) if told else (str(self.b["shots"][i].get("where") or "") or ("the one this tells of" if self._away(i) else "the same place"), where)
+        thing = self.b["props"][0]["thing"]
+        if self._away(i):                                # the two stay as they sit, so the size is right: drawn anew, a bear of 40 cm filled an armchair (12-28)
+            where = re.sub(r"\belsewhere,? *", "", where)
+            return (f"Replace the whole place in image 1. The new place: {where}, real and lived in. Nothing of the old place is left. "
+                    + (f"The person and the {thing} keep exactly the size they have to each other in image 1, side by side. {what} The {thing} is small and leaves much of its seat free." if self._shows(i) else f"{what} No {thing} is there.")
+                    + f" Exactly the face of image 2. {RAW}")
+        return (f"Change image 1. Now it is: {where}. Change the pose and the face: {what} This change must be plain to see. The framing and everything behind the person stay as in image 1. Exactly the face of image 2, the clothes"
+                + (f" and the {thing} of image 1." if self._shows(i) else f" of image 1, without the {thing}.") + f" {RAW}")
+
+    def _pieces(self, todo: list[int]) -> list[int]:
+        """Films the shots of `todo` the video model can put together itself; their first frame becomes their still. Back come the shots that still need a
+        still drawn: the others."""
+        from . import media, qa
+        from . import workflows as wf
+        shots = [i for i in todo if self._apart(i)]
+        if shots:
+            self.corners()
+        for take, (until, seed) in enumerate(PIECED):
+            left = [i for i in shots if not self.has(f"still{i + 1}.png")]
+            if not left:
+                break
+            for i in left:
+                self.say(f"Shot {i + 1} of {self.count}: filming from its pieces" + (", again" if take else ""))
+                media.unload_llms()                      # one that slipped in between two turns stayed beside the 40 GB of the video model, and the PC ran out of memory (12-27)
+                w, h = (1152, 2048) if self.tall else (2048, 1152)                       # what ltx_plan can halve twice
+                g = wf.ltx(self.cfg, self.c.upload(self.read(f"mock{i + 1}.png"), f"film-mock{i + 1}.png"), self._key(i), self.b["shots"][i]["seconds"], w, h, hold=0.0, seed=seed)
+                refs = [*(self.c.upload(self._page(f"cast-{w}.png"), f"film-page-{w}.png") for w in self._who(i)),
+                        *(self.c.upload(self._page(f"{'ware' if self.has(f'ware-{k + 1}.png') else 'prop'}-{k + 1}.png"), f"film-page-prop-{k + 1}.png") for k in self._props(i))]
+                place = self.c.upload(self.read(self._scene(i)), "film-place.png")
+                g = wf.ltx_plan(wf.ltx_cast(g, refs or [place], place), self.c.upload(self.read(f"depth{i + 1}.mp4"), f"film-depth{i + 1}.mp4"), until)      # an empty room: the place is its only piece
+                self.write("large.mp4", self.run(g))
+                self._ff("-i", self.path("large.mp4"), "-vf", "scale={0}:{1}:force_original_aspect_ratio=increase:flags=lanczos,crop={0}:{1},setsar=1".format(*self.size), "-c:v", "libx264", "-crf", "12",
+                         "-pix_fmt", "yuv420p", "-c:a", "copy", self.path(f"shot{i + 1}.pieces.mp4"))
+            self.say("Watching the takes")
+            self.c.stop()
+            self._up = False
+            for i in left:
+                first = self._ff("-i", self.path(f"shot{i + 1}.pieces.mp4"), "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-")
+                self.write(f"still{i + 1}.png", first)
+                v = self._slop(i, ".pieces")
+                if not take:                                                  # for the owner to look at: what the first try was worth
+                    os.makedirs(self.path("first-takes"), exist_ok=True)
+                    shutil.copyfile(self.path(f"shot{i + 1}.pieces.mp4"), self.path(f"first-takes/shot{i + 1}{'' if v['ok'] else '-refused'}.mp4"))
+                if v["ok"]:
+                    os.replace(self.path(f"shot{i + 1}.pieces.mp4"), self.path(f"shot{i + 1}.mp4"))
+                else:
+                    os.remove(self.path(f"still{i + 1}.png"))      # another take, not another word: the checker's advice was filmed too, a "white block" lay on the floor (12-26)
+                    os.replace(self.path(f"shot{i + 1}.pieces.mp4"), self.path(f"shot{i + 1}.pieces{take + 1}.mp4"))
+                self._note(i, take + 1, pieces=True, **v)
+            if take + 1 == len(PIECED):
+                wrong = [i for i in left if not self.has(f"still{i + 1}.png") and self._least_bad(i)]
+                qa.unload()
+                for i in wrong:
+                    self.say(f"Shot {i + 1} of {self.count}: the {self.b['props'][0]['thing']} is put into the best take from its photo")
+                    self.write(f"still{i + 1}.png", self._product(i, self.read(f"still{i + 1}.png"), 0))
+                if wrong:                                              # the painter keeps what it finds: knobs on the soles came back until somebody named them (12-28)
+                    self.c.stop()
+                    self._up = False
+                    self._again(self._wares(wrong))
+            qa.unload()
+        return [i for i in todo if not self.has(f"still{i + 1}.png")]
+
+    def _slop(self, i: int, take: str) -> dict:
+        """Whether something in a take is impossible: three large pictures against the list of who belongs there, then twelve small moments."""
+        from . import qa
+        from .media import see
+        s, clip = self.b["shots"][i], self.path(f"shot{i + 1}{take}.mp4")
+        want = "; ".join([*(f"one {re.sub(r'^(an?|one) ', '', str(crew.person(self.b, w).get('look', '')).strip(' .'))}" for w in self._who(i)),
+                          *(f"one {self.b['props'][k]['thing']} ({self.b['props'][k]['look'].strip(' .')})" for k in self._props(i))]) or "nobody"
+        if cut := re.search(rb"pts_time:([\d.]+)", self._ff("-i", clip, "-vf", "select='gt(scene,0.3)',metadata=print:file=-", "-f", "null", "-")):
+            return {"ok": False, "problem": f"it cuts to another picture at {float(cut[1]):.1f} s"}
+        found = self._astray(i, clip) if take == ".pieces" else None
+        if found is not None and found < .5:
+            return {"ok": False, "problem": f"the {self.b['props'][0]['thing']} is not where the plan has it, or not that large"}
+        if (wrong := self._up_close(i, clip)) and not wrong["ok"]:
+            return wrong
+        for k in self._props(i):
+            want += f". The {self.b['props'][k]['thing']} must be there: missing from all three pictures it is a fault like the others"
+            want += "" if k == 0 and found is not None else self._tall(k, ". It is {}: sitting beside a person its whole body, from feet to ears, is about that tall. Compare the two heights; more than twice as tall as it should be is a fault, unless it is much nearer to the camera")
+        for o in crew.extras(self._at(i), i, [self.b["props"][k]["thing"] for k in self._props(i)]):
+            want += f". A real {o['thing']} must be there too: missing, or turned into something else, is a fault like the others"
+        big = [self._ff("-ss", f"{length(self.ffmpeg, clip) * k:.2f}", "-i", clip, "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-") for k in (.08, .5, .9)]
+        for ask, pictures, side in ((WHOLE.format(want=f"{want}. Also right is whatever this names: {crew.start(self.b, i)}"), big, 1024), (IMPOSSIBLE, [self._moments(i, take)], 1280)):
+            said = see(qa.VLM, ask, pictures, side=side, max_tokens=1600)
+            if re.findall(r'"slop":\s*(true|false)', said)[-1:] == ["true"]:
+                return {"ok": False, "problem": (re.findall(r'"what":\s*"([^"]*)', said) or [s["action"]])[-1]}
+        return {"ok": True, "problem": ""}
+
+    def _up_close(self, i: int, clip: str) -> dict | None:
+        """The product large beside its photo. In the whole picture nobody noticed that the bear had two small mouths of skin on its soles (12-28)."""
+        from . import qa
+        if not self.has("view.json") or 0 not in self._props(i):
+            return None
+        ware = self._ware(i, self._ff("-ss", f"{length(self.ffmpeg, clip) * .3:.2f}", "-i", clip, "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"))
+        return ware and qa.ask([self._photo(ware[0]), ware[1]], WARE)
+
+    def _astray(self, i: int, clip: str) -> float | None:
+        """Measured, not judged: how well the product in the first picture covers its place in the 3D plan. None where that can't be measured: then the model is asked
+        about its size. Asked as well, it refused a bear that had the right one (12-27)."""
+        from PIL import Image
+
+        from . import placement
+        if not self.b.get("product") or 0 not in self._props(i) or not self.has("view.json") or not self.has("ware-1.png"):
+            return None
+        with open(self.path("view.json"), encoding="utf-8") as f:
+            box = next((x["box"] for x in json.load(f)[i]["view"]["things"] if x["thing"] == self.b["props"][0]["thing"] and x.get("box")), None)
+        if not box:
+            return None
+        first = self._ff("-i", clip, "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-")
+        return placement.overlap(*(Image.open(io.BytesIO(x)) for x in (self.read("ware-1.png"), self.read(self._scene(i)), first)), box)
+
+    def _least_bad(self, i: int) -> bool:
+        """Every take was refused: the best of them goes in, side by side they are easier to judge than alone. The review before posting still sees the whole film.
+        True: only its first picture does, and the product in that has to be painted anew."""
+        from . import qa
+        from .media import see
+        said = see(qa.VLM, LEAST_BAD.format(want=self.b["shots"][i]["action"]), [self._moments(i, f".pieces{k + 1}") for k in range(len(PIECED))], side=1024)
+        best = re.findall(r'"best":\s*"?([123])', said)
+        if not best:
+            return False
+        take = self.path(f"shot{i + 1}.pieces{best[-1]}.mp4")
+        self.write(f"still{i + 1}.png", self._ff("-i", take, "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"))
+        if (v := self._up_close(i, take)) and not v["ok"]:       # filmed from this picture alone, with the product put right in it: alone and large, a bear without a face got a nose in 3 of 3 takes (12-28)
+            self._note(i, int(best[-1]), pieces=True, ok=False, chosen="repaint", problem=v["problem"])
+            return True
+        shutil.copyfile(take, self.path(f"shot{i + 1}.mp4"))
+        self.say(f"Shot {i + 1} of {self.count}: no take was right, take {best[-1]} is the best of them")
+        self._note(i, int(best[-1]), pieces=True, ok=False, chosen=said[:600])
+        return False
+
+    def _closer(self, todo: list[int]) -> list[int]:
+        """The close shots of somebody, photographed again out of a shot that is filmed: the same person in the same room and light. Back come the shots
+        that still need a still drawn."""
+        from . import qa
+        from . import workflows as wf
+        first = lambda i: self.read(f"still{i + 1}.png") if not self.has(f"shot{i + 1}.mp4") else self._ff("-i", self.path(f"shot{i + 1}.mp4"), "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-")      # noqa: E731
+        masters = [i for i in range(self.count) if (self.has(f"shot{i + 1}.mp4") or i not in todo and self.has(f"still{i + 1}.png")) and self._who(i) and "close" not in self.b["shots"][i]["size"]]
+        rooms = {i: next((k for k in masters if self._away(k) == self._away(i)), None) for i in todo}      # a train is no room for a face at home
+        near = [i for i in todo if rooms[i] is not None and len(self._who(i)) == 1 and ("close" in self.b["shots"][i]["size"] or self.b["shots"][i].get("line")) and not self.b["shots"][i].get("hands")]
+        if not near or not wf.flux3_ok(self.cfg):
+            return todo
+        fixes = {}
+        for take in range(2):
+            left = [i for i in near if not self.has(f"still{i + 1}.png")]
+            for i in left:
+                s, w = self.b["shots"][i], self._who(i)[0]
+                self.say(f"Shot {i + 1} of {self.count}: the close-up" + (", again" if take else ""))
+                scene = self._scene(i) if not self._props(i) and self.has(self._scene(i)) else ""      # with the product in it, the filmed shot is the room: it holds the product
+                room = self.c.upload(self.read(scene) if scene else first(rooms[i]), "film-master.png")
+                him, who, phone = crew.called(self.b, w), crew._s(crew.person(self.b, w)["look"]), self.b["medium"] == "phone"
+                # the empty place first and somebody put into it: asked for "a new camera position" the editor kept the grey of the chart as the wall behind him (12-28)
+                text = " ".join(x for x in (
+                    f"Raw iPhone selfie taken inside the room of image 1: {him} of image 2 holds the phone at arm's length, the arm reaching toward the camera at the lower edge, seen from the chest up." if s["move"] == "selfie" else
+                    f"Put {him} of image 2 into the room of image 1: a {s['size']}, close to the camera, in the middle of the picture.",
+                    f"Exactly that face, hair and those clothes. {who}", crew._s(crew.nameless(self.b, s.get("face") or "")), "Alone in the picture.",
+                    f"The room of image 1 is clearly seen around and behind. The light of that room falls on the face. {crew.light(self.b)}",
+                    "Skin with pores, " + ("everything in focus from front to back." if phone or s["move"] == "selfie" else "fine grain, one real film frame, the background softly out of focus.")) if x) if scene else " ".join(x for x in (
+                    f"A new camera position in the place of image 1: a {s['size']} of {crew.called(self.b, w)} of image 2, exactly that face, hair and those clothes: {crew._s(crew.person(self.b, w)['look'])}",
+                    crew._s(crew.start(self.b, i)), crew._s(crew.nameless(self.b, s.get("face") or "")), "Nobody else is in the picture.",
+                    "The same room, the same light and the same film look as image 1, the background out of focus. One real unretouched film frame, visible skin pores, fine grain. No text.") if x)
+                self.write(f"still{i + 1}.png", self.run(wf.flux3([room, self.c.upload(self.read(f"cast-{w}.png"), f"film-chart-{w}.png")], text + fixes.get(i, ""), *self.size, seed=7 + 14 * take)))      # never the 5 of the rooms: with the seed a picture was made with, the editor makes that picture again (12-28)
+            self.say("Checking the close-ups")
+            self.c.stop()
+            self._up = False
+            for i in left:
+                v = qa.ask([self.read(f"still{i + 1}.png"), self.read(f"cast-{self._who(i)[0]}.png")], CLOSER)
+                self._note(i, take + 1, closer=True, **v)
+                if not v["ok"]:
+                    os.replace(self.path(f"still{i + 1}.png"), self.path(f"still{i + 1}.closer{take + 1}.png"))
+                    fixes[i] = " " + v["fix"] if v.get("fix") else ""
+            qa.unload()
+        return [i for i in todo if not self.has(f"still{i + 1}.png")]
+
+    def _after_warm(self, made: bytes, name: str) -> None:
+        self.write("warm.mp4", made)
+        self._ff("-i", self.path("warm.mp4"), "-vf", f"trim=start_frame={WARM},setpts=PTS-STARTPTS", "-af", f"atrim=start={WARM / 24:.4f},asetpts=PTS-STARTPTS", "-c:v", "libx264", "-crf", "12",
+                 "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", self.path(name))
 
     def _one_room(self, notes: dict[int, str]) -> None:
         """One room in every shot of a filmed-looking film. Drawn shot by shot the same words gave a dark table and then a red one. The widest good still is
         thrown onto the 3D set and seen by every other camera; the actors are cut out of their own stills and laid over it, one pass makes a photograph of
         that, and what stands on the table goes back in after it. A shot the check likes less this way keeps the still it had."""
         from . import qa
+        if any(self.has(f"shot{i + 1}.mp4") for i in self.cuts()) or any(self.has(f"master-{c['id']}.png") for c in self.b["cast"]):      # filmed from its pieces, or out of one picture: one place is in every shot already
+            return
         shots = [i for i in self.cuts() if i not in notes and self.has(f"still{i + 1}.png")]
         wide = next((i for i in shots if "wide" in self.b["shots"][i]["size"]), None)
         if wide is None or not self.real or not self._in_one_go():
@@ -646,20 +1146,23 @@ class Film:
             heaps.append((names, a))
         return heaps
 
-    def _ware(self, n: int):
-        """The real product as this shot has it, cut out of the still: (which prop, the cut-out), or None when it is not to be seen or too small to judge."""
+    def _photo(self, k: int) -> bytes:
+        return self.read(f"{'ware' if self.has(f'ware-{k + 1}.png') else 'prop'}-{k + 1}.png")
+
+    def _ware(self, n: int, png: bytes):
+        """The real product as this shot has it, cut out of its picture: (which prop, the cut-out), or None when it is not to be seen or too small to judge."""
         from PIL import Image
         k = 0 if self.b.get("product") and self.b.get("props") else None
         box = None if k is None else next((t["box"] for t in self._view(n) if t["thing"] == self.b["props"][k]["thing"] and t.get("box")), None)
         if not box:
             return None
-        with Image.open(io.BytesIO(self.read(f"still{n + 1}.png"))) as im:
+        with Image.open(io.BytesIO(png)) as im:
             (w, h), (x0, y0, x1, y1) = im.size, box
             if (x1 - x0) * w < 60 or (y1 - y0) * h < 60:
                 return None
             mx, my, out = (x1 - x0) * .2, (y1 - y0) * .2, io.BytesIO()
             cut = im.convert("RGB").crop(tuple(round(v) for v in (max(0, x0 - mx) * w, max(0, y0 - my) * h, min(1, x1 + mx) * w, min(1, y1 + my) * h)))
-            s = 768 / max(cut.size)
+            s = 1000 / max(cut.size)
             cut.resize((round(cut.width * s), round(cut.height * s)), Image.LANCZOS).save(out, "PNG")
         return k, out.getvalue()
 
@@ -668,10 +1171,9 @@ class Film:
         from . import qa
         bad = {}
         for n in shots:
-            if ware := self._ware(n):
+            if ware := self._ware(n, self.read(f"still{n + 1}.png")):
                 k, cut = ware
-                p = self.b["props"][k]
-                v = qa.ask([self.read(f"prop-{k + 1}.png"), cut], WARE.format(thing=p["thing"], look=p["look"].strip(" .")))
+                v = qa.ask([self._photo(k), cut], WARE)
                 if not v["ok"] and not v.get("unread"):
                     bad[n] = (k, v)
         return bad
@@ -690,12 +1192,11 @@ class Film:
         self._up = False
         still = self._wares(list(bad))
         qa.unload()
-        with open(self.path("notes.jsonl"), "a", encoding="utf-8") as f:
-            for n, (_, v) in bad.items():
-                if n in still:
-                    self.write(f"still{n + 1}.png", old[n])
-                    self.say(f"Shot {n + 1}: the product still differs from its photo: {still[n][1]['problem'] or 'look at it'}")
-                f.write(json.dumps({"shot": n + 1, "product": v["problem"], "mended": n not in still}, ensure_ascii=False) + "\n")
+        for n, (_, v) in bad.items():
+            if n in still:
+                self.write(f"still{n + 1}.png", old[n])
+                self.say(f"Shot {n + 1}: the product still differs from its photo: {still[n][1]['problem'] or 'look at it'}")
+            self._note(n, 0, product=v["problem"], mended=n not in still)
 
     def _faces(self, n: int) -> list[str]:
         """Who can be known by the face in this shot."""
@@ -763,7 +1264,7 @@ class Film:
             png = self._recast(n, png, large, left, self.size)
         for w in small:
             p, (fw, fh) = seen[w], self.size
-            h = min(1.0, p["head"] * (5.5 if p.get("pose") == "sit" else 8.2))
+            h = min(1.0, p["head"] * (5.5 if p.get("pose") in ("sit", "floor") else 8.2))
             x, y = min(max(0.0, p["x"] - h / 2), 1 - h), min(max(0.0, p["y"] - p["head"] * 1.3), 1 - h)
             box = tuple(round(v) for v in (x * fw, y * fh, (x + h) * fw, (y + h) * fh))
             with Image.open(io.BytesIO(png)) as im:
@@ -1027,12 +1528,12 @@ class Film:
                 guide = {**guide, "follow": self.c.upload(self.read("waiting.mp4"), "film-guide.mp4")}
             things = self._props(n)[:4 - len(who)]
             words = " ".join([*(f"Image {i}: {crew._s(x)}" for i, x in enumerate([*(crew.person(self.b, w)["look"] for w in who), *(self.b["props"][k]["look"] for k in things)], 1)),
-                              *([f"Image {len(who) + len(things) + 1}: Scene, the empty place, {crew._s(self.b['place'].get('look'))}"] if self.has("place.png") else []), words])
+                              *([f"Image {len(who) + len(things) + 1}: Scene, the empty place, {crew._s(self._at(n)['place'].get('look'))}"] if self.has("place.png") else []), words])
         g = wf.ltx(self.cfg, self.c.upload(first, "film-frame.png"), words, seconds, *self.size, **guide, **({} if seed is None else {"seed": seed}))
         if not known:
             return g if line else wf.ltx_fine(g, have)
         return wf.ltx_cast(g, [*(self.c.upload(self._face(w), f"film-face-{w}.png") for w in who), *(self.c.upload(self.read(f"prop-{k + 1}.png"), f"film-prop-{k + 1}.png") for k in things)],
-                           self.c.upload(self.read("place.png"), "film-place.png") if self.has("place.png") else "")
+                           self.c.upload(self.read(self._scene(n)), "film-place.png") if self.has("place.png") else "")
 
     def _known(self, n: int, guide: dict) -> bool:
         """Whether a shot is filmed with its cast, its things and its place in view. Only over a guide that holds it: without one a seated man melted in the
@@ -1050,9 +1551,7 @@ class Film:
         if not self._known(n, guide):
             self.write(name, made)
             return
-        self.write("warm.mp4", made)
-        self._ff("-i", self.path("warm.mp4"), "-vf", f"trim=start_frame={WARM},setpts=PTS-STARTPTS", "-af", f"atrim=start={WARM / 24:.4f},asetpts=PTS-STARTPTS", "-c:v", "libx264", "-crf", "12",
-                 "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", self.path(name))
+        self._after_warm(made, name)
 
     def _say_it(self, n: int, first: bytes, guide: dict, fix: str = "") -> None:
         """A spoken line up to SPEAK times; the take with the right words and the surest lips stays. How well it speaks is luck of the draw, and a line is short."""
@@ -1069,12 +1568,98 @@ class Film:
         self.write(f"shot{n + 1}.mp4", best[1])
         self._measured[n] = best[0]
 
+    def _record(self) -> None:
+        """Every line somebody says in the picture, spoken by the recorded voice before anything is filmed: both don't fit into the memory together."""
+        from . import caramel, hear, lipsync, media
+        new = [i for i, s in enumerate(self.b["shots"]) if s.get("line") and s.get("speaker") and not self.has(f"line{i + 1}.wav") and not self.has(f"shot{i + 1}.mp4")]
+        if not (new and self.real and hear.available(self.cfg) and lipsync.available(self.cfg) and caramel.there()):
+            return
+        self.say("Recording what they say")
+        if self._up:
+            self.c.stop()
+            self._up = False
+        media.unload_llms()
+        for i in new:
+            s = self.b["shots"][i]
+            os.makedirs(self.path(f"line{i + 1}"), exist_ok=True)
+            who = re.search(r"\b(?:(wom[ae]n|girl|lady|mother|grandmother|wife|she|her)|man|boy|father|grandfather|husband|he|his)\b", crew.person(self.b, s["speaker"])["look"], re.I)
+            who = "male" if who and not who[1] else "female"
+            with contextlib.suppress(RuntimeError, OSError, subprocess.SubprocessError):      # then the video model speaks it itself, as before
+                caramel.speak(self.cfg, self.ffmpeg, [" ".join(str(s["line"]).split())], self.path(f"line{i + 1}/line.wav"), who, say=self.say)
+                os.replace(self.path(f"line{i + 1}/line.wav"), self.path(f"line{i + 1}.wav"))
+
+    def _voiced(self, n: int, first: bytes, guide: dict, fix: str = "") -> None:
+        """A spoken shot with the recorded voice: see spoken.py. The take of the video model's own voice gives the room and the moment, and stays when this one is worse."""
+        from . import lipsync, spoken
+        name = f"shot{n + 1}.mp4"
+        self._film(n, first, guide, fix)
+        own = self._lips(n)
+        with contextlib.suppress(IndexError, ValueError):                                     # nobody spoke in it: nothing to lay the voice on
+            voice, sound = spoken.lay(spoken.pcm(self.ffmpeg, self.path(name)), spoken.pcm(self.ffmpeg, self.path(f"line{n + 1}.wav")))
+            os.replace(self.path(name), self.path(f"shot{n + 1}.own.mp4"))
+            spoken.save(self.ffmpeg, self.path("sound.wav"), sound)
+            spoken.save(self.ffmpeg, self.path("alone.wav"), voice)
+            held = {"audio": self.c.upload(self.read("sound.wav"), "film-line.wav")}
+            # None: the head fills the picture already, or is no single face. In a hand-held picture it never fitted back in (5 of 5, 12-28): there the best lips of three whole takes win
+            box = None if self.b["shots"][n]["move"] in ("selfie", "handheld", "pov") else lipsync.portrait(self.cfg, first)[1]
+            made = lambda seed, png, to: (self.write(to, self.run(self._take(n, png, held, fix, seed))), lipsync.score(self.cfg, self.ffmpeg, self.path(to), self.path("alone.wav")))[1]     # noqa: E731
+            near = max(((made(s, spoken.large(first, box, self.size) if box else first, f"near{s}.mp4"), s) for s in spoken.SEEDS), key=lambda x: x[0].get("conf", 0))
+            picture, lips = f"near{near[1]}.mp4", near[0]
+            if box:
+                far = made(near[1], first, "far.mp4")
+                seam = spoken.back(self.ffmpeg, self.path(picture), self.path("far.mp4"), box, self.size, self.path("laid.mp4"))
+                self.say(f"The large head differs by {seam:.0f} at its edge" + ("" if seam <= spoken.APART else ": the shot stays as it was filmed"))
+                picture, lips = ("laid.mp4", lips) if seam <= spoken.APART else ("far.mp4", far)
+            spoken.save(self.ffmpeg, self.path("sound.wav"), spoken.moved(sound, lips.get("offset", 0) if abs(lips.get("offset", 0)) <= lipsync.MAX_SHIFT else 0))
+            self._ff("-i", self.path(picture), "-i", self.path("sound.wav"), "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-shortest", self.path(name))
+        if not self.has(name):
+            os.replace(self.path(f"shot{n + 1}.own.mp4"), self.path(name))
+        now = self._lips(n)
+        if own and now and self._spoken(now)[0] < self._spoken(own)[0]:                       # the words went wrong
+            os.replace(self.path(f"shot{n + 1}.own.mp4"), self.path(name))
+            now = own
+        self._measured[n] = self._on_the_lips(n, now)
+
+    def _on_the_lips(self, n: int, now: dict | None) -> dict | None:
+        """The sound of a finished take moved onto its lips, and measured again. Moved once by the number of the voice alone, a last line still came .2 s late (12-28)."""
+        from . import lipsync, spoken
+        late = (now or {}).get("offset", 0)
+        if not 2 <= abs(late) <= lipsync.MAX_SHIFT:
+            return now
+        name, was = self.path(f"shot{n + 1}.mp4"), self.path(f"shot{n + 1}.late.mp4")
+        spoken.save(self.ffmpeg, self.path("sound.wav"), spoken.moved(spoken.pcm(self.ffmpeg, name), late))
+        self._ff("-i", name, "-i", self.path("sound.wav"), "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "256k", "-shortest", was)
+        os.replace(name, name + ".keep")
+        os.replace(was, name)
+        new = self._lips(n)
+        if new and abs(new.get("offset", 99)) < abs(late) and new.get("words", 1) >= now.get("words", 1) - .05:
+            os.remove(name + ".keep")
+            return new
+        os.replace(name + ".keep", name)
+        return now
+
     def _face(self, who: str) -> bytes:
         """The close-up on somebody's chart."""
         from PIL import Image
         out = io.BytesIO()
         with Image.open(io.BytesIO(self.read(f"cast-{who}.png"))) as im:
             im.convert("RGB").crop((0, 0, round(im.width * .44), im.height)).save(out, "PNG")
+        return out.getvalue()
+
+    def _page(self, name: str) -> bytes:
+        """A whole chart, close-up, front and back, for the video model: laid out upright when the film is, or it becomes a thin strip in the middle of its frame."""
+        from PIL import Image
+        W, H = self.size
+        with Image.open(io.BytesIO(self.read(name))) as im:
+            im = im.convert("RGB")
+        if im.width < im.height * 1.3 or W >= H:
+            return self.read(name)
+        page, top, out = Image.new("RGB", (W, H), im.getpixel((im.width - 2, 2))), round(H * .56), io.BytesIO()
+        for part, (y, h) in ((im.crop((0, 0, round(im.width * .44), im.height)), (0, top)), (im.crop((round(im.width * .44), 0, im.width, im.height)), (top, H - top))):
+            k = min(W / part.width, h / part.height)
+            part = part.resize((round(part.width * k), round(part.height * k)), Image.LANCZOS)
+            page.paste(part, ((W - part.width) // 2, y + (h - part.height) // 2))
+        page.save(out, "PNG")
         return out.getvalue()
 
     def _moments(self, n: int, take: str = "") -> bytes:
@@ -1097,9 +1682,10 @@ class Film:
 
     def shoot(self) -> str:
         """Film what is missing, watch it, film the bad takes once more, cut."""
-        from . import qa
+        from . import qa, spoken
         self.notes, fixes, lips = {}, {}, {}
         self.narrate()
+        self._record()
         for take in range(TAKES):
             new = []
             for i in range(self.count):
@@ -1109,7 +1695,7 @@ class Film:
                 first = self._first(i)
                 self.write(f"first{i + 1}.png", first)
                 guide = self._guide(i, first)
-                (self._say_it if self.b["shots"][i].get("line") and not take else self._film)(i, first, guide, fixes.get(i, ""))
+                (self._voiced if self.has(f"line{i + 1}.wav") else self._say_it if self.b["shots"][i].get("line") and not take else self._film)(i, first, guide, fixes.get(i, ""))
                 new.append(i)
             if not new:
                 break
@@ -1121,7 +1707,9 @@ class Film:
                 for i in new:
                     if not self.has(f"shot{i + 1}.refused.mp4"):
                         continue
-                    first = i in said and self._spoken(lips[i]) >= self._spoken(said[i]) if i in lips else self._first_was_better(i)
+                    # the lips only decide when they fail in one of the two: the score likes a mouth wide open, and it kept a shout over a deadpan line (12-28)
+                    fit = [v.get("words", 1) >= .9 and v.get("conf", 9) >= spoken.MEETS for v in (lips.get(i, {}), said.get(i, {}))]
+                    first = self._first_was_better(i) if all(fit) else i in said and self._spoken(lips[i]) >= self._spoken(said[i])
                     if first:
                         for a, b in (("", ".second"), (".refused", "")):
                             os.replace(self.path(f"shot{i + 1}{a}.mp4"), self.path(f"shot{i + 1}{b}.mp4"))
@@ -1137,7 +1725,7 @@ class Film:
                 v = qa.ask([self.read(f"first{i + 1}.png"), self._moments(i)], DAILIES.format(n=12, step=step, want=self.b["shots"][i]["action"]))
                 if v["ok"] and i in lips and not self._spoken(lips[i])[0]:
                     v = {"ok": False, "problem": f"says {lips[i]['said'] or 'nothing'!r} instead of the line"}
-                elif v["ok"] and i in lips and not self._spoken(lips[i])[1]:
+                elif v["ok"] and i in lips and not self._spoken(lips[i])[1] and not (self.has(f"line{i + 1}.wav") and lips[i].get("conf", 0) >= spoken.FITS):
                     v = {"ok": False, "problem": "the lips do not fit the words"}
                 if not v["ok"]:
                     bad[i] = v
@@ -1182,38 +1770,63 @@ class Film:
         if self._up:
             self.c.stop()                                # the voice needs the memory
             self._up = False
-        spans = ads.speak(ads.setup(self.cfg), list(lines.values()), self.path("voice.wav"), str(self.b.get("narrator") or "Miles"))
+        who = str(self.b.get("narrator") or "Miles")
+        if who.lower().startswith("caramel"):            # "Caramel female", "Caramel male"
+            from . import caramel
+            spans = caramel.speak(self.cfg, self.ffmpeg, list(lines.values()), self.path("voice.wav"), "male" if who.lower().split()[-1] == "male" else "female", say=self.say)
+        else:
+            spans = ads.speak(ads.setup(self.cfg), list(lines.values()), self.path("voice.wav"), who)
         self.write("voice.json", json.dumps({"lines": list(lines.values()), "shots": list(lines), "spans": spans}).encode())
 
     def _told(self, starts: list[float]) -> list[tuple[float, float, float, str]]:
         """Where every line of the narrator goes in the film: (second in the film, its start and end in the recording, the words). A line that is longer than its shot
-        runs on over the cut, and the next one waits for it."""
+        runs on over the cut, and the next one waits for it. Never over somebody who speaks in the picture: it waits until they have finished."""
         try:
             v = json.loads(self.read("voice.json"))
         except (OSError, ValueError):
             return []
-        out, free = [], 0.0
+        out, free, lips = [], 0.0, self._in_picture(starts)
         for i, (a, b), words in zip(v["shots"], v["spans"], v["lines"], strict=True):
             at = max(starts[i] + (.3 if i == 0 else .15), free)
+            for t, _, d, _ in lips:
+                if at < t + d and at + b - a > t:
+                    at = t + d + .25
             out.append((at, a, b, words))
             free = at + b - a + .25
         return out
 
+    def _in_picture(self, starts: list[float]) -> list[tuple[float, float, float, str]]:
+        """What is said in the picture, in the form of _told: measured in the takes, where the voice is louder than a fifth of its loudest moment."""
+        import numpy as np
+        out = []
+        for i, s in enumerate(self.b["shots"]):
+            if not s.get("line") or not self.has(f"shot{i + 1}.mp4"):
+                continue
+            x = np.frombuffer(self._ff("-i", self.path(f"shot{i + 1}.mp4"), "-vn", "-af", "highpass=f=200,lowpass=f=3500", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"), np.int16).astype(float)
+            e = np.array([np.sqrt(np.mean(x[k:k + 400] ** 2)) for k in range(0, len(x), 400)])
+            if len(e) and e.max() > 50:
+                on = np.flatnonzero(e > e.max() / 5) * .05
+                out.append((starts[i] + float(on[0]), 0.0, float(on[-1] - on[0]) + .1, " ".join(str(s["line"]).split())))
+        return out
+
     def _captions(self, told: list[tuple[float, float, float, str]]) -> bool:
-        """What the narrator says, a few words at a time under the picture: most people meet a film without its sound."""
+        """What is said, a few words at a time under the picture: most people meet a film without its sound."""
         w, h = self.size
         rows, when = [], lambda t: f"{int(t // 3600)}:{int(t // 60 % 60):02}:{t % 60:05.2f}"
         for n, (at, a, b, words) in enumerate(told):
             after = min((x[0] for x in told[n + 1:]), default=1e9)       # two captions at once stand on two lines, and the new one jumps
-            parts = [[]]
+            said, parts = [[]], []
             for word in words.split():
-                parts[-1].append(word)
-                if len(parts[-1]) >= 5 or word[-1] in ",.;:!?" and len(parts[-1]) > 1:
-                    parts.append([])
-            parts = [" ".join(p) for p in parts if p]
+                said[-1].append(word)
+                if word[-1] in ",.;:!?" and len(said[-1]) > 1:
+                    said.append([])
+            for p in said:                               # up to five words, shared out evenly: "in the" and then "lift." alone looks broken off
+                rows_of = -(-len(p) // 5)
+                parts += [" ".join(p[len(p) * i // rows_of:len(p) * (i + 1) // rows_of]) for i in range(rows_of)]
             letters, t = sum(len(p) + 3 for p in parts), at
+            lasts = max(b - a, min(after - at, len(words.split()) / 3.5))       # quick words stay to be read, in the silence behind them (12-27)
             for k, p in enumerate(parts):
-                end = t + (b - a) * (len(p) + 3) / letters
+                end = t + lasts * (len(p) + 3) / letters
                 rows.append(f"Dialogue: 0,{when(t)},{when(max(t + .1, min(after, end + .35)) if k + 1 == len(parts) else end)},s,{{\\fad(70,70)\\blur3}}{re.sub(r'[{}]', '', p)}")
                 t = end
         if not rows:
@@ -1317,7 +1930,19 @@ class Film:
                 return lengths, 0.0
         except (ImportError, ValueError, OSError, subprocess.SubprocessError):
             return lengths, 0.0
-        return beat.grid(lengths, bpm, [self._speaks_to_the_end(i) for i in range(len(lengths))]), first
+        played = beat.grid(lengths, bpm, [self._speaks_to_the_end(i) for i in range(len(lengths))])
+        if self._fits(played):
+            return played, first
+        # The words lead: on the beat a line ran on into the next shot and the last one was cut off (12-26). Every shot plays whole, and the beat falls
+        # on the cut to the last one.
+        return lengths, first + -sum(int(x * 24 + 1e-6) / 24 for x in lengths[:-1]) % (60 / bpm)
+
+    def _fits(self, played: list[float]) -> bool:
+        """Whether every line of the narrator ends with its own shot, or in the first third of a second after it."""
+        ends = [sum(played[:i + 1]) for i in range(len(played))]
+        told = self._told([0.0, *ends[:-1]])
+        on = json.loads(self.read("voice.json"))["shots"] if told else []
+        return all(at + b - a <= ends[i] + .35 * (i + 1 < len(ends)) for i, (at, a, b, _) in zip(on, told, strict=True))
 
     def enters(self) -> int:
         """The shot the music comes in with (0 is the first)."""
@@ -1435,7 +2060,7 @@ class Film:
         if not same:
             graph += [f"[{i}:v]setsar=1,fps=24,tpad=stop_mode=clone:stop_duration=1,trim=0:{played[i]:.3f},setpts=PTS-STARTPTS,{look[0][i] if look else 'format=yuv420p'}[p{i}]" for i in range(n)]
             graph.append("".join(f"[p{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0[{'cut];' + look[1] if look else 'v]'}")
-            if words := bool(told) and self.b.get("captions", True) and self._captions(told):
+            if words := bool(told or said) and self.b.get("captions", True) and self._captions(sorted([*told, *self._in_picture(starts)])):
                 graph.append("[v]ass=words.ass[seen]")
         graph.append("".join(tracks) + f"amix=inputs={len(tracks)}:normalize=0:duration=longest,alimiter=limit=0.9:level=0:latency=1,apad,atrim=0:{at:.3f}[a]")
         picture = ["-map", f"{len([x for x in inputs if x == '-i'])}:v", "-c:v", "copy"] if same else ["-map", "[seen]" if words else "[v]", "-c:v", "libx264", *(("-crf", "19", "-preset", "medium") if look else ("-crf", "17", "-preset", "slow"))]
@@ -1447,6 +2072,22 @@ class Film:
         return re.sub(r"\s+", " ", str(self.b.get("title") or "film"))[:60]
 
 
+def tally(notes: list[dict]) -> dict:
+    """How well the studio filmed: {"shots", "first" (right at the first take), "takes", "why" (what was wrong, newest first)}. Undated notes are older than
+    the count and stay out."""
+    takes = [x for x in notes if x.get("at") and x.get("take") and "ok" in x and "chosen" not in x and not x.get("closer")]
+    first = [x for x in takes if x["take"] == 1]
+    return {"shots": len(first), "first": sum(bool(x["ok"]) for x in first), "takes": len(takes),
+            "why": [f"{x['at'][5:10]} shot {x['shot']}: {x.get('problem') or '?'}" for x in reversed(takes) if not x["ok"]]}
+
+
 def length(ffmpeg: str, clip: str) -> float:
     from . import previz
     return previz.probe(ffmpeg, clip)[2]
+
+
+if __name__ == "__main__":                       # python -m harness.film RUN...: is the studio getting better?
+    for run in sys.argv[1:]:
+        with open(os.path.join(run, "notes.jsonl"), encoding="utf-8") as f:
+            t = tally([json.loads(x) for x in f if x.strip()])
+        print(f"{run}: {t['first']} of {t['shots']} shots right at the first take, {t['takes']} takes", *t["why"][:8], sep="\n  ")

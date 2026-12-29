@@ -1,0 +1,76 @@
+<!doctype html><meta charset="utf-8"><title>One frame</title>
+<style>
+@font-face{font-family:Archivo;src:url(archivo.woff2);font-weight:100 900;font-stretch:62% 125%}
+*{box-sizing:border-box;margin:0}body{width:1080px;height:1920px;background:#000;color:#f4f1ea;overflow:hidden;font-family:'Cascadia Mono','SF Mono',Consolas,'DejaVu Sans Mono',monospace}
+#page,#end{position:absolute;inset:0}
+#rule{position:absolute;left:64px;top:232px;width:952px;height:2px;background:repeating-linear-gradient(90deg,#666 0 2px,#2c2c2c 2px 47.5px)}
+#dot{position:absolute;top:223px;width:20px;height:20px;border-radius:50%;margin-left:-10px}
+#num{position:absolute;left:58px;top:262px;height:132px;font-size:124px;line-height:132px;font-weight:300;letter-spacing:-6px;display:flex;overflow:hidden}
+#num span{display:block;width:70px;height:132px;position:relative}#num i{position:absolute;left:0;font-style:normal;white-space:pre}
+#name{position:absolute;left:392px;top:334px;font-size:42px;font-weight:600;letter-spacing:1px;white-space:pre}
+#pic{position:absolute;left:64px;top:418px}
+#src{position:absolute;left:64px;top:1384px;font-size:29px;color:#a09c95;white-space:pre}
+#line{position:absolute;left:64px;top:1432px;width:952px;font-size:47px;line-height:66px;font-weight:600;text-wrap:balance}
+#end div{position:absolute;left:64px;font:900 178px/1 Archivo;font-stretch:78%;letter-spacing:-5px}
+</style>
+<div id="page"><div id="rule"></div><div id="dot"></div><div id="num"></div><div id="name"></div><canvas id="pic" width="952" height="952"></canvas><div id="src"></div><div id="line"></div></div>
+<div id="end"></div>
+<script src="film-frame.data.js"></script>
+<script>
+const F = window.FILM, B = F.beats, $ = i => document.getElementById(i), N = 952;
+const cuts = B.slice(1).map(b => b.at);
+window.SOUNDS = cuts.map((c, i) => i < cuts.length - 1 ? ["tick", c, .5] : ["hit", c, .35]); window.DURATION = F.seconds; window.SIZE = [1080, 1920];
+$("dot").style.background = $("name").style.color = F.accent;
+const cl = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)), P = (t, a, b) => cl((t - a) / (b - a)), out = p => 1 - (1 - p) ** 3, io = p => p * p * (3 - 2 * p);
+const cache = {}, load = u => cache[u] ||= new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(Error("picture missing: " + u)); i.src = u; });
+const secs = s => s.replace(/[^\d:]/g, "").split(":").reduce((a, x) => a * 60 + +x, 0), ALL = B.filter(b => b.num).map(b => secs(b.num)), LEAST = Math.min(...ALL), MOST = Math.max(...ALL) - LEAST || 1;
+const until = i => B[i + 1] ? B[i + 1].at : F.seconds;
+// a sentence may run on over the quick beats that follow it
+const said = i => { let k = i; while (!B[k].line && k) k--; let e = k + 1; while (B[e] && !B[e].line && !B[e].stop) e++; return [k, B[e] ? B[e].at : F.seconds]; };
+const pic = document.createElement("canvas"); pic.width = pic.height = N;
+function cover(g, im, y = .5, zoom = 1) { const s = Math.max(N / im.width, N / im.height) * zoom, w = im.width * s, h = im.height * s; g.drawImage(im, (N - w) / 2, (N - h) * y, w, h); }
+async function paint(g, b, i, t) {
+  const p = b.pic, d = b.does || {}, k = t - b.at, len = until(i) - b.at;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.fillStyle = p.blank ? "#121212" : "#000"; g.fillRect(0, 0, N, N);
+  if (p.photo) cover(g, await load(p.photo), p.y ?? .5, 1.0 + .035 * k / len);
+  if (p.clip) cover(g, await load(`${p.clip}/${String(1 + Math.min(p.n - 1, Math.floor((p.from || 0) + Math.max(0, k) * 30))).padStart(3, "0")}.jpg`));
+  if (p.over) {                                      // the old picture is wiped away once the words are typed
+    const w = io(P(k, 1.25, 2.0)); if (w < 1) { g.save(); g.beginPath(); g.rect(w * N, 0, N, N); g.clip(); cover(g, await load(p.over)); g.restore(); if (w > 0) { g.fillStyle = F.accent; g.fillRect(w * N - 3, 0, 6, N); } }
+  }
+  if (d.type) {
+    const said = d.type.slice(0, Math.floor(d.type.length * P(k, .15, d.big ? 2.3 : 1.15))), size = d.big ? 62 : 34;
+    g.font = `600 ${size}px 'Cascadia Mono',Consolas,monospace`; g.textBaseline = "top";
+    const rows = [""]; for (const w of said.split(/(?<= )/)) { if (g.measureText(rows.at(-1) + w).width > N - 120) rows.push(""); rows[rows.length - 1] += w; }
+    if (!d.big) { g.fillStyle = "rgba(10,10,10,.88)"; g.fillRect(0, 0, N, 86); }
+    g.fillStyle = "#f4f1ea"; rows.forEach((r, n) => g.fillText(r, d.big ? 60 : 30, (d.big ? 250 : 26) + n * size * 1.35));
+    if (k % .8 < .5) { g.fillStyle = F.accent; g.fillRect((d.big ? 60 : 30) + g.measureText(rows.at(-1)).width + 4, (d.big ? 250 : 26) + (rows.length - 1) * size * 1.35, size * .5, size * 1.1); }
+  }
+  if (d.clock) { const s = Math.min(d.clock, k), w = 128; g.fillStyle = "rgba(0,0,0,.7)"; g.fillRect(N - w - 24, N - 82, w, 52); g.fillStyle = "#fff"; g.font = "600 32px 'Cascadia Mono',Consolas,monospace"; g.textBaseline = "top"; g.fillText("0:0" + Math.floor(s), N - w - 4, N - 73); g.fillStyle = F.accent; g.fillRect(0, N - 8, N * P(k, 0, d.clock), 8); }
+  if (d.box) {
+    const q = out(P(k, 1.0, 1.35)), [x, y, w, h] = d.box.map(v => v * N); if (q > 0) { g.strokeStyle = F.accent; g.lineWidth = 7; const m = (1 - q) * 60; g.globalAlpha = q; g.strokeRect(x - m, y - m, w + 2 * m, h + 2 * m);
+      const c = out(P(k, 1.4, 1.6)); if (c > 0) { g.globalAlpha = 1; g.font = "700 38px 'Cascadia Mono',Consolas,monospace"; const tw = (g.measureText(d.label).width + 36) * c; g.fillStyle = F.accent; g.fillRect(x - 3, y - 64, tw, 64); g.save(); g.beginPath(); g.rect(x, y - 64, tw, 64); g.clip(); g.fillStyle = "#fff"; g.textBaseline = "middle"; g.fillText(d.label, x + 15, y - 31); g.restore(); } }
+    g.globalAlpha = 1;
+  }
+  if (d.wave) for (let n = 0; n < 68; n++) { const near = 1 - Math.min(1, Math.abs(n / 68 - P(k, .1, len)) * 5), a = Math.abs(Math.sin(n * 1.7) * Math.sin(n * .53 + 1)) * (.35 + .65 * near); g.fillStyle = n / 68 < P(k, .1, len) ? "#fff" : "rgba(255,255,255,.35)"; g.fillRect(40 + n * 12.9, N - 74 - a * 46, 6, 6 + a * 92); }
+}
+// letter by letter, but the whole word stands on the page: a mask moves, so nothing shifts
+const type = (id, text, p) => { $(id).textContent = text; $(id).style.clipPath = `inset(0 ${100 - 100 * Math.ceil(text.length * p) / (text.length || 1)}% 0 0)`; };
+window.seek = async t => {
+  const stop = B.at(-1).stop ? B.at(-1).at : F.seconds, i = Math.max(0, B.findLastIndex(b => !b.stop && b.at <= t)), b = B[i], was = B[i - 1], k = t - b.at;
+  const change = b.quick ? .22 : .42, p = i ? P(k, 0, change) : 1, q = io(p);
+  // the number rolls; a digit that stays does not move
+  const from = was ? was.num : b.num, up = secs(b.num) >= secs(from);
+  $("num").innerHTML = [...b.num].map((c, n) => { const o = from[n], y = c === o ? 0 : (1 - out(p)) * 132 * (up ? 1 : -1); return `<span>${c === o ? "" : `<i style="top:${(y - (up ? 132 : -132)).toFixed(1)}px">${o}</i>`}<i style="top:${y.toFixed(1)}px">${c}</i></span>`; }).join("");
+  $("dot").style.left = 64 + 952 * (secs(from) - LEAST + (secs(b.num) - secs(from)) * q) / MOST + "px";
+  type("name", b.name, i ? P(k, .05, .05 + change) : 1);
+  type("src", b.src, i ? P(k, .2, .8) : 1);
+  const g = $("pic").getContext("2d"); await paint(pic.getContext("2d"), b, i, t);
+  if (p < 1) {                                       // upright blinds that open from the left top corner
+    const last = document.createElement("canvas"); last.width = last.height = N; await paint(last.getContext("2d"), was, i - 1, b.at - .001); g.drawImage(last, 0, 0);
+    const S = 14; for (let x = 0; x < N; x += S) { const r = cl(q * 2.2 - x / N); if (r > 0) { g.save(); g.beginPath(); g.rect(x, 0, S * cl(r * 1.6), N * cl(r * 1.35)); g.clip(); g.drawImage(pic, 0, 0); g.restore(); } }
+  } else g.drawImage(pic, 0, 0);
+  const [s, e] = said(i), words = B[s].line.split(" "), size = words.map(w => w.length + 1.5 + (/[.?,]$/.test(w) ? 4 : 0)), all = size.reduce((a, c) => a + c, 0), t0 = B[s].at + .1, t1 = B[s].till || t0 + Math.min(all * .062, e - t0 - .25);
+  let c = 0; $("line").innerHTML = words.map((w, n) => { const at = B[s].words ? B[s].words[n] : t0 + (t1 - t0) * c / all; c += size[n]; return `<span style="color:${t >= at ? "#f4f1ea" : "#6d6a66"}">${w}</span>`; }).join(" ");
+  const f = P(t, stop - .15, stop + .1); $("page").style.opacity = 1 - f; $("end").innerHTML = t < stop ? "" : F.end.map((x, n) => { const a = out(P(t, stop + n * .55, stop + .3 + n * .55)); return `<div style="top:${620 + n * 210 + (1 - a) * 90}px;opacity:${a};color:${n ? F.accent : "#f4f1ea"}">${x}</div>`; }).join("");
+};
+</script>

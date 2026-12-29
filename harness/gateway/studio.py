@@ -653,7 +653,7 @@ class Studio:
         except (TypeError, ValueError, OverflowError):
             raise StudioError("invalid number of shots") from None
         try:
-            b = self._planned(crew.ask(idea, medium, shots), self._product(form))
+            b = crew.staged(self._planned(crew.ask(idea, medium, shots), self._product(form)))
         except ValueError as e:
             raise StudioError(f"the crew's plan was not usable ({e}); try again") from None
         return {"brief": b, "sheet": crew.sheet(b)}

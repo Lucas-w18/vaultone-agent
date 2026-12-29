@@ -53,3 +53,17 @@ def test_every_cut_of_the_film_is_on_the_beat(tmp_path):
     cuts = [i / 24 for i in range(1, len(px) // 3) if max(range(3), key=lambda c, i=i: px[3 * i + c]) != max(range(3), key=lambda c, i=i: px[3 * i - 3 + c])]
     assert len(cuts) == 2 and all(abs(c / .6 - round(c / .6)) < .1 for c in cuts), cuts
     assert f.has("film-nomusic.mp4")
+
+
+def test_tempo_key_and_meter_go_into_their_own_fields(monkeypatch):
+    from harness import media
+    from harness import workflows as wf
+    assert beat.sheet("muted piano, 78 bpm, A minor, 3/4, rain") == ("muted piano, rain", {"bpm": 78, "keyscale": "A minor", "timesignature": "3"})
+    assert beat.sheet("a slow waltz at about 84 beats per minute in B flat major, 6/8 time") == ("a slow waltz", {"bpm": 84, "keyscale": "Bb major", "timesignature": "6"})
+    assert beat.sheet("sad, in a minor key, 1980s drums") == ("sad, in a minor key, 1980s drums", {})
+    assert beat.sheet("120 bpm") == ("120 bpm", {"bpm": 120})
+    monkeypatch.setattr(media, "available_models", lambda cfg: {wf.ACE_STEP})
+    sent = wf.music({}, "muted piano, 78 bpm, A minor, 3/4", 20)["pos"]["inputs"]
+    assert (sent["tags"], sent["bpm"], sent["keyscale"], sent["timesignature"]) == ("muted piano", 78, "A minor", "3")
+    plain = wf.music({}, "muted piano", 20, bpm=70)["pos"]["inputs"]
+    assert (plain["bpm"], plain["keyscale"], plain["timesignature"]) == (70, "C major", "4")

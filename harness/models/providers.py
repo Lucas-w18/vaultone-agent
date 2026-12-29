@@ -158,7 +158,7 @@ class OllamaProvider(Provider):
         return out
 
     def _body(self, messages, tools, stream=False):
-        opts = {"num_ctx": self.cfg.context_length, "num_predict": self.cfg.max_tokens}
+        opts = {**self.cfg.sampling, "num_ctx": self.cfg.context_length, "num_predict": self.cfg.max_tokens}
         if self.cfg.temperature is not None:
             opts["temperature"] = self.cfg.temperature
         body = {"model": self.cfg.model, "stream": stream, "options": opts,
@@ -244,7 +244,7 @@ class OpenAIProvider(Provider):
         return out
 
     def _request(self, messages, tools):
-        body = {"model": self.cfg.model, "messages": self._msgs(messages),
+        body = {**self.cfg.sampling, "model": self.cfg.model, "messages": self._msgs(messages),
                 "max_tokens": self.cfg.max_tokens}
         if self.cfg.temperature is not None:
             body["temperature"] = self.cfg.temperature

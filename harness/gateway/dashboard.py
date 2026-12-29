@@ -72,36 +72,32 @@ def runs(home: str, job: str | None = None, n: int = 30) -> list[dict]:
 def media_items(ws: str, limit: int = 120) -> list[dict]:
     """Newest-first images/videos in <ws>/media with what made them (sidecar .json)."""
     d = os.path.join(ws, "media")
+    files = []
     try:
-        names = os.listdir(d)
+        with os.scandir(d) as entries:
+            for entry in entries:
+                ext = os.path.splitext(entry.name)[1].lower()
+                if ext in MEDIA_TYPES:
+                    with contextlib.suppress(OSError):
+                        if entry.is_file():
+                            st = entry.stat()
+                            files.append((st.st_mtime, entry.name, ext, st.st_size))
     except OSError:
         return []
-    files = []
-    for n in names:
-        ext = os.path.splitext(n)[1].lower()
-        p = os.path.join(d, n)
-        if ext in MEDIA_TYPES and os.path.isfile(p):
-            files.append((os.path.getmtime(p), n, ext))
     files.sort(reverse=True)
-    videos = {os.path.splitext(n)[0] for _, n, e in files if e in (".mp4", ".webm", ".glb")}
+    videos = {os.path.splitext(n)[0] for _, n, e, _ in files if e in (".mp4", ".webm", ".glb")}
     out = []
-    for ts, n, ext in files:
+    for ts, n, ext, size in files:
         base = os.path.splitext(n)[0]
         if ext == ".jpg" and base in videos:              # an ad's poster: shown with its video
             continue
-        meta = {}
-        with contextlib.suppress(OSError, ValueError):
-            meta = json.loads(Path(os.path.join(d, base + ".json")).read_text(encoding="utf-8"))
         kind = ("model" if ext == ".glb" else "video" if ext in (".mp4", ".webm")
                 else "audio" if ext in (".flac", ".mp3", ".wav") else "image")
-        item = {"file": n, "kind": kind, "ts": ts, "size": os.path.getsize(os.path.join(d, n)), "meta": meta}
-        if kind != "image" and os.path.isfile(os.path.join(d, base + ".jpg")):
-            item["poster"] = base + ".jpg"
-        out.append(item)
-    return _group_versions(out)[:limit]
+        out.append({"file": n, "kind": kind, "ts": ts, "size": size, "meta": {}})
+    return _group_versions(out, d, limit)
 
 
-def _group_versions(items: list[dict]) -> list[dict]:
+def _group_versions(items: list[dict], folder: str, limit: int) -> list[dict]:
     """An ad's hook variants (<name>-hook2.mp4 ...) become one card: the main
     video, with every version under "versions" (the first hook first)."""
     def key(i):
@@ -114,10 +110,14 @@ def _group_versions(items: list[dict]) -> list[dict]:
     for i in items:
         groups.setdefault(key(i), []).append(i)
     out = []
-    for i in items:
-        g = groups.pop(key(i), None)
-        if not g:
-            continue                                 # already shown with its main video
+    # The newest variant puts its whole group on the page, even if the main video is old.
+    for g in list(groups.values())[:limit]:
+        for item in g:
+            base = os.path.splitext(item["file"])[0]
+            with contextlib.suppress(OSError, ValueError):
+                item["meta"] = json.loads(Path(folder, base + ".json").read_text(encoding="utf-8"))
+            if item["kind"] != "image" and os.path.isfile(os.path.join(folder, base + ".jpg")):
+                item["poster"] = base + ".jpg"
         g.sort(key=order)
         main = dict(g[0])
         if len(g) > 1:

@@ -388,7 +388,7 @@ def local_model(alias: str, home: str | None = None) -> dict:
     except (OSError, yaml.YAMLError):
         m = {}
     return {"provider": m.get("provider", "ollama"), "base_url": m.get("base_url", OLLAMA),
-            "model": m.get("model", alias), "think": m.get("think")}
+            "model": m.get("model", alias), "think": m.get("think"), "sampling": m.get("sampling") or {}}
 
 
 THINK_ROOM = 4000        # tokens a reasoning model may spend before its answer
@@ -407,7 +407,7 @@ def see(alias: str, prompt: str, images: list[bytes], side: int = 768, max_token
     if m["provider"] == "llamacpp":
         content = [{"type": "text", "text": prompt}] + [
             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + p}} for p in pics]
-        body = {"model": m["model"], "max_tokens": max_tokens, "temperature": temperature,
+        body = {**m["sampling"], "model": m["model"], "max_tokens": max_tokens, "temperature": temperature,
                 "chat_template_kwargs": {"enable_thinking": False},
                 "messages": [{"role": "user", "content": content}]}
         if isinstance(m["think"], str):
@@ -419,7 +419,7 @@ def see(alias: str, prompt: str, images: list[bytes], side: int = 768, max_token
         r.raise_for_status()
         return r.json()["choices"][0]["message"]["content"]
     body = {"model": m["model"], "stream": False, "think": False, "keep_alive": keep,
-            "options": {"temperature": temperature, "num_ctx": ctx, "num_predict": max_tokens},
+            "options": {**m["sampling"], "temperature": temperature, "num_ctx": ctx, "num_predict": max_tokens},
             "messages": [{"role": "user", "content": prompt, "images": pics}]}
     if json_mode:
         body["format"] = "json"

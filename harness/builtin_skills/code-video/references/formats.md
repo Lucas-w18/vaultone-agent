@@ -37,6 +37,31 @@ Then add it below: name, date, shape, look, sound, why it works, how to build it
 - **Captions:** `"pairs": true` in the story puts two or three short words together.
 - **Build:** `scripts/toyroad.example.json` is the whole film (18 s). toytown.py prints STORY: and VOICE: lines, fix them.
 
+## Cut-out history (a true story with drawn dolls, December 2026)
+
+One voice says "I" from the first second, and what it says really happened. Read two sources first; say only what both agree on.
+- **Shape:** the danger in the first line. Who, where, when in 5 s. One turn that goes against what everybody expects, said in four words with a second of
+  quiet around it. What is usually left out. How it reaches the viewer's own life; the last line is for them.
+- **Picture:** thick dark outlines, flat colour, one soft shadow, one light. A new place for every line, and the camera always travels: up from the boots,
+  into the glasses, out over hundreds. One colour world per part (day, fire, night, paper, lamplight).
+- **Build:** `scene.py take film-dolls myfilm`, rewrite the lines and the scenes, record the voice, `frame.py`, render, `narrate.py`, `bed.py wonder` under it.
+
+## One frame, many years (a history told in one fixed frame, December 2026)
+
+Everything stays in its place and only the picture changes, so the eye rests and the story can run fast. Good for "how X changed", before and after, a build
+from start to finish.
+- **Shape:** what everybody believes, with its best picture (2 s). "But the story starts nine years before that": the counter runs backwards through all the
+  pictures to come, 2 s. Then forward, one step at a time, 3 to 7 s each. Near the end the oldest and newest side by side, a sentence that says what it
+  means, and only then a person on the full screen.
+- **Page:** black. From the top: a thin line with a dot that travels, the year large and light in a monospaced face beside one name in red, a square picture
+  as wide as the page allows, a tiny grey line saying where the picture is from, then the spoken sentence in two lines. The bottom quarter stays empty for the app.
+- **Words:** the whole sentence stands there in grey and turns white word by word with the voice. Nothing jumps.
+- **Change:** the digits of the year roll like a counter, the name types itself, the new picture comes through thin upright blinds from one corner.
+- **Every picture does one thing** the sentence says: a drawing draws itself, one photo becomes four, a red box finds the mistake, a prompt is typed, a clock
+  runs in the corner, a stamp lands. A picture that only stands there is cut.
+- **Build:** `scene.py take film-frame myfilm`, rewrite `film-frame.data.js`, record the voice, `frame.py`, render, `narrate.py`.
+- **Honest:** real pictures with their source under them, or your own, named as such. A person made by AI is labelled.
+
 ## Shapes that come back every year
 
 | Shape | The first second | The turn | How to build |

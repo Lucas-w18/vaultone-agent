@@ -28,6 +28,7 @@ from dataclasses import asdict, dataclass, field
 import yaml
 
 from ..gpu import model_turn
+from ..skills import TRIALS
 
 TASKS_DIR = os.path.join(os.path.dirname(__file__), "tasks")
 TIMEOUT = 600                 # seconds per task
@@ -134,11 +135,13 @@ def load_tasks(names: list[str] | None = None, root: str = TASKS_DIR) -> list[Ta
 
 
 def run_task(task: Task, model: str, models_path: str, guidance: str = "",
-             keep: str | None = None, review: bool = False, lean: bool = False) -> Result:
-    """One fresh home, one headless agent turn on the task, then the check."""
+             keep: str | None = None, review: bool = False, lean: bool = False, skill: str = "") -> Result:
+    """One fresh home, one headless agent turn on the task, then the check. `skill`: the folder of one skill that home has."""
     home = keep or tempfile.mkdtemp(prefix=f"vaultone-eval-{task.name}-")
     try:
         _fresh_home(home, models_path, guidance)
+        if skill:
+            shutil.copytree(skill, os.path.join(home, "skills", os.path.basename(os.path.normpath(skill))), ignore=lambda d, names: [n for n in names if n == TRIALS and os.path.samefile(d, skill)])
         workspace = os.path.join(home, "workspace")
         task.prepare(workspace)
         sessions = os.path.join(home, "sessions")
@@ -171,10 +174,10 @@ def run_task(task: Task, model: str, models_path: str, guidance: str = "",
 
 
 def run_suite(model: str, models_path: str, tasks: list[Task], guidance: str = "", record: str | None = None,
-              label: str = "", on_result=None, review: bool = False, lean: bool = False) -> dict:
+              label: str = "", on_result=None, review: bool = False, lean: bool = False, skill: str = "") -> dict:
     results = []
     for t in tasks:
-        r = run_task(t, model, models_path, guidance, review=review, lean=lean)
+        r = run_task(t, model, models_path, guidance, review=review, lean=lean, skill=skill)
         results.append(r)
         if on_result:
             on_result(r)

@@ -16,7 +16,9 @@ sets model, mode, role, workspace, tools and permissions. permissions: auto
 """
 from __future__ import annotations
 
+import base64
 import contextlib
+import json
 import os
 import re
 import secrets
@@ -35,7 +37,7 @@ from ..models.types import ToolCall
 from ..scheduler import DAY
 from ..sessions import Session
 from ..tools import Dispatcher, No, ToolResult
-from . import agent_editor, dashboard, studio, terminal
+from . import agent_editor, dashboard, gesture, studio, terminal
 
 APPROVAL_TIMEOUT = 300.0
 SID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
@@ -149,6 +151,7 @@ class Gateway:
         self._busy = threading.Lock()         # one turn at a time
         self.studio = studio.Studio(project.home, self._ws)
         self.terminal = terminal.Terminal(project.home)
+        self.gesture = gesture.Gesture(self)
 
     # ── models / sessions ────────────────────────────────────────────────────
     def models(self) -> list[dict]:
@@ -273,8 +276,9 @@ class Gateway:
                 f"(weights: {weights}), served {where}. If asked which model you are, answer with this.")
 
     def sessions(self) -> list[dict]:
-        rows = sorted((r for d in self._session_dirs() for r in Session.list(d)),
-                      key=lambda r: r.get("updated", 0), reverse=True)[:200]
+        limit = 200
+        rows = sorted((r for d in self._session_dirs() for r in Session.list(d, newest=limit)),
+                      key=lambda r: r.get("updated", 0), reverse=True)[:limit]
         for r in rows:
             r["live"] = r["id"] in self._live
         return rows
@@ -293,7 +297,7 @@ class Gateway:
         d = self.project.for_agent(agent).dispatcher(self._skills(agent), agent=agent, cls=GuardedDispatcher)
         d.approve = lambda call, reason: self._approve(live_ref[0], call, reason)
         d.secret_path = self.project.gateway_token_path
-        if agent is None:
+        if agent is None or agent.name == gesture.AGENT:
             d.studio = _ChatStudio(self)
         return d
 
@@ -673,6 +677,31 @@ class Gateway:
         except board.BoardError as e:
             raise GatewayError(str(e)) from None
 
+    # ── gesture controls: earbud presses ─────────────────────────────────────
+    def gesture_call(self, form: dict) -> dict:
+        try:
+            return self.gesture.call(form)
+        except ValueError as e:
+            raise GatewayError(str(e)) from None
+
+    def gesture_voice(self, key: str) -> tuple[str, str]:
+        path = self.gesture.voice.path(key)
+        if not re.fullmatch(r"[0-9a-f]{24}", key) or not os.path.isfile(path):
+            raise GatewayError("no such line", 404)
+        return path, "audio/wav"
+
+    def hear(self, audio: str) -> dict:
+        """What the owner said into the app, as text for the message box: they read it before it is sent."""
+        from .. import hear, media
+        from ..paths import find_ffmpeg
+        ffmpeg = find_ffmpeg(media.config(self.project.home))
+        if not (ffmpeg and hear.dictation()):
+            raise GatewayError("speech is not set up on this computer: see Talking to it in docs/MEDIA.md", 503)
+        try:
+            return {"text": hear.dictated(base64.b64decode(audio, validate=True), ffmpeg)}
+        except ValueError as e:                          # no base64, or no sound in it
+            raise GatewayError(str(e)) from None
+
     # ── the owner's terminal ─────────────────────────────────────────────────
     def terminal_output(self, after: int) -> dict:
         return self._terminal(self.terminal.output, after, TERMINAL_WAIT)
@@ -838,6 +867,7 @@ class Gateway:
                 media.Comfy(cfg).free()
 
     def shutdown(self) -> None:
+        self.gesture.voice.rest()
         with self._lock:
             for p in self._pending.values():
                 p.event.set()                 # approved stays False -> deny

@@ -5,7 +5,7 @@
 import{board,filmset}from"./filmset.js";
 const R=board({preserveDrawingBuffer:true});R.setSize(innerWidth,innerHeight);document.body.append(R.domElement);
 const set=filmset(R,innerWidth,innerHeight,window.FILM);
-window.shoot=(b,n)=>{const film=set(b,n);Object.assign(window,{frame:film.frame,depth:film.depth,check:film.check,clothe:film.clothe,outside(){const corner=film.outside();window.look=film.look;return corner}});film.frame(0);return film.said};
+window.shoot=(b,n)=>{const film=set(b,n);Object.assign(window,{frame:film.frame,depth:film.depth,deep:film.deep,check:film.check,clips:film.clips,clothe:film.clothe,outside(){const corner=film.outside();window.look=film.look;return corner}});film.frame(0);return film.said};
 // the finished picture of shot m thrown onto the set, then the empty set seen by the camera of shot n: the same table, walls and window from another side
 let worn=null;window.wear=async(b,m,data)=>{const i=new Image();i.src="data:image/png;base64,"+data;await i.decode();worn=set(b,m);worn.clothe(i,true)};
 window.from=(b,n)=>{const o=set(b,n);o.aim(0);const q=worn.c;q.position.copy(o.c.position);q.quaternion.copy(o.c.quaternion);q.projectionMatrix.copy(o.c.projectionMatrix);q.projectionMatrixInverse.copy(o.c.projectionMatrixInverse);

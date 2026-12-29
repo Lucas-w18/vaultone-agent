@@ -36,7 +36,7 @@ def run(home: str, models_path: str, http: httpx.Client | None = None) -> list[C
     load_keys(home)
     h = http or httpx.Client(timeout=TIMEOUT)
     checks: list[tuple[str, Callable[[], list[Check]]]] = [
-        ("python", _python), ("home", lambda: _home(home)), ("models", lambda: _models(models_path, h)),
+        ("python", _python), ("home", lambda: _home(home)), ("notes", lambda: _notes(home)), ("models", lambda: _models(models_path, h)),
         ("permissions", lambda: _rules(home)), ("agents", lambda: _agents(home)), ("mcp.json", lambda: _mcp(home)),
         ("media", lambda: _media(home)), ("GPU", _gpu), ("gateway", lambda: _gateway(h)), ("disk", lambda: _disk(home))]
     out: list[Check] = []
@@ -61,6 +61,13 @@ def _home(home: str) -> list[Check]:
         return [Check("home", FAIL, f"{home} does not exist", "run `vaultone init`")]
     return [Check("home", WARN if missing else OK, home + (f" (missing {', '.join(missing)})" if missing else ""),
                   "run `vaultone init`: it adds missing files and never overwrites" if missing else "")]
+
+
+def _notes(home: str) -> list[Check]:
+    from . import notes
+    bad = notes.faults(home)
+    return [Check("notes", WARN if bad else OK, "; ".join(bad[:4]) or f"{len(notes.topics(home))} notes, every link leads somewhere",
+                  f"edit them in {os.path.join(home, notes.DIR)}" if bad else "")]
 
 
 def _models(models_path: str, http: httpx.Client) -> list[Check]:

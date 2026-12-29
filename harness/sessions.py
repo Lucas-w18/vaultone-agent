@@ -25,6 +25,7 @@ from .tools import WANTS, Dispatcher
 
 COMPACT_AT = 0.75          # fraction of context_length
 KEEP_TAIL = 8              # recent messages kept verbatim
+HANDOFF_MAX = 100_000        # a log nobody can open is no log: at 287 KB it was older than anything in it that mattered
 CHARS_PER_TOKEN = 4
 IMAGE_TOKENS = 1200          # a ~1280 px picture, as a vision model sees it
 
@@ -167,13 +168,17 @@ class Session:
         return None
 
     @staticmethod
-    def list(sessions_dir: str) -> list[dict]:
+    def list(sessions_dir: str, *, newest: int | None = None) -> list[dict]:
         if not os.path.isdir(sessions_dir):
             return []
         out = []
-        for name in sorted(os.listdir(sessions_dir), reverse=True):
-            if not name.endswith(".jsonl"):
-                continue
+        with os.scandir(sessions_dir) as entries:
+            files = [(e.name, int(e.stat().st_mtime)) for e in entries if e.name.endswith(".jsonl")]
+        # The phone sorts by whole seconds, keeping reverse filename order on ties.
+        files.sort(reverse=True)
+        if newest is not None:
+            files.sort(key=lambda f: f[1], reverse=True)
+        for name, updated in files[:newest]:
             first_user, model, mode, n = "", "", "agent", 0
             with open(os.path.join(sessions_dir, name), encoding="utf-8") as f:
                 for line in f:
@@ -189,7 +194,7 @@ class Session:
                         if not first_user and ev["message"].get("role") == "user":
                             first_user = ev["message"].get("content", "")[:80]
             out.append({"id": name[:-6], "model": model, "mode": mode, "messages": n, "first": first_user,
-                        "updated": int(os.path.getmtime(os.path.join(sessions_dir, name)))})
+                        "updated": updated})
         return out
 
     def set_model(self, model: str) -> None:
@@ -233,7 +238,7 @@ class Session:
             saved = len(self.messages)
 
         def on(kind: str, data: dict) -> None:
-            if kind == "thinking":               # a step is complete here: a crash loses one step, not the turn
+            if kind in ("thinking", "assistant"):    # before a call runs, not only after: whoever goes on must know that it may have been sent
                 save()
             if on_event:
                 on_event(kind, data)
@@ -275,6 +280,10 @@ class Session:
     def append_handoff(self, path: str, task: str, res: RunResult, calls: list[dict]) -> None:
         """Append-only. The harness writes it; the model cannot (it is outside
         the workspace, so the gate's built-in rule blocks model writes)."""
+        if os.path.isfile(path) and os.path.getsize(path) > HANDOFF_MAX:      # whole and unchanged, beside the new one; search_sessions finds what was said
+            old = os.path.join(os.path.dirname(path), "history", f"HANDOFF-{now()[:19].replace(':', '')}.md")
+            os.makedirs(os.path.dirname(old), exist_ok=True)
+            os.replace(path, old)
         new = not os.path.isfile(path) or os.path.getsize(path) == 0
         header_needed = self.turns == 1
         lines = []

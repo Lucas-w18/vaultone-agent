@@ -107,7 +107,8 @@ def server(project):
     (srv,) = build_servers(gw, auth, ["127.0.0.1"], 0, stopping)
     port = srv.server_address[1]
     auth.set_hosts(allowed_hosts(["127.0.0.1"], port))
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    # shutdown() waits for the next poll, otherwise half a second per test.
+    threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": .01}, daemon=True).start()
 
     class S:
         pass
@@ -142,6 +143,18 @@ def server(project):
     gw.shutdown()
     srv.shutdown()
     srv.server_close()
+
+
+def test_fixture_serves_requests_and_stops_promptly(request, monkeypatch):
+    from harness.gateway.server import _Server
+    serve, polls = _Server.serve_forever, []
+
+    def record(srv, poll_interval=.5):
+        polls.append(poll_interval)
+        serve(srv, poll_interval)
+    monkeypatch.setattr(_Server, "serve_forever", record)
+    assert request.getfixturevalue("server").authed("GET", "/api/state").status == 200
+    assert len(polls) == 1 and 0 < polls[0] <= .05
 
 
 def test_unauthenticated_requests_are_rejected(server):

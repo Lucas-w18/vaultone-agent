@@ -33,6 +33,7 @@ def test_request_checks_precede_dispatch(server):
         assert server.authed("POST", path, []).status == 400
     assert server.authed("POST", "/missing", {}).status == 404
     assert server.req("POST", "/login", {"pad": "x" * MAX_BODY}).status == 413
+    assert server.req("POST", "/api/studio/reel", {"pad": "x" * MAX_BODY}, {"Origin": server.origin}).status == 413      # no room for a stranger's video
     assert server.authed("POST", "/logout").status == 200
     assert server.req("GET", "/login").status == 401
     assert server.req("POST", "/login/", {}, {"Origin": server.origin}).status == 401
@@ -113,3 +114,24 @@ def test_media_paths_ranges_and_head(server, monkeypatch, tmp_path):
     r = server.req("HEAD", play)
     assert r.status == 200 and r.getheader("Content-Security-Policy") == GAME_CSP
     media.assert_called_with("g", "dir/clip.mp4")
+
+
+def test_what_the_owner_says_comes_back_as_text_and_is_not_sent(server, monkeypatch):
+    import base64
+
+    from harness import hear, paths
+    heard = []
+    monkeypatch.setattr(paths, "find_ffmpeg", lambda cfg=None: "ffmpeg")
+    monkeypatch.setattr(hear, "dictation", lambda: "a folder")
+    monkeypatch.setattr(hear, "dictated", lambda data, ffmpeg: heard.append(data) or "Post three a day.")
+    recording = bytes(200_000)                                                                         # longer than a text message may be
+    r = server.authed("POST", "/api/hear", {"audio": base64.b64encode(recording).decode()})
+    assert r.status == 200 and json.loads(r.body) == {"text": "Post three a day."} and heard == [recording]
+    assert server.authed("POST", "/api/hear", {"audio": "not base64!"}).status == 400
+    monkeypatch.setattr(hear, "dictation", lambda: "")
+    assert server.authed("POST", "/api/hear", {"audio": "AAAA"}).status == 503
+
+
+def test_the_app_answers_to_its_own_name_over_https_and_to_no_other():
+    from harness.gateway.security import allowed_hosts
+    assert allowed_hosts(["127.0.0.1"], 8765, ["PC.example"]) == {"127.0.0.1:8765", "localhost:8765", "pc.example:8765", "pc.example"}

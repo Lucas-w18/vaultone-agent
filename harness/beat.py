@@ -13,6 +13,27 @@ def said(text: str, default: int = 90) -> int:
     return max(50, min(int(m[1]), 190)) if m else default
 
 
+KEYS = {f"{k} {q}" for k in ("C", "C#", "Db", "D", "D#", "Eb", "E", "F", "F#", "Gb", "G", "G#", "Ab", "A", "A#", "Bb", "B") for q in ("major", "minor")}
+
+
+def sheet(text: str) -> tuple[str, dict]:
+    """The words about sound, and apart from them the tempo, key and meter they named: {"bpm", "keyscale", "timesignature"}, only what was said.
+    ACE-Step wants these in their own fields and not in the words. Until 12-29 a film that asked for A minor in 3/4 was told C major in 4/4 as well."""
+    words, found = str(text or ""), {}
+    if m := re.search(r"(?:\b(?:at|around|about)\s+)*\b\d{2,3}\s*(?:bpm|beats)\b(?:\s+(?:a|per)\s+minute)?", words, re.I):
+        found["bpm"], words = said(m[0]), words.replace(m[0], "", 1)
+    if m := re.search(r"(?:\bin\s+)?\b([A-G])\s?(#|b|[- ]?sharp|[- ]?flat)?\s+(major|minor)\b", words):       # a capital only: "in a minor key" names none
+        half = {"sharp": "#", "flat": "b"}.get((m[2] or "").strip(" -"), m[2] or "")
+        if (key := f"{m[1]}{half} {m[3]}") in KEYS:
+            found["keyscale"], words = key, words.replace(m[0], "", 1)
+    if m := re.search(r"(?:\bin\s+)?(?<!\d)([234]/4|6/8)(?!\d)(?:\s+time\b)?", words):
+        found["timesignature"], words = m[1][0], words.replace(m[0], "", 1)
+    if not found:
+        return words, found
+    words = re.sub(r"\s*,(?:\s*,)+", ",", re.sub(r"\s+", " ", words)).strip(" ,")
+    return re.sub(r"\s+,", ",", words) or str(text), found
+
+
 def listen(ffmpeg: str, path: str, near: float) -> tuple[float, float]:
     """(beats a minute, second of the first beat). `near` is the tempo that was asked for: half and double of a tempo look alike to a
     machine, so it only looks around it."""

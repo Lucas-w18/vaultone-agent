@@ -8,11 +8,11 @@ Every read returns the page text plus a numbered list of the things you can
 click or type into; `ref` is that number.
 
 Safety, same as web_fetch:
-- only the public web: every request the page makes, WebSockets included (not
-  just the first URL), goes through web.check_url, so a page cannot reach your
-  PC, router or tailnet. Chromium looks names up itself, so a site that changes
-  its DNS answer between the check and the load (DNS rebinding) is the gap
-  left; web_fetch closes it, the browser cannot;
+- only the public web: Chromium has one way out, the Door below, which looks a
+  name up, checks the address and connects to exactly that address. Pages,
+  pictures, redirects and WebSockets all pass it, so a page cannot reach your
+  PC, router or tailnet. (Checking each request inside Playwright missed
+  redirects: a public page that answered 302 opened one at home, 12-27);
 - a fresh profile per session: no cookies, logins or history of yours;
 - no downloads; page text is marked UNTRUSTED.
 
@@ -26,9 +26,12 @@ action is queued to it. The browser closes itself after IDLE seconds unused.
 from __future__ import annotations
 
 import contextlib
+import select
+import socket
+import socketserver
+import struct
 import threading
 import time
-import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 
 from . import web
@@ -75,13 +78,58 @@ def available() -> bool:
         return False
 
 
+class _Door(socketserver.BaseRequestHandler):
+    """One connection of the browser: SOCKS5, connect only, names looked up and checked here."""
+
+    def _read(self, n: int) -> bytes:
+        got = b""
+        while len(got) < n:
+            more = self.request.recv(n - len(got))
+            if not more:
+                raise ConnectionError("the browser hung up")
+            got += more
+        return got
+
+    def handle(self):
+        with contextlib.suppress(OSError):
+            self.request.settimeout(30)
+            self._read(self._read(2)[1])
+            self.request.sendall(b"\x05\x00")
+            _, command, _, kind = self._read(4)
+            host = (self._read(self._read(1)[0]).decode("ascii", "replace") if kind == 3
+                    else socket.inet_ntop(socket.AF_INET6 if kind == 4 else socket.AF_INET, self._read(16 if kind == 4 else 4)))
+            port = struct.unpack("!H", self._read(2))[0]
+            try:
+                if command != 1:
+                    raise web.WebRefused("only connections out")
+                out = socket.create_connection((self.server.check(f"http://{f'[{host}]' if ':' in host else host}:{port}/"), port), timeout=15)
+            except (web.WebRefused, OSError, ValueError):
+                self.request.sendall(b"\x05\x02\x00\x01" + bytes(6))
+                return
+            with out:
+                self.request.sendall(b"\x05\x00\x00\x01" + bytes(6))
+                ends = {self.request: out, out: self.request}
+                for s in ends:
+                    s.settimeout(60)
+                while True:
+                    for s in select.select(list(ends), [], [], IDLE)[0] or [None]:
+                        data = s.recv(65536) if s else b""
+                        if not data:
+                            return
+                        ends[s].sendall(data)
+
+
+class _Doors(socketserver.ThreadingTCPServer):
+    daemon_threads = True
+
+
 class Browser:
     def __init__(self, idle: float = IDLE, headless: bool = True, check=None):
         self.idle, self.headless = idle, headless
-        self._check = check or web.check_url         # tests pass a looser one for a local page
+        self._check = check or web.address           # the address to connect to, or WebRefused; tests pass a looser one for a local page
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="browser")
         self._pw = self._browser = self._page = None
-        self._hosts: dict[str, bool] = {}
+        self._door = None
         self._last = time.monotonic()
         self._timer: threading.Timer | None = None
 
@@ -126,42 +174,16 @@ class Browser:
             return self._page
         from playwright.sync_api import sync_playwright
         self._pw = sync_playwright().start()
-        self._browser = self._pw.chromium.launch(headless=self.headless)
+        self._door = _Doors(("127.0.0.1", 0), _Door)
+        self._door.check = self._check
+        threading.Thread(target=self._door.serve_forever, daemon=True, name="browser-door").start()
+        self._browser = self._pw.chromium.launch(      # "<-loopback>": Chromium goes around a proxy for this PC; WebRTC goes around it with UDP
+            headless=self.headless, proxy={"server": f"socks5://127.0.0.1:{self._door.server_address[1]}", "bypass": "<-loopback>"},
+            args=["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"])
         ctx = self._browser.new_context(accept_downloads=False, service_workers="block",
                                         viewport={"width": 1280, "height": 900})
-        ctx.route("**/*", self._route)
-        ctx.route_web_socket("**/*", self._route_ws)  # route() does not see WebSockets
         self._page = ctx.new_page()
         return self._page
-
-    def _allowed(self, url: str) -> bool:
-        u = urllib.parse.urlsplit(url)
-        if u.scheme in ("data", "blob", "about"):
-            return True
-        if u.scheme not in ("http", "https") or not u.hostname:
-            return False
-        host = u.hostname.lower()
-        if host not in self._hosts:
-            try:
-                self._check(url)
-                self._hosts[host] = True
-            except web.WebRefused:
-                self._hosts[host] = False
-        return self._hosts[host]
-
-    def _route(self, route):
-        if self._allowed(route.request.url):
-            route.continue_()
-        else:
-            route.abort("blockedbyclient")
-
-    def _route_ws(self, ws):
-        u = urllib.parse.urlsplit(ws.url)
-        if u.scheme in ("ws", "wss") and self._allowed(u._replace(scheme="https" if u.scheme == "wss" else "http")
-                                                         .geturl()):
-            ws.connect_to_server()
-        else:
-            ws.close(code=1008, reason="blocked: only the public web")
 
     def _browse(self, url):
         page = self._ensure()
@@ -222,4 +244,7 @@ class Browser:
                     getattr(obj, how)()
             except Exception:
                 pass
-        self._pw = self._browser = self._page = None
+        if self._door is not None:
+            self._door.shutdown()
+            self._door.server_close()
+        self._pw = self._browser = self._page = self._door = None

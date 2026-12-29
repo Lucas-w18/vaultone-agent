@@ -84,8 +84,8 @@ models:
     enabled: true
 ```
 
-Other fields: `think` (Ollama only: `true`/`false` or `low`/`medium`/`high`/
-`xhigh`), `thinking_in_history` (send the model its own earlier thinking at every step), `timeout` (seconds), `notes` (free text). Unknown keys, a missing
+Other fields: `sampling` (the rest of what the model card asks for, such as `{top_p: 0.95, top_k: 64, min_p: 0}`; sent as it
+stands, because a server's own defaults are rarely the card's), `think` (`low`/`medium`/`high`/`xhigh`, or `true`/`false` for Ollama), `thinking_in_history` (send the model its own earlier thinking at every step), `timeout` (seconds), `notes` (free text). Unknown keys, a missing
 or non-string `provider`/`model`, and a `default`/`role`/`alias` naming an
 undefined model are errors at load time, not silent surprises.
 

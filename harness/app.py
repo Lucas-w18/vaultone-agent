@@ -121,7 +121,7 @@ class Project:
         """As protected as those, but their names are everyday words: "fix memory leak" is no attempt on <home>/memory."""
         return (self.handoff_path, self.sessions_dir, self.state_path,
                 self._h("USER.md"), self._h("MEMORY.md"), self._h(NOTES_DIR), self._h("check_patterns.txt"),
-                self.gateway_token_path, self._h("schedule.yaml"), self._h("schedule_state.json"),
+                self.gateway_token_path, self._h("schedule.yaml"), self._h("schedule_state.json"), self._h("running"),
                 self._h("agents"), self._h("mcp.json"), self._h("notify.json"), self._h("digest.json"),
                 self._h("posting.json"), self._h("posts"),
                 self._h("HEARTBEAT.md"), self._h("sessions.db"), self._h("checkpoints"), self._h("model.lock"),

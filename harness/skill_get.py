@@ -104,8 +104,11 @@ def add(spec: str, only: list[str] | None = None, everything: bool = False, say=
 
 
 def show(skills, say=print) -> int:
+    from .evals.trial import proof
     for s in sorted(skills.skills.values(), key=lambda s: (not s.trusted, s.name)):
         say(f"{s.name:28} {'yours or built in' if s.trusted else 'downloaded'}  {' '.join(s.description.split())[:90]}")
+        if tried := proof(s.path):
+            say(f"{'':28} {'tried: ' if s.trusted else 'its author says: '}{tried}")
     for w in skills.warnings:
         say("! " + w)
     say("\nGet more: vaultone skills add owner/repo   (any repository with SKILL.md folders, e.g. anthropics/skills)")

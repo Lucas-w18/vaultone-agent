@@ -1,0 +1,143 @@
+<!doctype html><meta charset="utf-8"><title>The bear the President wouldn't shoot</title>
+<style>
+@font-face{font-family:News;src:url(newsreader.woff2);font-weight:200 800}
+*{margin:0;box-sizing:border-box}body{background:#0d0a0a;width:1080px;height:1920px;overflow:hidden;position:relative;font-family:News,Georgia,serif;color:#fff4dc}
+canvas{position:absolute;inset:0}
+.ink{text-shadow:0 0 3px #1d1410,3px 3px 0 #1d1410,-3px 3px 0 #1d1410,3px -3px 0 #1d1410,-3px -3px 0 #1d1410,0 5px 16px rgba(0,0,0,.65)}
+#title{position:absolute;left:90px;right:90px;top:270px;text-align:center;font-weight:600;font-size:104px;line-height:1.02}
+#title i{display:block;font-weight:500;font-size:46px;margin-top:26px}
+</style>
+<canvas id="c" width="1080" height="1920"></canvas>
+<div id="title" class="ink">The bear the President wouldn't shoot<i>Mississippi, 1902. A true story.</i></div>
+<script src="film-dolls.figures.js"></script><script src="film-dolls.data.js"></script>
+<script>
+const W = 1080, H = 1920, D = window.FILM, L = [], CAPS = [], cv = document.getElementById("c"), G = cv.getContext("2d");
+
+// every line of the voice has a breath before and after it; the cuts and the captions follow from that
+D.seconds = D.lines.reduce((t, l) => {
+  const long = l.voice[1] - l.voice[0], at = t + l.before, parts = []; let cur = "";
+  l.say.split(" ").forEach((w, i, all) => { cur += (cur && " ") + w; if (cur.length >= 24 || /[.?]$/.test(w) || (/,$/.test(w) && cur.length >= 9) || i === all.length - 1) { parts.push(cur); cur = ""; } });
+  if (parts.length > 1 && parts.at(-1).length < 9 && !/[.?]$/.test(parts.at(-2))) parts.push(parts.splice(-2).join(" "));
+  const n = parts.join("").length; let c = at; parts.forEach((w, i) => { const d = long * w.length / n; CAPS.push({ a: c, b: c + d + (i === parts.length - 1 ? .35 : 0), w }); c += d; });
+  L.push({ cut: t, at }); return at + long + l.after;
+}, 0);
+window.SIZE = [W, H]; window.DURATION = D.seconds; window.SHUTTER = .3;
+window.SOUNDS = [["whoosh", L[2].at, .35], ["hit", L[5].at + .1, .5], ["tick", L[8].at, .3], ["hit", L[13].at, .35]];
+const cam = (g, x, y, z, f, r = 0) => { g.save(); g.translate(W / 2, H / 2); g.scale(z, z); g.rotate(r); g.translate(-x, -y); f(g); g.restore(); };
+const MOSS = "#7d8a5a", WOOD = "#5b4636", FAR = "#8b7f66";
+const TR = { coat: "#8c6b3f", trousers: "#6b5534", skin: "#f0bd98", hair: "#6b4526", moustache: "#6b4526", glasses: true, hat: "wide", hatColor: "#a5834f", scarf: "#b23a2c" };
+const HOLT = { coat: "#4d5a66", trousers: "#3b3432", skin: "#7a4d33", hair: "#2a211f", moustache: "#2a211f", hat: "wide", hatColor: "#5d4a38" };
+const MEN = [HOLT, { coat: "#6d3b32", hair: "#3a2a20", beard: "#3a2a20", hat: "wide", hatColor: "#54483c" }, { coat: "#5b6644", hair: "#e8e2d4", moustache: "#e8e2d4", hat: "cap", hatColor: "#4c4a44" }, { coat: "#3f4c5e", hair: "#a5622d", beard: "#a5622d", hat: "wide", hatColor: "#7a6446" }, { coat: "#7a6a4a", hair: "#2c211c", hat: "cap", hatColor: "#6b3a30" }];
+const rifle = (g, x, y, r, s = 1) => at(g, x, y, q => { shape(q, "#7a4a28", poly(-90, -8, -20, -12, -20, 10, -88, 26), 6); shape(q, "#4a4a52", round(-24, -9, 200, 13, 4), 6); shape(q, "#7a4a28", round(-20, 0, 96, 13, 5), 5); }, s, r);
+function swamp(g, seed, t, { near = true, dusk = 0 } = {}) {
+  sky(g, W, H, dusk ? [[0, "#2c2a4a"], [.45, "#a3524a"], [.62, "#e8a05c"], [1, "#5b3a3a"]] : [[0, "#7fa6a0"], [.4, "#d9d3a4"], [.6, "#f0d9a0"], [1, "#a0885c"]]);
+  glow(g, 760, 520, 760, dusk ? "rgba(255,170,90,.55)" : "rgba(255,240,180,.65)");
+  for (let i = 0; i < 12; i++) at(g, i * 230 - 700, 1050, q => tree(q, seed + i, 50, 1300, dusk ? "#6d4850" : "#a9a37c", 0), 1);
+  ground(g, W, 1040, dusk ? "#6b4444" : "#a39a68", seed, 0);
+  for (let i = 0; i < 8; i++) at(g, i * 360 - 800, 1130, q => tree(q, seed + 40 + i, 86, 1500, dusk ? "#4b343c" : FAR, 5, dusk ? "#5c4a48" : "#98a06e"), 1);
+}
+const S = [
+  // 1 boots, up his back, and there is the bear
+  (g, k, s, t) => { const u = ease(part(s, .2, 2.6)); cam(g, lerp(190, 560, u), lerp(1640, 900, u), lerp(1.75, 1, u), q => {
+      swamp(q, 3, t); ground(q, W, 1190, "#8d8250", 8);
+      at(q, 800, 1290, z => { tree(z, 77, 130, 1500, WOOD, 8, MOSS); at(z, -10, 30, y => bearSit(y, { rope: true, breath: t * 3, sad: true, look: -.8, up: -.2 }), 1.12); });
+      rays(q, 900, -100, t); ground(q, W, 1700, "#5f5a34", 21); grass(q, -500, 1500, 1690, 5, "#7e7a3e", 90, t);
+      at(q, 250, 1850, z => person(z, { ...TR, face: 2, arm: .4 }), 2); rifle(q, 392, 1610, 1.42, 1.6); grass(q, -400, 1400, 1870, 9, "#6d6a34", 60, t, 80); }); },
+  // 2 the camp: they laugh, he sits it out
+  (g, k, s, t) => { cam(g, lerp(330, 760, ease(part(k, .3, .92))), 960, lerp(1.02, 1.2, ease(part(k, .45, 1))), q => {
+      swamp(q, 12, t, { dusk: 1 }); ground(q, W, 1240, "#4a3332", 4); const f = .8 + .2 * Math.sin(t * 11) * Math.sin(t * 7);
+      glow(q, 240, 1290, 720 * f, "rgba(255,140,50,.75)");
+      MEN.slice(1).forEach((m, i) => at(q, [-70, 90, 410, 560][i], 1330 + (i % 2) * 40, z => person(z, { ...m, face: i < 2 ? 1 : -1, smile: 1, open: Math.sin(t * 2 + i) > .93 ? 0 : 1, arm: 1 + Math.sin(t * 5 + i * 2), tilt: Math.sin(t * 4 + i) * .05 }), 1.05));
+      for (let i = 0; i < 3; i++) limb(q, 170 + i * 40, 1440 - i % 2 * 14, 330 - i * 40, 1420 + i * 8, 26, "#5b3a26", 7);
+      for (const [c, w, h] of [["#e2571e", 66, 210], ["#f7a12a", 44, 150], ["#ffe07a", 22, 90]]) shape(q, c, z => { const b = Math.sin(t * 9 + w) * 16; z.moveTo(250 - w, 1420); z.quadraticCurveTo(250 - w * 1.2 + b, 1420 - h * .5, 250 + b * 1.4, 1420 - h * f); z.quadraticCurveTo(250 + w * 1.3 + b, 1420 - h * .4, 250 + w, 1420); z.closePath(); }, c === "#e2571e" ? 7 : 0);
+      limb(q, 850, 1430, 1130, 1424, 60, "#5b3a26", 8); at(q, 990, 1500, z => person(z, { ...TR, face: 0, brow: -1, up: .8, tilt: .06, open: .75 }), 1.12); rifle(q, 1090, 1390, -1.35, 1.1);
+      dust(q, W * 1.4, H, t, 4, 40, "255,170,80", 90); }); },
+  // 3 the chase, then the rope
+  (g, k, s, t) => { const b = D.split3; if (s < b) { const x = s * 900; sky(g, W, H, [[0, "#6f9a94"], [.5, "#e6d49a"], [1, "#8d7f4e"]]); rays(g, 900, -100, t, .16);
+        for (const [n, v, w, h, c, y, ln] of [[1, .25, 60, 1500, "#a59f74", 1180, 0], [2, .55, 100, 1700, "#7a6e54", 1260, 5]]) { if (n === 2) ground(g, W, 1200, "#8d8250", 6); for (let i = 0; i < 8; i++) { const p = 330 * n; at(g, ((i * p - x * v) % (8 * p) + 8 * p) % (8 * p) - 300, y, q => tree(q, n * 20 + i, w, h, c, ln, n > 1 ? MOSS : "")); } }
+        const go = lerp(260, 640, ease(part(s, 0, b))); at(g, go, 1420 - Math.abs(Math.sin(s * 9)) * 26, q => bearRun(q, s * 18), 1.45);
+        for (let i = 0; i < 4; i++) at(g, go - 420 - i * 170 + Math.sin(s * 3 + i) * 30, 1500 + i % 2 * 70, q => dog(q, s * 21 + i * 2, ["#c9a070", "#8a6a50", "#e0cda0", "#6a5144"][i]), 1.35);
+        for (let i = 0; i < 4; i++) { const p = 900; at(g, ((i * p - x * 1.5) % (4 * p) + 4 * p) % (4 * p) - 500, 2000, q => tree(q, 90 + i, 170, 2300, "#2c2224", 0)); }
+      } else { const u = s - b, z = 1.5 - .14 * soft(u / .5), sh = Math.exp(-u * 7) * 22; cam(g, 560 + Math.sin(u * 60) * sh, 960, z, q => { swamp(q, 31, t); ground(q, W, 1240, "#8d8250", 8);
+          at(q, 560, 1300, v => { tree(v, 77, 170, 1700, WOOD, 9, MOSS); at(v, 0, 40, y => bearSit(y, { rope: true, breath: t * 5, look: -.6, up: .1 }), 1.35); });
+          at(q, 190, 1420, v => person(v, { ...HOLT, face: 1, look: .6, brow: .4, tilt: -.03, armFront: w => { limb(w, 48, -232, 150, -216, 24, HOLT.coat); shape(w, HOLT.skin, oval(154, -214, 15, 15), 6); limb(w, 160, -214, 300, -240, 9, "#cfa564", 5, 0); } }), 1.42);
+          at(q, 960, 1440, v => dog(v, 0, "#c9a070"), 1.2, 0, -1); at(q, 60, 1500, v => dog(v, 0, "#8a6a50"), 1.2); grass(q, -300, 1400, 1450, 4, "#6d6a34", 60, t, 70); }); } },
+  // 4 out of the bear's own eyes: they make room for him
+  (g, k, s, t) => { const u = ease(part(s, .5, 2.4)); cam(g, 540 + Math.sin(t * 1.4) * 14, 940 + Math.sin(t * 2.8) * 10, 1.04 + k * .1, q => { swamp(q, 51, t); ground(q, W, 1240, "#8d8250", 5);
+      MEN.forEach((m, i) => { const x = [70, 260, 820, 1000, 640][i], side = x < 540 ? -1 : 1; at(q, x + side * u * (i === 4 ? 150 : 70), 1420 + (i % 2) * 60, z => person(z, { ...m, face: -side * .5, look: -side, brow: .6, smile: 0 }), 1.5 + (i % 2) * .15); });
+      at(q, 540, lerp(1400, 1760, u), z => person(z, { ...TR, face: 0, brow: .3, step: u < 1 ? s * 7 : 0, armFront: w => { rifle(w, 6, -168, -.28, .95); for (const h of [[-48, -232, -28, -166], [48, -232, 62, -180]]) { limb(w, ...h, 24, TR.coat); shape(w, TR.skin, oval(h[2], h[3], 14, 14), 6); } } }), lerp(1.3, 2.35, u)); });
+    const o = Math.min(soft(s / .5), 1 - .96 * Math.exp(-Math.pow((s - D.blink4) * 9, 2))); g.save(); g.filter = "blur(26px)"; g.fillStyle = "#0a0506"; g.beginPath(); g.rect(-200, -200, W + 400, H + 400); g.ellipse(W / 2, H / 2, 730, Math.max(2, 1130 * o), 0, 0, TAU, true); g.fill("evenodd"); g.restore(); },
+  // 5 into his glasses, and the bear in them
+  (g, k, s, t) => { const z = lerp(1, 3.1, ease(k)); cam(g, lerp(540, 356, ease(k)), lerp(960, 868, ease(k)), z, q => { swamp(q, 51, t); at(q, 540, 900, v => { v.save(); v.scale(6.4, 6.4); at(v, 0, 318, w => { w.save(); person(w, { ...TR, face: 0, brow: -.3, open: 1 }); w.restore(); }); v.restore(); });
+      for (const x of [380, 700]) { q.save(); q.beginPath(); q.arc(x, 887, 128, 0, TAU); q.clip(); q.fillStyle = "#e9d7a0"; q.fillRect(x - 140, 740, 280, 300); q.fillStyle = "#8d8250"; q.fillRect(x - 140, 930, 280, 120); at(q, x + 8, 960, v => { tree(v, 77, 60, 500, WOOD, 3); at(v, 0, 10, y => bearSit(y, { rope: true, sad: true, breath: t * 3 }), .4); }); q.fillStyle = "rgba(255,255,255,.22)"; q.beginPath(); q.moveTo(x - 90, 760); q.lineTo(x - 30, 760); q.lineTo(x - 110, 1010); q.lineTo(x - 150, 960); q.fill(); q.restore(); shape(q, null, oval(x, 887, 130, 130), 22, "#3a2a20"); } }); },
+  // 6 no
+  (g, k, s, t) => { const u = ease(part(s, .15, 1)); cam(g, 540, 900, 1.12 + k * .08, q => { swamp(q, 61, t); ground(q, W, 1300, "#8d8250", 8); rays(q, 960, -80, t, .2);
+      at(q, 400, 1650, v => person(v, { ...TR, face: .8, look: .3, open: 1 - .7 * part(s, .3, .7), brow: -.6, tilt: Math.sin(s * 8) * .07 * (1 - part(s, 1, 1.6)), armFront: w => { const r = lerp(-.1, 1.25, u); rifle(w, 62, lerp(-190, -120, u), r, 1); limb(w, 48, -232, 78, lerp(-184, -118, u), 24, TR.coat); shape(w, TR.skin, oval(80, lerp(-182, -114, u), 14, 14), 6); } }), 2.5);
+      at(q, 900, 1500, v => { tree(v, 77, 120, 1500, WOOD, 8, MOSS); at(v, -10, 30, y => bearSit(y, { rope: true, breath: t * 2, look: -.9, up: -.5, open: 1 }), 1); }); }); },
+  // 7 the empty tree
+  (g, k, s, t) => { cam(g, 540, lerp(1060, 620, ease(part(k, .35, 1))), 1.05, q => { sky(q, W, H, [[0, "#0c1230"], [.5, "#243262"], [1, "#1a2238"]]); const r = rnd(9); for (let i = 0; i < 130; i++) { q.fillStyle = `rgba(255,245,215,${.3 + .5 * r() * (1 + Math.sin(t * 2 + i)) / 2})`; q.beginPath(); q.arc(r() * 1700 - 300, r() * 1300 - 500, 1 + r() * 3.4, 0, TAU); q.fill(); }
+      glow(q, 800, 180, 520, "rgba(190,205,255,.5)"); shape(q, "#f3efd8", oval(800, 180, 74, 74), 0);
+      for (let i = 0; i < 8; i++) at(q, i * 260 - 500, 1240, v => tree(v, 130 + i, 80, 1000, "#1d2745", 0)); ground(q, W, 1230, "#1b2338", 8, 0);
+      at(q, 560, 1420, v => { tree(v, 77, 170, 1900, "#31334d", 8, "#3a4a5a"); for (const y of [-330, -300]) limb(v, -78, y, 80, y + 8, 11, "#a98a5a", 5); limb(v, 76, -300, 130, -20, 10, "#a98a5a", 5, 50); limb(v, 130, -16, 250, 10, 10, "#a98a5a", 5, 0); });
+      grass(q, -300, 1400, 1450, 4, "#2b3a4e", 90, t, 70); for (let i = 0; i < 7; i++) { const p = (s * .13 + i * .17) % 1; at(q, 200 + i * 120 + Math.sin(s * 1.6 + i) * 60, lerp(300, 1480, p), v => shape(v, "#9a5a34", oval(0, 0, 20, 9), 4), 1, Math.sin(s * 2 + i)); } }); },
+  // 8 the pen
+  (g, k, s, t) => { g.fillStyle = "#efe3c6"; g.fillRect(0, 0, W, H); const r = rnd(5); for (let i = 0; i < 900; i++) { g.fillStyle = `rgba(110,80,40,${r() * .09})`; g.fillRect(r() * W, r() * H, 2 + r() * 5, 2 + r() * 3); }
+      cam(g, lerp(560, 540, k), lerp(1010, 960, k), lerp(1.3, 1.04, ease(k)), q => { for (const x of [-150, 1010]) for (let i = 0; i < 40; i++) { q.fillStyle = "rgba(60,45,35,.45)"; q.fillRect(x, 60 + i * 46, i % 7 === 6 ? 130 : 220, 9); } shape(q, null, round(110, 380, 860, 1000, 4), 7, "#3a2c24");
+        const u = ease(part(s, .1, D.drawn8)), row = 640 + u * 640, wob = Math.sin(s * 23) * lerp(230, 330, u);
+        q.save(); q.beginPath(); q.moveTo(100, 300); q.lineTo(980, 300); q.lineTo(980, row - 40); q.lineTo(540 + wob, row + 50); q.lineTo(100, row - 30); q.clip(); at(q, 560, 1290, v => teddy(v, { fur: "#efe3c6", light: "#efe3c6", tilt: -.1, line: 9 }), 1.55); q.restore();
+        q.save(); q.beginPath(); q.rect(110, 380, 860, Math.max(0, row - 420)); q.clip(); for (let i = 0; i < 60; i++) { const x = 130 + i * 15; if (x > 330 && x < 790) continue; shape(q, null, v => { v.moveTo(x, 1300); v.lineTo(x + 26, 1300 - 90 - (i * 37 % 60)); }, 3, "#5a483c"); } limb(q, 250, 1310, 220, 520, 4, "#efe3c6", 6, 30); limb(q, 330, 1310, 300, 500, 4, "#efe3c6", 6, 20); q.restore();
+        at(q, 540 + wob, row + 30, v => { shape(v, "#2b2b33", poly(0, 0, 26, -84, 66, -70), 6); shape(v, "#7a3b2a", poly(24, -80, 230, -620, 290, -598, 68, -66), 8); }, 1, 0); }); },
+  // 9 the candy shop at night, two people and a needle
+  (g, k, s, t) => { cam(g, lerp(500, 560, k), lerp(940, 1060, ease(k)), lerp(1.02, 1.32, ease(k)), q => { sky(q, W, H, [[0, "#3b2430"], [.6, "#6d3e34"], [1, "#4a2c28"]]);
+      for (let y = 0; y < 3; y++) { shape(q, "#5a3626", round(-60, 420 + y * 230, 1200, 26, 4), 6); for (let i = 0; i < 8; i++) { const c = ["#c9403a", "#e0a63a", "#5f9a78", "#d9809a"][(i + y * 3) % 4]; shape(q, "rgba(240,230,210,.25)", round(-10 + i * 140, 270 + y * 230, 92, 148, 14), 6); q.save(); q.beginPath(); q.roundRect(-10 + i * 140, 270 + y * 230, 92, 148, 14); q.clip(); for (let j = 0; j < 14; j++) { q.fillStyle = c; q.beginPath(); q.arc(4 + i * 140 + (j * 31 % 70), 402 + y * 230 - (j / 4 | 0) * 24, 13, 0, TAU); q.fill(); } q.restore(); shape(q, "#8a5a36", round(-6 + i * 140, 256 + y * 230, 84, 20, 6), 5); } }
+      at(q, 250, 1500, v => person(v, { coat: "#3f5a52", skin: "#eebf9b", hair: "#4a2f22", hat: "bun", face: .7, look: .4, up: .9, smile: .6, belt: false, tilt: .1 }), 1.75); at(q, 820, 1500, v => person(v, { coat: "#6d4a3a", skin: "#e8b48c", hair: "#2f2320", moustache: "#2f2320", face: -.7, look: -.4, up: .9, belt: false, tilt: -.08 }), 1.75);
+      limb(q, 540, -200, 540, 560, 5, "#2a1a16", 4); shape(q, "#3f6a5c", poly(400, 700, 680, 700, 590, 560, 490, 560), 8); glow(q, 540, 860, 720, "rgba(255,200,110,.75)");
+      shape(q, "#8a5a36", round(-300, 1290, 1700, 90, 8), 9); shape(q, "#6b4229", round(-300, 1380, 1700, 700, 0), 9);
+      at(q, 540, 1296, v => teddy(v, { open: 1 }), 1.12); const n = s * 3.4, nx = 655 + Math.cos(n) * 34, ny = 1150 + Math.sin(n) * 46; shape(q, null, v => { v.moveTo(566, 1060); v.quadraticCurveTo(620, 1100, nx, ny); }, 4, "#c9403a"); limb(q, nx, ny, nx + 46, ny - 40, 3, "#e8e8ee", 3); limb(q, 752, 1120, 800, 1210, 42, "#6d4a3a", 8, 0); limb(q, 800, 1210, nx + 62, ny - 36, 36, "#6d4a3a", 8, 0); shape(q, "#6d4a3a", oval(796, 1204, 17, 17), 0); shape(q, "#e8b48c", oval(nx + 52, ny - 40, 20, 18), 6);
+      for (const [x, c] of [[180, "#c98a3e"], [860, "#edc588"]]) shape(q, c, v => { v.moveTo(x - 80, 1296); v.quadraticCurveTo(x - 40, 1230, x, 1262); v.quadraticCurveTo(x + 50, 1220, x + 86, 1296); v.closePath(); }, 6); dust(q, W, H, t, 6, 40); }); },
+  // 10 the window
+  (g, k, s, t) => { cam(g, 540, lerp(1000, 940, k), lerp(1, 1.16, ease(k)), q => { q.fillStyle = "#2a3350"; q.fillRect(-800, -800, 2800, 3600); for (let y = -4; y < 24; y++) for (let i = -4; i < 11; i++) shape(q, (i * 7 + y * 3) % 5 ? "#5c3f4a" : "#6b4a52", round(i * 150 + (y % 2 ? 75 : 0), y * 92, 142, 84, 5), 4, "#33232e");
+      shape(q, "#3f6a5c", round(90, 330, 900, 1130, 12), 10); q.fillStyle = "#f6cf82"; q.fillRect(140, 480, 800, 900); const w = q.createRadialGradient(540, 860, 60, 540, 900, 640); w.addColorStop(0, "rgba(255,246,205,.95)"); w.addColorStop(1, "rgba(200,110,50,.35)"); q.fillStyle = w; q.fillRect(140, 480, 800, 900);
+      for (const x of [140, 850]) shape(q, "#b23a2c", v => { v.moveTo(x, 480); v.lineTo(x + 90, 480); v.quadraticCurveTo(x + (x < 500 ? 40 : 60), 900, x + (x < 500 ? 0 : 90), 1200); v.lineTo(x + (x < 500 ? 0 : 90), 480); }, 7);
+      shape(q, "#8a5a36", round(140, 1250, 800, 130, 4), 8); at(q, 540, 1262, v => teddy(v, { wave: 0 }), 1.3);
+      shape(q, "#fbf0d2", round(290, 352, 500, 108, 8), 6); q.fillStyle = "#3a201a"; q.font = "700 72px News"; q.textAlign = "center"; q.fillText("Teddy's Bear", 540, 430);
+      shape(q, null, round(140, 480, 800, 900, 4), 12, "#24423a"); q.fillStyle = "rgba(255,255,255,.12)"; q.beginPath(); q.moveTo(240, 484); q.lineTo(400, 484); q.lineTo(210, 1376); q.lineTo(146, 1376); q.lineTo(146, 900); q.fill();
+      glow(q, 540, 900, 900, "rgba(255,190,90,.4)"); q.fillStyle = "#e8ecf6"; q.fillRect(-800, 1640, 2800, 1200); shape(q, "#e8ecf6", v => { v.moveTo(-800, 1660); for (let x = -800; x < 2000; x += 200) v.quadraticCurveTo(x + 100, 1610, x + 200, 1650); v.lineTo(2000, 2600); v.lineTo(-800, 2600); }, 6);
+      const hop = Math.abs(Math.sin(s * 5)) * 26 * (1 - part(s, 1.2, 1.7)); at(q, 330, 1790 - hop, v => person(v, { face: 2, coat: "#b23a2c", trousers: "#3b3b52", hair: "#8a5a2c", hat: "cap", hatColor: "#3f4c5e", belt: false, arm: 1.5 }), 1.12); at(q, 760, 1810, v => person(v, { face: 2, coat: "#3f5a7a", trousers: "#4b3b32", hair: "#d9a54e", hat: "bun", belt: false }), 1);
+      dust(q, W, H, t, 16, 110, "255,255,255", -120); }); },
+  // 11 everybody's
+  (g, k, s, t) => { const u = ease(part(s, .05, D.wide11)), z = lerp(2.1, .5, u); g.fillStyle = "#e9b15c"; g.fillRect(0, 0, W, H); cam(g, 540, lerp(960, 560, u), z, q => { const r = rnd(33); for (let y = -14; y < 27; y++) for (let i = 0; i < 15; i++) { const me = y === 13 && i === 7, x = 540 + (i - 7) * 178 + (y % 2 ? 89 : 0) * (me ? 0 : 1) + (r() - .5) * 34, h = r(), yy = 1120 + (y - 13) * 150, f = [["#c98a3e", "#edc588"], ["#a8683a", "#d9a878"], ["#e0b05c", "#f7dca0"], ["#8a5a42", "#c99a7c"], ["#d9a07a", "#f3d3b8"]][h * 5 | 0];
+        at(q, me ? 540 : x, yy, v => teddy(v, { fur: me ? "#c98a3e" : f[0], light: me ? "#edc588" : f[1], wave: me ? 0 : Math.max(0, Math.sin(t * 5 + h * 20)) * part(s, h * 1.2, h * 1.2 + .4), tilt: Math.sin(t * 3 + h * 9) * .08, line: 9 }), .62 + (me ? .06 : 0)); } });
+      const v = g.createLinearGradient(0, 0, 0, H); v.addColorStop(0, "rgba(255,232,170,.75)"); v.addColorStop(.45, "rgba(255,220,150,.05)"); v.addColorStop(1, "rgba(90,30,30,.5)"); g.fillStyle = v; g.fillRect(0, 0, W, H); },
+  // 12 held in the dark
+  (g, k, s, t) => { cam(g, lerp(560, 600, k), lerp(900, 1130, ease(k)), lerp(.98, 1.5, ease(k)), q => { sky(q, W, H, [[0, "#1b2145"], [1, "#2b2c55"]]); for (let i = -3; i < 12; i++) { q.fillStyle = "rgba(255,255,255,.03)"; q.fillRect(i * 150, -600, 70, 3000); }
+      shape(q, "#101a3c", round(130, 260, 420, 560, 8), 12, "#5a4a5e"); const r = rnd(3); for (let i = 0; i < 26; i++) { q.fillStyle = "#fff3cf"; q.beginPath(); q.arc(150 + r() * 380, 280 + r() * 520, 1 + r() * 3, 0, TAU); q.fill(); } shape(q, "#f3efd8", oval(420, 400, 56, 56), 0); limb(q, 340, 264, 340, 816, 8, "#5a4a5e", 5); limb(q, 134, 540, 546, 540, 8, "#5a4a5e", 5); q.save(); q.globalCompositeOperation = "screen"; q.fillStyle = "rgba(150,170,240,.2)"; q.beginPath(); q.moveTo(140, 270); q.lineTo(540, 270); q.lineTo(1160, 1700); q.lineTo(240, 1700); q.fill(); q.restore();
+      shape(q, "#4b3340", round(60, 930, 1000, 700, 40), 10); shape(q, "#d6d4e6", round(150, 1010, 820, 330, 90), 9); const b = Math.sin(t * 1.5) * 7;
+      at(q, 430, 1300, v => head(v, { skin: "#dba98c", hair: "#5a3626", face: .5, open: 0, smile: .7 }), 1.75, .16); at(q, 690, 1540, v => teddy(v, { fur: "#b27a40", light: "#d6ad7c", tilt: -.18, open: 1 }), 1.12, -.1);
+      limb(q, 520, 1600, 770, 1424, 54, "#c9d2ee", 9, 0); shape(q, "#dba98c", oval(786, 1412, 34, 30), 8); const quilt = v => { v.moveTo(40, 1470 - b); v.quadraticCurveTo(330, 1390 - b * 2, 600, 1450 - b); v.quadraticCurveTo(860, 1500 - b, 1080, 1430 - b); v.lineTo(1080, 2300); v.lineTo(40, 2300); v.closePath(); }; shape(q, "#4a5a94", quilt, 10); q.save(); q.beginPath(); quilt(q); q.clip(); for (let y = 0; y < 6; y++) for (let i = 0; i < 9; i++) if ((i + y) % 2) { q.fillStyle = "rgba(230,190,120,.28)"; q.fillRect(40 + i * 120, 1440 + y * 120, 120, 120); } q.restore();
+      glow(q, 640, 1180, 620, "rgba(160,180,255,.32)"); }); },
+  // 13 a box in an attic, and somebody lifts the lid
+  (g, k, s, t) => face13(g, s, t, ease(part(s, .35, D.open13)), 0, 1),
+  // 14 hello again
+  (g, k, s, t) => face13(g, s + 3, t, 1, soft(part(s, .1, .8)), 1 - .98 * Math.exp(-Math.pow((s - 1.15) * 11, 2)))];
+function face13(g, s, t, u, w, open) {
+  cam(g, 540, 960, 1 + s * .02, q => { q.fillStyle = "#5b3d2a"; q.fillRect(-400, -400, 1900, 2800); for (let i = 0; i < 40; i++) { q.fillStyle = `rgba(30,14,8,${i % 2 ? .1 : .04})`; q.fillRect(-400, i * 70 - 300, 1900, 34); } shape(q, "#3d281c", round(80, 230, 920, 1500, 14), 16);
+    shape(q, "#8d3f3a", v => { v.moveTo(90, 1420); v.quadraticCurveTo(320, 1290, 560, 1400); v.quadraticCurveTo(820, 1500, 990, 1370); v.lineTo(990, 1722); v.lineTo(90, 1722); v.closePath(); }, 8); shape(q, "#e6dcc4", poly(150, 330, 420, 280, 470, 620, 190, 660), 7); q.fillStyle = "rgba(60,40,30,.4)"; for (let i = 0; i < 6; i++) q.fillRect(200 + i * 4, 390 + i * 36, 190, 7);
+    at(q, 540, 1500, v => teddy(v, { fur: "#b98145", light: "#dcb380", tilt: .1 - w * .08, open, wave: w * (1 + .12 * Math.sin(t * 9)) }), 2.15); });
+  g.save(); g.filter = "blur(18px)"; g.fillStyle = "rgba(8,5,8,.965)"; g.beginPath(); const e = lerp(150, 1500, u); g.rect(-100, -100, W + 200, H + 200); g.moveTo(540 - e, -100); g.lineTo(540 - e * .75, H + 100); g.lineTo(540 + e * .55, H + 100); g.lineTo(540 + e * .4, -100); g.closePath(); g.fill("evenodd"); g.restore();
+  glow(g, 560, 300, 1200, "rgba(255,225,160,.5)", .4 + .6 * u); rays(g, 760, -200, t, .13 * (.4 + u)); dust(g, W, H, t, 8, 90);
+}
+const grain = (() => { const n = document.createElement("canvas"); n.width = n.height = 256; const x = n.getContext("2d"), d = x.createImageData(256, 256), r = rnd(1); for (let i = 0; i < d.data.length; i += 4) { const v = r() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 26; } x.putImageData(d, 0, 0); return n; })();
+document.fonts.load("600 62px News"); document.fonts.load("700 72px News");
+window.seek = async t => {
+  let i = L.length - 1; while (i > 0 && t < L[i].cut) i--; const a = L[i].cut, z = i + 1 < L.length ? L[i + 1].cut : D.seconds;
+  G.setTransform(1, 0, 0, 1, 0, 0); G.globalAlpha = 1; G.clearRect(0, 0, W, H); S[i](G, clamp((t - a) / (z - a)), t - a, t);
+  const v = G.createRadialGradient(W / 2, H * .46, 560, W / 2, H * .5, 1240); v.addColorStop(0, "rgba(20,8,10,0)"); v.addColorStop(1, "rgba(20,8,10,.55)"); G.fillStyle = v; G.fillRect(0, 0, W, H);
+  G.save(); G.globalCompositeOperation = "overlay"; const f = Math.floor(t * 12), r = rnd(f + 5); G.translate(-r() * 256, -r() * 256); G.fillStyle = G.createPattern(grain, "repeat"); G.fillRect(0, 0, W + 256, H + 256); G.restore();
+  const ti = document.getElementById("title"); ti.style.opacity = t < D.title ? 1 : 1 - part(t, D.title, D.title + .35);
+  const c = CAPS.find(c => t >= c.a && t < c.b);
+  if (c) { G.save(); G.globalAlpha = soft((t - c.a) / .12); G.font = "600 62px News"; G.textAlign = "center"; G.lineJoin = "round"; const w = c.w.split(" "), rows = [c.w];
+    if (G.measureText(c.w).width > 820) { let k = 1; while (k < w.length - 1 && G.measureText(w.slice(0, k + 1).join(" ")).width <= G.measureText(w.slice(k + 1).join(" ")).width) k++; rows.splice(0, 1, w.slice(0, k).join(" "), w.slice(k).join(" ")); }
+    rows.forEach((x, k) => { const y = (i === 11 ? 880 : 1350) + k * 70; G.strokeStyle = INK; G.lineWidth = 12; G.strokeText(x, 530, y); G.fillStyle = "#fff4dc"; G.fillText(x, 530, y); }); G.restore(); }
+};
+</script>

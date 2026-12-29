@@ -154,3 +154,13 @@ def test_the_face_on_a_character_sheet_is_a_close_up_on_grey_whatever_was_behind
     assert page.getpixel((5, 5)) == (128, 128, 128) and not any(p[2] > 180 for p in left)
     skin = sum(p[0] > 220 for p in left) / len(left)
     assert skin > .3 and sum(p[0] > 180 and p[1] < 60 for p in left) < len(left) * .3, skin
+
+
+def test_who_sits_on_something_sits_at_its_height():
+    from harness import crew
+    sofa = {"thing": "sofa", "x": -1.2, "z": -.8, "w": 2.2, "h": .45, "d": .9, "y": 0, "turn": 0}
+    stool = {**sofa, "thing": "bar stool", "x": 3, "w": .4, "h": .75}
+    shots = crew._seated([{"marks": [{"who": "a", "x": -.85, "z": -.8, "y": .35, "pose": "sit", "to": {"face": 20, "y": .35}}, {"who": "b", "x": 3, "z": -.8, "y": 0, "pose": "sit"},
+                                     {"who": "c", "x": -.85, "z": -.8, "y": .45, "pose": "stand"}]}], [sofa, stool])
+    a, b, c = shots[0]["marks"]
+    assert (a["y"], a["to"]["y"], b["y"], c["y"]) == (0, 0, .3, .45)

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from harness import crew
+from harness import crew, film
 from harness.gateway import studio
 from tests.test_gateway import project, server  # noqa: F401  (fixtures)
 
@@ -261,7 +261,6 @@ def test_a_thing_the_shot_speaks_of_is_in_the_picture(tmp_path):
     import subprocess
     import sys
 
-    from harness import film
     man = {"who": "walter", "x": -1, "z": 0, "face": 90, "pose": "sit"}
     shot = lambda **k: {"size": "medium shot", "angle": "side view", "move": "push in", "who": ["walter"], "marks": [man], "focus": "walter", "action": "Walter looks at the red box", **k}  # noqa: E731
     b = crew.read(json.dumps({
@@ -311,7 +310,8 @@ def test_every_moment_of_a_shot_moves_smoothly():
         shot({"face": 0, "pose": "walk", "to": {"x": 2.4, "face": 0}}, move="side tracking"),
         shot({"face": 90, "pose": "run", "to": {"x": 1.6, "pose": "fall"}, "path": [{"k": .5, "x": 1.4, "pose": "run"}, {"k": .75, "x": 1.6, "pose": "fall"}]}, size="wide shot", camera={"at": [1.5, 1.6, 7], "aim": [1.5, 0.8, 0]}),
         shot({}), shot({"x": 6}), shot({}, move="push in", size="medium close-up"),
-        shot({}, camera={"at": [.95, 1.5, 3], "aim": [.95, 1.4, 0]})]}))
+        shot({}, camera={"at": [.95, 1.5, 3], "aim": [.95, 1.4, 0]}), shot({"y": -.4, "pose": "stand"}, size="wide shot"), shot({"y": -.4, "pose": "sit"}, size="wide shot")]}))
+    assert b["shots"][7]["marks"][0] | {"y": 0, "pose": "floor"} == b["shots"][7]["marks"][0]     # a seat of no height is the floor
     b["shots"][2]["move"] = "static"                                                             # the crew does not leave it like that
     assert b["shots"][1]["marks"][0]["path"][1]["pose"] == "fall" and "path" not in b["shots"][2]["marks"][0]
     with sync.sync_playwright() as pw:
@@ -319,10 +319,11 @@ def test_every_moment_of_a_shot_moves_smoothly():
         page = browser.new_page(viewport={"width": 272, "height": 480})
         page.goto((kit / "mockup.html").as_uri())
         page.wait_for_function("window.ready")
-        said = [page.evaluate("([b, n]) => { shoot(b, n); return check(24) }", [b, n]) for n in range(6)]
+        said = [page.evaluate("([b, n]) => { shoot(b, n); return check(24) }", [b, n]) for n in range(8)]
         browser.close()
     assert said[0] == [] and said[1] == [], said
     assert said[2] == ["nothing moves in this shot"] and any("inside the crate" in x for x in said[3]) and said[4] == [] and any("cut off by the edge" in x for x in said[5])
+    assert any("body is inside the floor" in x for x in said[6]) and not any("floor" in x for x in said[7]), said[6:]
 
 
 def test_an_animal_stands_on_its_feet_in_every_pose():
@@ -349,3 +350,56 @@ def test_an_animal_stands_on_its_feet_in_every_pose():
         stand, _, lie, _ = (x[1] for x in boxes[i * 4:i * 4 + 4])
         assert lie < stand * (1.05 if kind == "mouse" else .85), kind      # a mouse has its belly near the floor anyway
     assert boxes[-1][1] > 1.6 and moves == [[], []], (boxes[-1], moves)
+
+
+def test_the_thing_a_shot_is_about_stays_in_the_picture_until_the_last_frame():
+    """The camera pushed in on the face, and the product slid out below (12-27)."""
+    sync = pytest.importorskip("playwright.sync_api")
+    kit = STATIC.parents[1] / "builtin_skills" / "code-video" / "scripts"
+    box = {"y": 0, "d": .6, "turn": 0, "colour": "#445566"}
+    b = crew.read(json.dumps({"cast": [{"id": "man", "look": "a man of 50"}], "place": {"look": "a room"}, "props": [{"thing": "rose bear", "look": "a bear of roses"}],
+                              "set": [{"thing": "stool", "x": -.7, "z": 0, "w": .5, "h": .45, **box}, {"thing": "bench", "x": 0, "z": 0, "w": .8, "h": .45, **box}, {"thing": "rose bear", "x": 0, "z": 0, "w": .2, "h": .25, **box, "y": .45, "d": .2}],
+                              "shots": [{"size": "medium close-up", "move": "push in", "seconds": 3, "action": "man looks at the rose bear", "who": ["man"], "marks": [{"who": "man", "x": -.7, "z": 0, "face": 40, "pose": "sit"}]}]}))
+    b["product"] = "rose-bear"
+    b = crew.staged(b)
+    with sync.sync_playwright() as pw:
+        browser = pw.chromium.launch(args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--allow-file-access-from-files"])
+        page = browser.new_page()
+        page.goto((kit / "mockup.html").as_uri())
+        page.wait_for_function("window.ready")
+        side = json.loads(json.dumps(b))                       # beside a man cut off by the edge, sideways: the shorter way, not the one that ends without the bear
+        side["shots"][0] |= {"size": "medium shot", "move": "side tracking", "camera": {"at": [.867, 1.243, 1.131], "aim": [-.264, .774, 0]}}
+        side["shots"][0]["marks"][0] |= {"x": -.755, "face": 60}
+        gone = page.evaluate("""async b => {const {T, filmset, board} = await import('./filmset.js'), R = board(); R.setSize(272, 480); const film = filmset(R, 272, 480)(b, 0), p = b.set.find(x => x.thing === 'rose bear');
+            film.aim(1); film.c.updateMatrixWorld(true); return Math.abs(new T.Vector3(p.x, p.y + .12, p.z).project(film.c).x)}""", side)
+        low, near, first, last = page.evaluate("""async b => {const {T, filmset, board} = await import('./filmset.js'), R = board(); R.setSize(272, 480); const film = filmset(R, 272, 480)(b, 0), p = b.set.find(x => x.thing === 'rose bear'), c = film.c;
+            const foot = k => {film.aim(k); c.updateMatrixWorld(true); return new T.Vector3(p.x, p.y, p.z).project(c).y}; const a = film.aim(0)[0].clone(), z = film.aim(1)[0]; return [Math.min(foot(0), foot(1)), a.distanceTo(z), (film.deep(0), film.range), (film.deep(1), film.range)]}""", b)
+        browser.close()
+    assert gone < .6, gone
+    assert low > -1 and near > .03, (low, near)              # and it still moves in
+    assert first == last and 0 < first[0] < first[1]          # the whole shot as distances over one range: the walls would breathe
+
+
+def test_nobody_is_filmed_inside_a_chair_and_who_sits_right_is_left_alone(tmp_path):
+    """A chair back went through a chest and nobody said so: only a head, a chest and feet were asked (12-28)."""
+    def block(thing, x, y, z, w, h, d):
+        return {"thing": thing, "x": x, "y": y, "z": z, "w": w, "h": h, "d": d}
+    sit = {"who": "a", "x": 0, "z": 0, "face": 0, "pose": "sit"}
+    shot = {"size": "medium shot", "angle": "eye level", "move": "static", "seconds": 2, "who": ["a"], "action": "a waits"}
+
+    def plan(name, things, **mark):
+        folder = tmp_path / name
+        b = crew.read(json.dumps({"cast": [{"id": "a", "look": "a man"}], "place": {"look": "a room"}, "set": things, "shots": [{**shot, "marks": [{**sit, **mark}]}]}))
+        film.Film.begin(str(folder), b, True)
+        said = []
+        f = film.Film(str(folder), {}, "", said.append)
+        f._apart_first()
+        kept = json.loads((folder / "brief.json").read_text(encoding="utf-8"))["brief"]
+        return said, kept["shots"][0]["marks"][0], {p["thing"]: p for p in kept["set"]}
+    seat = block("chair", 0, 0, 0, .45, .45, .45)
+    said, mark, _ = plan("right", [seat, block("chair back", 0, .45, -.25, .45, .45, .05), block("table", 0, 0, .87, 1, .75, .8)])
+    assert said == [] and (mark["x"], mark["z"]) == (0, 0)                      # legs under a table, a back behind the back
+    said, mark, things = plan("back", [seat, block("chair back", 0, .45, .2, .45, .45, .05)])
+    assert "chair back" in said[0] and things["chair back"]["z"] == -.2         # it was in front of the chest: it changes sides
+    said, mark, _ = plan("beside", [seat, block("armchair", .5, 0, .3, .8, .5, 1)], face=80)
+    assert "inside the armchair" in said[0] and (mark["x"], mark["z"]) != (0, 0)

@@ -42,6 +42,19 @@ one camera move. This fills in the Clip form without queuing a render until you 
 Clip share a single reference picker separate from the ad photos. New settings and clips
 are AI drafts. Review before using them and enable disclosure when posting.
 
+## Talking to it
+
+Tap the microphone beside the message box, talk, tap again. The words appear in the box, so a misheard one is seen before it is
+sent. It runs on the CPU and never waits for a render: under a second for a sentence on a 20-core desktop. Nothing leaves the computer.
+
+1. `pip install -e .[speech]`
+2. Put these five files of [istupakov/parakeet-tdt-0.6b-v3-onnx](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx)
+   (0.7 GB) into `C:/ai/parakeet` (`~/ai/parakeet` outside Windows): `encoder-model.int8.onnx`, `decoder_joint-model.int8.onnx`,
+   `nemo128.onnx`, `vocab.txt`, `config.json`.
+
+A browser gives the microphone only to a local or https address. On a phone that means `tailscale serve` in front of the app,
+or the microphone key of the phone's own keyboard, which needs no setup.
+
 ## Test product training without replacing a taught product
 
 Use photos of a single variant from different angles. Count original views
@@ -403,10 +416,12 @@ of the pipeline stays the same.
 | Ideogram 4.6 Dev int8 (+ its Qwen3-VL 8B encoder and magic-prompt LoRA) | `diffusion_models/ideogram_4.6_int8_convrot.safetensors`, `text_encoders/qwen3vl_8b_int8_convrot.safetensors`, `vae/flux2-vae.safetensors`, `loras/qwen3vl_8b_ideogram_4.6_magic_prompt_lora_bf16.safetensors` | Check the [model agreement](https://ideogram.ai/models/4.6-dev) for revenue, hosting and output restrictions before enabling this model. Off by default. Get the weights from Ideogram's official repo (accept its license there). Needs ComfyUI >= 0.48 |
 | Z-Image Turbo bf16 + its light Fun ControlNet (films: stills that keep to the 3D plan) | `diffusion_models/z_image_turbo_bf16.safetensors`, `model_patches/Z-Image-Turbo-Fun-Controlnet-Union-2.1-lite-2602-8steps.safetensors` | Apache-2.0 |
 | Licon MSR V2 for LTX-2.5 (films: cast and place stay the same while the camera moves) + the [ComfyUI-LTX2.5-MSR](https://github.com/liconstudio/ComfyUI-LTX2.5-MSR) nodes in `custom_nodes` | `loras/LTX-2.5-Licon-MSR-V2.safetensors` | Apache-2.0 |
+| LTX-2.3 Union Control, works with LTX-2.5 (films: camera, places and sizes come from the 3D plan) + the [ComfyUI-LTXVideo](https://github.com/Lightricks/ComfyUI-LTXVideo) nodes in `custom_nodes` | `loras/ltx-2.3-22b-ic-lora-union-control-ref0.5.safetensors` | [LTX-2 Community](https://huggingface.co/Lightricks/LTX-2.3-22b-IC-LoRA-Union-Control): free under $10M revenue a year |
 | FLUX 3 Klein (films: the same face and clothes in every still) | `diffusion_models/flux3-image-klein-bf16.safetensors`, `text_encoders/qwen3vl_4b_bf16.safetensors`, `vae/flux2-vae.safetensors` | Own licence with a revenue limit, and its pictures must not train other models: read it at [black-forest-labs](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy) before enabling. Off by default: `"flux3": true` in `<home>/media.json` or `VAULTONE_FLUX3=on` |
 | Qwen3-TTS 1.7B VoiceDesign | `C:/ai/qwen-tts/models/` (own venv: `C:/ai/qwen-tts/venv`, Python 3.11) | Apache-2.0 |
 | Ming-3.0-tts 0.5B (optional voice) | `C:/models/owned/hf/inclusionAI__Ming-3.0-tts-0.5B`, code `C:/ai/ming-tts` (own `.venv`, Python 3.11, torch 2.7.1 cu128) | MIT |
 | Whisper small.en (faster-whisper, line timing for Ming) | `C:/models/owned/hf/whisper` | MIT |
+| Parakeet TDT 0.6B v3, int8 ONNX (talking to the app) | `C:/ai/parakeet` | CC-BY-4.0, by NVIDIA |
 | Kokoro-82M (fallback voice) | `C:/ai/kokoro` | Apache-2.0 |
 | SyncNet v2 + S3FD face detector (lip-sync check) | `C:/ai/syncnet` (own CPU venv; docs/SETUP-MEDIA.md) | MIT |
 | ffmpeg (BtbN, with libass) | `C:/ai/ffmpeg/*/bin` | GPL |

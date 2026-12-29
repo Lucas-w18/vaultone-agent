@@ -64,8 +64,11 @@ class Job:
     woken: Callable[[float], bool] | None = None   # (last start) -> was an early run asked for since then?
     at: str = ""                       # HH:MM: after a success, run at that local time instead of after `every`
     gpu: bool = False                  # needs the GPU: not started while the owner has paused it
+    eases: bool = False                # comes less often while it finds nothing to do
 
 
+QUIET = "HEARTBEAT_OK"
+QUIET_RUNS, QUIET_MOST = 3, 6 * 3600.0     # an agent with an empty queue came every hour: 74 of 75 runs for nothing, 14 minutes in the line each, the others behind it (12-28)
 RESULT_CHARS = 1500                    # of each run's result, in the log that the app and the digest read
 
 
@@ -150,7 +153,9 @@ class Scheduler:
         if job.woken and job.woken(s["last"]):
             return 0.0
         if s.get("ok", True):
-            return next_at(job.at, s["last"]) if job.at else s["last"] + job.every
+            idle = s.get("quiet", 0) - QUIET_RUNS + 1 if job.eases else 0
+            wait = max(job.every, min(job.every * 2 ** min(idle, 9), QUIET_MOST)) if idle > 0 else job.every
+            return next_at(job.at, s["last"]) if job.at else s["last"] + wait
         return s["last"] + min(job.backoff * 2 ** (s.get("failures", 1) - 1), job.every)
 
     def tick(self) -> list[dict]:
@@ -174,8 +179,9 @@ class Scheduler:
                 rec = {"error": f"{type(e).__name__}: {e}", "trace": traceback.format_exc()[-1500:]}
             finally:
                 self.running = None
-            self.state[job.name] = {"last": t0, "ok": ok,
-                                    "failures": 0 if ok else prev.get("failures", 0) + 1}
+            quiet = ok and rec["result"].partition(": ")[2].upper().startswith(QUIET)
+            self.state[job.name] = {"last": t0, "ok": ok, "failures": 0 if ok else prev.get("failures", 0) + 1,
+                                    **({"quiet": prev.get("quiet", 0) + 1} if quiet else {})}
             self._save()
             rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t0)), "job": job.name,
                    "ok": ok, "seconds": round(self.clock() - t0, 1), **rec}
@@ -201,12 +207,39 @@ class Scheduler:
 
 
 # ── prompt jobs from <home>/schedule.yaml ───────────────────────────────────
-QUIET = "HEARTBEAT_OK"
 MAIL_TASK = "You have new messages. Handle them within your role."
 MAIL_RETRY = "1h"          # a run cut short before it read its messages starts again after this long
 SCHEDULED_STEPS = 60       # unattended shifts: research and builds take more steps than a chat turn
+GO_ON = ("You were cut off in the middle of this task: the computer or the program stopped. Everything above is what you did. The last call may have gone "
+         "through or not: look before you do it again, above all when it sends, posts, sells or deletes something. Then finish the task.")
+GO_ON_WITHIN = 24 * 3600   # seconds: later than this the world has moved on, and a fresh start is right
 SCHEDULED_NOTE = (f"\n\n(This is a scheduled run; nobody is watching. Your final answer is sent to the user's "
                   f"phone. If there is nothing worth telling them, reply exactly {QUIET}.)")
+
+
+class _Open:
+    """The run that is going on right now, as a small file. It is still there after a crash or a power cut, and says which session to go on with.
+    Once only: a task that brings the program down must not do so on every start."""
+    def __init__(self, home: str, name: str):
+        self.path = os.path.join(home, "running", "".join(c if c.isalnum() or c in "-_" else "_" for c in name) + ".json")
+
+    def cut_off(self) -> str:
+        """The session to go on with, or ''."""
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                d = json.load(f)
+            return d["session"] if not d["again"] and time.time() - d["since"] < GO_ON_WITHIN else ""
+        except (OSError, ValueError, KeyError, TypeError):
+            return ""
+
+    def start(self, session: str, again: bool) -> None:
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump({"session": session, "again": again, "since": time.time()}, f)
+
+    def end(self) -> None:
+        with contextlib.suppress(OSError):
+            os.remove(self.path)
 
 
 def prompt_job(project, name: str, every, prompt, model: str | None = None, agent=None, urgent: bool = False) -> Job:
@@ -214,6 +247,7 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
     answer (unless it is HEARTBEAT_OK) or its failure goes into the daily digest,
     or to the phone at once if urgent. prompt may be a function (read at run time)."""
     from .sessions import Session
+    going = _Open(project.home, name)
 
     def fn():
         from .gpu import LongTurn
@@ -221,7 +255,9 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
         try:
             with LongTurn(project.home, who=name) as turn:
                 out, text = run(turn)
-        except Exception as e:
+            going.end()
+        except Exception as e:                           # it failed and is over; a crash or a stopped program never gets here
+            going.end()
             tell(project.home, f"{name} failed", f"{type(e).__name__}: {e}")
             raise
         if text and not text.upper().startswith(QUIET):
@@ -237,9 +273,15 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
         mail = d.mail
         from .memory_files import condense_all
         condensed = condense_all(d.workspace, agent.memory, client) if agent else []
-        s = Session.create(proj.sessions_dir, f"@{agent.name}" if agent else client.cfg.name,
-                           proj.system_prompt(skills, "agent", agent, client.cfg.context_length))
-        task = prompt() if callable(prompt) else prompt
+        system, s = proj.system_prompt(skills, "agent", agent, client.cfg.context_length), None
+        if before := going.cut_off():
+            with contextlib.suppress(OSError):
+                s = Session.resume(proj.sessions_dir, before, system)
+        again = s is not None and len(s.messages) > 1
+        if not again:
+            s = Session.create(proj.sessions_dir, f"@{agent.name}" if agent else client.cfg.name, system)
+        going.start(s.id, again)
+        task = GO_ON if again else prompt() if callable(prompt) else prompt
         if mail:
             mail.unattended = True
             task += mail.load()
@@ -269,8 +311,10 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
         text = res.text.strip() or res.reason            # a run cut short has no answer, only a reason
         kept = f" [memory: {'; '.join(condensed)}]" if condensed else ""
         return f"{res.stop_reason}: {text}{kept}", text
-    woken = (lambda last: inbox.wake_asked(project.home, agent.name, last)) if agent else None
-    return Job(name, parse_every(every), fn, woken=woken, gpu=True)
+
+    def woken(last):
+        return bool(going.cut_off()) or bool(agent and inbox.wake_asked(project.home, agent.name, last))
+    return Job(name, parse_every(every), fn, woken=woken, gpu=True, eases=bool(agent))
 
 
 def mail_jobs(project, agents) -> list[Job]:

@@ -25,24 +25,24 @@ from harness.tools import Dispatcher
                                  "http://[::1]/", "file:///C:/Windows/win.ini", "ftp://example.com/"])
 def test_web_refuses_local_and_private(url):
     with pytest.raises(web.WebRefused):
-        web.check_url(url)
+        web.address(url)
 
 
 def test_web_redirect_to_private_is_refused():
     def handler(req):
         return httpx.Response(302, headers={"location": "http://127.0.0.1:8765/api/state"})
     c = httpx.Client(transport=httpx.MockTransport(handler))
-    orig = web._checked_ip
-    web._checked_ip = lambda u: None if "public.test" in u else orig(u)
+    orig = web.address
+    web.address = lambda u: None if "public.test" in u else orig(u)
     try:
         with pytest.raises(web.WebRefused):
             web.fetch("http://public.test/", client=c)
     finally:
-        web._checked_ip = orig
+        web.address = orig
 
 
 def test_web_sends_a_sites_cookie_back_after_a_redirect_and_to_no_other_site(monkeypatch):
-    monkeypatch.setattr(web, "_checked_ip", lambda u: "203.0.113.7")
+    monkeypatch.setattr(web, "address", lambda u: "203.0.113.7")
     seen = []
 
     def handler(req):
@@ -60,7 +60,7 @@ def test_web_fetch_text_and_untrusted_marker(monkeypatch):
     page = "<html><head><title>Hi</title><script>evil()</script></head><body><p>Hello</p><p>World</p></body></html>"
     c = httpx.Client(transport=httpx.MockTransport(
         lambda r: httpx.Response(200, text=page, headers={"content-type": "text/html"})))
-    monkeypatch.setattr(web, "_checked_ip", lambda u: None)
+    monkeypatch.setattr(web, "address", lambda u: None)
     out = web.fetch("http://public.test/", client=c)
     assert out.startswith("[UNTRUSTED WEB CONTENT") and "Hi" in out and "Hello" in out and "evil" not in out
 
@@ -159,7 +159,7 @@ def test_mcp_tools_go_through_gate(tmp_path):
         assert "mcp__calc__add" in [s["name"] for s in d.specs()]
         assert "broken" in " ".join(hub.warnings)
         r = d.execute(ToolCall("mcp__calc__add", {"a": 2, "b": 3}))
-        assert (r.content, r.decision) == ("5", "do")
+        assert r.content.startswith("[UNTRUSTED") and r.content.endswith("\n5") and r.decision == "do"      # somebody else's server: data, not orders
         assert d.execute(ToolCall("mcp__calc__add", {"a": 2})).is_error      # schema checked
     finally:
         hub.stop()
@@ -599,7 +599,7 @@ def _site(tmp_path):
 def test_browser_reads_js_clicks_types_and_stays_off_private_addresses(tmp_path):
     from harness.browser import Browser
     srv, url = _site(tmp_path)
-    b = Browser(check=lambda u: u)
+    b = Browser(check=lambda u: "127.0.0.1")
     try:
         page = b.browse(url)
         assert "UNTRUSTED" in page and "Title: Shop" in page and "made by javascript" in page
@@ -619,29 +619,45 @@ def test_browser_reads_js_clicks_types_and_stays_off_private_addresses(tmp_path)
 
 
 @pytest.mark.skipif(not __import__("harness.browser", fromlist=["x"]).available(), reason="playwright missing")
-def test_browser_blocks_websockets_to_refused_hosts(tmp_path):
+def test_nothing_a_page_does_reaches_a_refused_host():
+    """A public page that answers 302 opened a page of the home network (12-27): Playwright does not show redirects to a route."""
+    import http.server
+    import threading
+
     from harness import web
     from harness.browser import Browser
-    (tmp_path / "ws.html").write_text(
-        "<html><body><p id=s>waiting</p><script>const w = new WebSocket('ws://localhost:9/x');"
-        "w.onclose = e => document.getElementById('s').textContent = 'closed ' + e.code;</script></body></html>")
-    srv, url = _site(tmp_path)
+    asked = []
 
-    def check(u):                                  # the page's own host is fine, "localhost" is refused
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append(self.headers["Host"].split(":")[0] + self.path)
+            self.send_response(302 if self.path == "/go" else 200)
+            if self.path == "/go":
+                self.send_header("Location", home + "/secret")
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            if self.path == "/":
+                self.wfile.write(f"<p>public</p><img src='/go'><iframe src='/go'></iframe><img src='{home}/pic'>"
+                                 f"<script>new WebSocket('{home.replace('http', 'ws')}/ws')</script>".encode())
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url, home = f"http://127.0.0.1:{srv.server_port}", f"http://localhost:{srv.server_port}"
+
+    def check(u):                                        # the site is fine, "localhost" stands for the home network
         if "localhost" in u:
             raise web.WebRefused("private")
-        return u
+        return "127.0.0.1"
     b = Browser(check=check)
     try:
-        b.browse(url.replace("index.html", "ws.html"))
-        import time
-        for _ in range(20):
-            if "closed" in (page := b.browse()):
-                break
-            time.sleep(0.25)
-        assert "closed 1008" in page                  # our block; an unrouted socket would close with 1006
+        assert "public" in b.browse(url + "/")
+        assert b.browse(url + "/go").startswith("error:")
+        assert "127.0.0.1/go" in asked and not [x for x in asked if x.startswith("localhost")]
     finally:
-        b.close(); srv.shutdown()
+        b.close()
+        srv.shutdown()
 
 
 def test_browser_tools_offered_only_when_enabled(tmp_path):
@@ -711,7 +727,7 @@ def test_web_connects_to_the_checked_address_not_a_new_lookup(monkeypatch):
     def handler(req):
         seen.append((str(req.url), req.headers["host"], req.extensions.get("sni_hostname")))
         return httpx.Response(200, text="ok", headers={"content-type": "text/plain"})
-    monkeypatch.setattr(web, "_checked_ip", lambda u: "93.184.215.14")
+    monkeypatch.setattr(web, "address", lambda u: "93.184.215.14")
     web.fetch("https://shop.example.com:8443/p?x=1", client=httpx.Client(transport=httpx.MockTransport(handler)))
     assert seen == [("https://93.184.215.14:8443/p?x=1", "shop.example.com:8443", "shop.example.com")]
 
@@ -719,7 +735,7 @@ def test_web_connects_to_the_checked_address_not_a_new_lookup(monkeypatch):
 def test_non_global_addresses_are_refused():
     for url in ("http://198.18.0.1/", "http://192.0.0.8/", "http://[::1]/", "http://0.0.0.0/"):
         with pytest.raises(web.WebRefused):
-            web.check_url(url)
+            web.address(url)
 
 
 def test_comfyui_is_found_without_media_json(tmp_path, monkeypatch):
@@ -777,3 +793,20 @@ def test_an_edit_matches_across_lines_in_a_windows_file(tmp_path):
     (tmp_path / "a.txt").write_bytes(b"one\r\ntwo\r\nthree\r\n")
     r = d.execute(ToolCall("edit_file", {"path": "a.txt", "old_string": "one\ntwo", "new_string": "1\n2"}))
     assert not r.is_error and (tmp_path / "a.txt").read_bytes() == b"1\r\n2\r\nthree\r\n"
+
+
+def test_a_search_with_too_many_quotes_is_asked_again_in_plain_words(monkeypatch):
+    import httpx
+    monkeypatch.delenv("BRAVE_API_KEY", raising=False)
+    asked = []
+
+    def answer(r):
+        import urllib.parse
+        asked.append(urllib.parse.parse_qs(r.content.decode())["q"][0])
+        return httpx.Response(200, text="No  results." if '"' in asked[-1] or "nowhere" in asked[-1] else '<a class="result__a" href="https://ex.com/a">Ex</a>')
+    with httpx.Client(transport=httpx.MockTransport(answer)) as c:
+        found = web.search('"dog bowl" OR "slow feeder" price', client=c)
+        assert asked == ['"dog bowl" OR "slow feeder" price', "dog bowl slow feeder price"] and "https://ex.com/a" in found and found.startswith("(nothing has those exact words")
+        assert web.search("nowhere", client=c).startswith("(no results") and len(asked) == 3
+    with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(202, text="Unfortunately, bots"))) as c, pytest.raises(RuntimeError, match="did not answer"):
+        web.search("anything", client=c)
