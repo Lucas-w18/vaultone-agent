@@ -170,7 +170,7 @@ def test_prompt_job_runs_unattended_and_denies_asks(tmp_path, monkeypatch):
     monkeypatch.setattr(Project, "client", lambda self, model=None: fake)
     job = prompt_job(project, "j", "1h", "write x.txt")
     out = job.fn()
-    assert out.startswith("blocked") and not (home / "workspace" / "x.txt").exists()
+    assert out.endswith("[the harness saw: 1 refused]") and out.startswith("blocked") and not (home / "workspace" / "x.txt").exists()
     assert "ask-denied" in (home / "HANDOFF.md").read_text(encoding="utf-8")
 
 

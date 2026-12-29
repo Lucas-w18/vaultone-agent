@@ -310,7 +310,9 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
             mail.done()                                  # a failed run leaves its messages for the retry
         text = res.text.strip() or res.reason            # a run cut short has no answer, only a reason
         kept = f" [memory: {'; '.join(condensed)}]" if condensed else ""
-        return f"{res.stop_reason}: {text}{kept}", text
+        from . import receipt
+        saw = f" [the harness saw: {seen}]" if (seen := receipt.short(d.log)) else ""
+        return f"{res.stop_reason}: {text}{kept}{saw}", text
 
     def woken(last):
         return bool(going.cut_off()) or bool(agent and inbox.wake_asked(project.home, agent.name, last))

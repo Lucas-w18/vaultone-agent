@@ -119,7 +119,7 @@ def cmd_eval(args) -> int:
     out = evals.run_suite(model, mp, tasks, guidance, record=os.path.join(home, "evals", "results.jsonl"),
                           label=args.label or "", on_result=show, review=args.review, lean=args.lean)
     con.print(f"{out['passed']}/{out['total']} passed ({out['score']:.0%}) in {out['seconds'] / 60:.1f} min")
-    return 0
+    return int(args.at_least is not None and out["score"] * 100 < args.at_least)
 
 
 def cmd_improve(args) -> int:
@@ -422,7 +422,15 @@ def _skill_trial(args, home: str) -> int:
     from .models import Registry
     path = models_path(args.models, args.home)
     name, model = args.repo or "", args.model or Registry.load(path).default
-    folder = name if os.path.isdir(name) else os.path.join(home, "skills", name)
+    # A trial runs the skill's own tests as code, so only what this home already trusts gets that far; a path on the command line is no trust.
+    from .app import Project
+    found = {s.name: s for s in Project.at(args.home, args.workspace).skills().skills.values()}
+    sk = found.get(name) or next((s for s in found.values() if name and os.path.realpath(s.path) == os.path.realpath(name)), None)
+    if sk is None or not sk.trusted:
+        print(f"{name or 'no skill named'}: " + ("downloaded, and a trial runs its code on this computer" if sk else "not among your skills (`vaultone skills`)")
+              + f". Read it first, then move its folder to {os.path.join(home, 'skills')} and try again")
+        return 2
+    folder = sk.path
     try:
         out = trial.skill(folder, model, path, record=os.path.join(home, "evals", "results.jsonl"),
                           on_result=lambda r: print(f"  {'pass' if r.passed else 'FAIL'}  {r.task:<26} {r.seconds:>6.0f}s  {'' if r.passed else r.why[:110]}", flush=True))
@@ -480,6 +488,7 @@ def _parser() -> argparse.ArgumentParser:
     ev.add_argument("--review", action="store_true", help="run the agent with `run --review`")
     ev.add_argument("--lean", action="store_true", help="run the agent with `run --lean`")
     ev.add_argument("--label", help="a name for this run in evals/results.jsonl")
+    ev.add_argument("--at-least", type=float, metavar="PERCENT", help="exit with 1 when fewer tasks pass: a build that checks your agent")
     im = sub.add_parser("improve", help="self-improvement: rewrite the agent's working rules, keep them only if "
                                         "the eval suite improves")
     im.add_argument("--model", help="the model the rules are for (default: the default model)")

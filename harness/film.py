@@ -2073,12 +2073,14 @@ class Film:
 
 
 def tally(notes: list[dict]) -> dict:
-    """How well the studio filmed: {"shots", "first" (right at the first take), "takes", "why" (what was wrong, newest first)}. Undated notes are older than
+    """How well the studio filmed: {"shots", "first" (right at the first take), "takes", "why" (what was wrong, newest first),
+    "look" (shots that went in although every take was refused: the ones to look at first)}. Undated notes are older than
     the count and stay out."""
     takes = [x for x in notes if x.get("at") and x.get("take") and "ok" in x and "chosen" not in x and not x.get("closer")]
     first = [x for x in takes if x["take"] == 1]
     return {"shots": len(first), "first": sum(bool(x["ok"]) for x in first), "takes": len(takes),
-            "why": [f"{x['at'][5:10]} shot {x['shot']}: {x.get('problem') or '?'}" for x in reversed(takes) if not x["ok"]]}
+            "why": [f"{x['at'][5:10]} shot {x['shot']}: {x.get('problem') or '?'}" for x in reversed(takes) if not x["ok"]],
+            "look": [f"shot {x['shot']}, take {x['take']}" for x in notes if x.get("at") and x.get("chosen") not in (None, "repaint")]}
 
 
 def length(ffmpeg: str, clip: str) -> float:
@@ -2090,4 +2092,4 @@ if __name__ == "__main__":                       # python -m harness.film RUN...
     for run in sys.argv[1:]:
         with open(os.path.join(run, "notes.jsonl"), encoding="utf-8") as f:
             t = tally([json.loads(x) for x in f if x.strip()])
-        print(f"{run}: {t['first']} of {t['shots']} shots right at the first take, {t['takes']} takes", *t["why"][:8], sep="\n  ")
+        print(f"{run}: {t['first']} of {t['shots']} shots right at the first take, {t['takes']} takes", *(f"look at {x}: no take was right" for x in t["look"]), *t["why"][:8], sep="\n  ")

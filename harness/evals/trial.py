@@ -54,22 +54,30 @@ def skill(folder: str, model: str, models_path: str, record: str | None = None, 
     return {**verdict(*runs), "with": sum(r.passed for r in runs[0]), "without": sum(r.passed for r in runs[1]), "tasks": len(tasks)}
 
 
-def _text(folder: str) -> str:
-    return hashlib.sha256(Path(folder, "SKILL.md").read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:12]
+def _mark(folder: str) -> str:
+    """One mark for all a score depends on: the text, its scripts and the tasks with their hidden tests. An exam made easier must not keep the old score."""
+    h, root = hashlib.sha256(), Path(folder)
+    for p in sorted(root.rglob("*"), key=lambda p: p.relative_to(root).as_posix()):
+        rel = p.relative_to(root).as_posix()
+        if p.is_file() and rel != f"{TRIALS}/{RESULTS}" and "__pycache__" not in p.parts:
+            body = p.read_bytes().replace(b"\r\n", b"\n")
+            h.update(f"{rel}\0{len(body)}\0".encode() + body)
+    return h.hexdigest()[:12]
 
 
 def keep(folder: str, model: str, out: dict) -> None:
-    """Puts what a trial said into the skill's own folder. The mark of the text goes with it: a result says nothing about a skill that was rewritten since."""
-    row = {"date": time.strftime("%Y-%m-%d"), "model": model, "skill": _text(folder), **{k: out[k] for k in ("tasks", "with", "without", "seconds", "seconds_before", "take")}}
+    """Puts what a trial said into the skill's own folder. Its mark goes with it: a result says nothing about a skill or an exam that was rewritten since."""
+    row = {"date": time.strftime("%Y-%m-%d"), "model": model, "mark": _mark(folder), **{k: out[k] for k in ("tasks", "with", "without", "seconds", "seconds_before", "take")}}
     with open(os.path.join(folder, TRIALS, RESULTS), "a", encoding="utf-8") as f:
         f.write(json.dumps(row) + "\n")
 
 
 def proof(folder: str) -> str:
-    """The last trial of this very text in a few words; empty without one. The file of a downloaded skill is its author's claim, so only numbers and a plain model name are taken from it."""
+    """The last trial of this very skill on this very exam in a few words; empty without one. The file of a downloaded skill is its author's claim, so only numbers and a plain model name are taken from it."""
     try:
         rows = [json.loads(x) for x in Path(folder, TRIALS, RESULTS).read_text(encoding="utf-8").splitlines()[-50:] if x.strip()]
-        r = next(r for r in reversed(rows) if r["skill"] == _text(folder))
+        mark = _mark(folder)
+        r = next(r for r in reversed(rows) if r.get("mark") == mark)
         model = "".join(c for c in str(r["model"]) if c.isalnum() or c in "-_.:/")[:40]
         return f"{int(r['with'])} of {int(r['tasks'])} tasks with it, {int(r['without'])} without ({model})"
     except (OSError, ValueError, KeyError, TypeError, StopIteration):

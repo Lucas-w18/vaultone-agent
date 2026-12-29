@@ -382,6 +382,7 @@ def test_the_thing_a_shot_is_about_stays_in_the_picture_until_the_last_frame():
 
 def test_nobody_is_filmed_inside_a_chair_and_who_sits_right_is_left_alone(tmp_path):
     """A chair back went through a chest and nobody said so: only a head, a chest and feet were asked (12-28)."""
+    pytest.importorskip("playwright.sync_api")
     def block(thing, x, y, z, w, h, d):
         return {"thing": thing, "x": x, "y": y, "z": z, "w": w, "h": h, "d": d}
     sit = {"who": "a", "x": 0, "z": 0, "face": 0, "pose": "sit"}

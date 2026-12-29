@@ -431,3 +431,4 @@ def test_the_studio_counts_its_own_first_takes(tmp_path):
     t = film.tally(notes)
     assert (t["shots"], t["first"], t["takes"]) == (2, 1, 3)
     assert len(t["why"]) == 1 and t["why"][0].endswith("shot 2: two bears")
+    assert t["look"] == ["shot 2, take 1"]                       # it is in the film though nobody passed it

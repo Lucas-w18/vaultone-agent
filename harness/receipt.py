@@ -49,3 +49,14 @@ def of(log: list[dict], workspace: str) -> str:
     if no := [f"{c['tool']} {_what(c['args'])}".strip() for c in log if c["decision"] in ("never", "ask-denied", "hook-blocked")]:
         lines.append("REFUSED, so not done: " + _list(no))
     return "\n".join("- " + x for x in lines) or "- nothing: no file written, no command run, no page opened (no tool was used). There are only the words."
+
+
+def short(log: list[dict]) -> str:
+    """The same in numbers, for a phone: a cheerful last sentence can hide a command that failed. No command or path in it: it travels in a notification."""
+    ran = [c for c in log if c["decision"] in ("do", "ask-approved")]
+    wrote = {_what(c["args"]) for c in ran if c["tool"] in WRITES and not c["is_error"]}
+    exits = [c["exit"] for c in ran if c["tool"] == "bash" and c.get("exit")]
+    wrong = sum(bool(c["is_error"]) for c in ran if not c.get("exit"))
+    no = sum(c["decision"] in ("never", "ask-denied", "hook-blocked") for c in log)
+    return ", ".join(x for x in (f"{len(wrote)} files written" if wrote else "", f"{len(exits)} commands FAILED (exit {', '.join(map(str, dict.fromkeys(exits)))})" if exits else "",
+                                 f"{wrong} steps went wrong" if wrong else "", f"{no} refused" if no else "") if x)
