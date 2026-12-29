@@ -52,6 +52,14 @@ speed bump, not a sandbox.
 - web_fetch: *
 - browse: *
 - browser_act: *
+<!-- Desktop rules match the action and program, e.g. "press Send in Outlook". -->
+- desktop: list windows
+- desktop: read *
+- desktop: picture *
+- desktop: press *
+- desktop: type *
+- desktop: choose *
+- desktop: scroll *
 - generate_image: *
 - generate_video: *
 - generate_3d: *

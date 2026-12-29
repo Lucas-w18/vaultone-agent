@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `desktop`: the agent reads and operates ordinary Windows programs through Windows' own accessibility controls, without your mouse and without pictures.
+  It asks before every press, in plain words ("press Send in Outlook"), looks again after you answered, and never reads a password field. Calculator,
+  Explorer, Paint and a form were tried; a normal window is read in under a third of a second.
 - `vaultone-gate`: your DELEGATION.md also works inside Claude Code and Codex, as a hook that checks every call. It only makes them stricter. Tried in both
   apps: protected files, forbidden commands and pushes were stopped, ordinary edits went through.
 - A draft of an open format: [The agent is a folder](docs/AGENT-FOLDER.md). What exists already (AGENTS.md, skills, MCP) stays as it is; rules, trials and

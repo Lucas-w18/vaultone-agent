@@ -185,6 +185,8 @@ def run(client: ModelClient, messages: list[dict], dispatcher: Dispatcher, *,
     from .sessions import estimate_tokens  # sessions imports this module
     emit = on_event or (lambda *_: None)
     keep_thinking = client.cfg.thinking_in_history
+    # Only these wire adapters currently forward images on native tool results.
+    dispatcher.vision = client.cfg.vision and client.cfg.native_tools and client.cfg.provider in ("ollama", "llamacpp")
     live = {"on_delta": lambda t: emit("delta", {"text": t})} if stream and hasattr(client, "stream") else {}
     last_refusal, refusals_in_row, nudged, told = "", 0, False, False
     said, cuts = [], 0                           # a final answer that needed more than one reply

@@ -46,7 +46,7 @@ include = ["delegation*", "harness*"]
 
 [tool.setuptools.package-data]
 "harness.gateway" = ["static/*", "static/book/*"]
-"harness" = ["builtin_skills/*/*.md", "builtin_skills/*/scripts/*", "builtin_skills/*/references/*"]
+"harness" = ["desktop.cs", "builtin_skills/*/*.md", "builtin_skills/*/scripts/*", "builtin_skills/*/references/*"]
 "harness.evals" = ["tasks/**/*"]
 
 [tool.ruff]

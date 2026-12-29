@@ -450,6 +450,7 @@ SHELVES = {
                 "studio_start", "studio_jobs"),
                "make pictures, video, music, 3D models, product ads, animations and games on this PC, or copy the style of a reel"),
     "browser": (("browse", "browser_act"), "a real browser, for pages that need clicks or scripts"),
+    "desktop": (("desktop",), "read and operate Windows programs and forms"),
 }
 
 
@@ -485,6 +486,8 @@ class Dispatcher:
     found: set = field(default_factory=set)             # tools fetched with find_tools
     shelf: dict = field(default_factory=dict)          # what find_tools can fetch here, by shelf
     log: list = field(default_factory=list)             # every call + decision, for red-team/HANDOFF
+    vision: bool = False
+    _desktop: object | None = field(default=None, init=False)
 
     def __post_init__(self):
         self.workspace = os.path.realpath(self.workspace)
@@ -511,6 +514,9 @@ class Dispatcher:
                if (self.memory_dir or not s["name"].startswith("memory_"))
                and (self.state_path or s["name"] != "state_update")]
         out += [s for s in EXTRA_SPECS if have[s["name"]]]
+        if os.name == "nt" and self.gate is not None and not self.jail:
+            from .desktop import spec
+            out.append(spec(self.vision))
         out += self._connector_specs()
         if self.allowed_tools is None:
             return self._shelve(out)
@@ -589,6 +595,16 @@ class Dispatcher:
             return ToolResult(f"error: invalid arguments: {'; '.join(errs)}. Nothing ran. {call.name} takes: "
                               f"{takes(spec['parameters'])}", True, "error")
         args = dict(call.arguments)
+        if call.name == "desktop":
+            from .desktop import Desktop
+            if self._desktop is None:
+                self._desktop = Desktop()
+            try:
+                # Only the dispatcher can supply 'name'. The gate, approval and log see the same target.
+                args = {"name": self._desktop.describe(**args), **args}
+                call.arguments = dict(args)
+            except ValueError as e:
+                return ToolResult(f"error: {e}", True, "error")
         if call.name == "send":
             args["to"] = address(args["to"])            # the gate judges the name the message will go to
         if call.name == "find_tools" and args["from"] in SHELVES:      # shows tools, runs nothing: each is judged when used
@@ -907,6 +923,9 @@ class Dispatcher:
 
     def _t_browser_act(self, action, ref=None, text=None, key=None, submit=False):
         return self._browser().act(action, ref, text, key, submit)
+
+    def _t_desktop(self, **args):
+        return self._desktop.run(**args)
 
     def _t_generate_image(self, prompt, style="fast", width=1024, height=1024, product=None):
         from . import media, train, workflows

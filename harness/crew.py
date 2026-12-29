@@ -282,6 +282,8 @@ def read(answer: str) -> dict:
                     "speaker": speaker if speaker in known else (who[0] if s.get("line") and who else ""), **_by_hand(s)})
         if out[-1]["move"] == "selfie":
             out[-1].update({k: _own_lens(out[-1][k]) for k in ("start", "action", "face", "end") if out[-1].get(k)})
+        elif out[-1]["move"] == "handheld":              # "looks up into the phone": in 3 of 3 takes somebody stood there and held one, the same woman twice (12-29)
+            out[-1].update({k: re.sub(r"\b(into|toward|towards) the (?:phone|camera)\b", r"\1 the lens", str(out[-1][k])) for k in ("start", "action", "face", "end") if out[-1].get(k)})
         out[-1].update(marks=_marks(out[-1], who, before), hands=_hands(out[-1]), sounds=_sounds(s.get("sounds")),
                        join="continue" if len(out) > 1 and str(s.get("join") or "").strip().lower().startswith("cont") else "cut")
     if not out:

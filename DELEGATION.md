@@ -38,6 +38,13 @@ Never glob starting with `**/` matches that file outside the workspace too.
 - web_fetch: *
 - browse: *
 - browser_act: *
+- desktop: list windows
+- desktop: read *
+- desktop: picture *
+- desktop: press *
+- desktop: type *
+- desktop: choose *
+- desktop: scroll *
 - generate_image: *
 - generate_video: *
 - make_ad: *

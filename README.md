@@ -89,6 +89,12 @@ In a chat, one conversation can take on the role of any of them.
 **Codes.** Files, shell, web, browser and tests, with long runs that stay fast and pick up where they stopped.
 A second model can check the work of the first.
 
+**Fills in Windows forms.** Ask the agent to find an open program, fill a field, choose an item or press a button.
+The `desktop` tool uses Windows accessibility controls and leaves your mouse alone. It asks by default, with a prompt
+like `press Send in Outlook`. In `DELEGATION.md` you can allow reads separately. Read a window for a list of controls,
+then read a control's `ref` for its branch and up to 4,000 characters of its value. Only the latest reading's numbers
+work. Protected controls are skipped and prevent a window picture.
+
 **Makes things.** From the phone or the terminal, on your own graphics card:
 
 - **Films** from an idea: story, cast, a 3D plan you can walk around in and change by hand, stills, moving shots with speech,

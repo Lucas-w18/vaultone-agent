@@ -341,5 +341,6 @@ def test_a_chair_with_a_number_is_a_seat_and_what_stands_on_it_sits():
 
 def test_who_films_himself_gets_no_second_phone():
     shot = {"size": "close-up", "seconds": 3, "who": ["a"], "start": "a films himself with his phone by the door", "action": "a looks into the phone and speaks into it", "line": "Fine."}
-    b = crew.read(json.dumps({"cast": [{"id": "a", "look": "a man of 28"}], "place": {"look": "a room"}, "shots": [{**shot, "move": "selfie"}, {**shot, "move": "static"}]}))
+    b = crew.read(json.dumps({"cast": [{"id": "a", "look": "a man of 28"}], "place": {"look": "a room"}, "shots": [{**shot, "move": "selfie"}, {**shot, "move": "static"}, {**shot, "move": "handheld", "start": "", "action": "a looks up into the phone, his own phone on the table", "line": ""}]}))
+    assert "into the lens, his own phone on the table" in b["shots"][2]["action"]          # who is filmed by hand holds none either; a phone of the story stays
     assert "phone" not in crew.motion(b, 0) + b["shots"][0]["start"] and "into the lens" in crew.motion(b, 0) and "into the phone" in crew.motion(b, 1)
