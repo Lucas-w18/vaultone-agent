@@ -6,8 +6,8 @@ from pathlib import Path
 import pytest
 
 
-@pytest.mark.parametrize("swap_fails", [False, True])
-def test_export_omits_internal_files_even_on_failure(tmp_path, monkeypatch, swap_fails):
+@pytest.mark.parametrize("swap_fails, leftover", [(False, False), (True, False), (False, True)])
+def test_export_omits_internal_files_even_on_failure(tmp_path, monkeypatch, swap_fails, leftover):
     script = Path(__file__).resolve().parents[1] / "scripts" / "release.py"
     if not script.exists():
         pytest.skip("release tooling is omitted from the public snapshot")
@@ -24,6 +24,10 @@ def test_export_omits_internal_files_even_on_failure(tmp_path, monkeypatch, swap
         path = source / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("# fixture\n", encoding="utf-8")
+    if leftover:                                 # its only use is cut out: the public style check would be red
+        public.add("harness/a.py")
+        (source / "harness").mkdir()
+        (source / "harness/a.py").write_text("import json\n# private>\njson.dumps(1)\n# <private\n", encoding="utf-8")
     git = ["git", "-C", str(source), "-c", "user.name=fixture", "-c", "user.email=test@example.com"]
     subprocess.run([*git, "add", "-A"], check=True)
     subprocess.run([*git, "commit", "-qm", "fixture"], check=True)
@@ -32,7 +36,7 @@ def test_export_omits_internal_files_even_on_failure(tmp_path, monkeypatch, swap
     monkeypatch.setattr(release, "makers_missing", lambda out: [])
     release.ROOT = str(source)
     release.SWAPS = {"README.md": [("missing" if swap_fails else "fixture", "public")]}
-    assert release.main(str(out)) == int(swap_fails)
+    assert release.main(str(out)) == int(swap_fails or leftover)
     assert not (out / "docs/agents").exists()
     assert all(not (out / name).exists() for name in private)
     if not swap_fails:
