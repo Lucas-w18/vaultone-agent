@@ -469,6 +469,8 @@ class Film:
         # without the things the story is about: a bear on this sheet came back in every shot, orange and as large as a child (12-26)
         about = {p["thing"] for p in self.b.get("props") or []}
         room = [x for x in b["set"] if x["thing"] not in about]
+        if n is None:           # a television that faces the sofa stands with its back to this camera: it was drawn as a blank panel over half the picture, five times of five, and without it never (12-30)
+            room = [x for x in room if not (re.search(r"\b(television|tv|screen|monitor)\b", x["thing"], re.I) and x.get("z", 0) > .6)]
         whole = {"size": "wide shot", "angle": "eye level", "move": "static", "camera": None, "lens": None}
         if n is not None:
             whole, room = {"move": "static"}, [{k: v for k, v in x.items() if k != "only"} for x in room if not x.get("only") or n + 1 in x["only"]]

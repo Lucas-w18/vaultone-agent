@@ -355,7 +355,8 @@ def test_a_corner_is_drawn_beside_the_first_picture_of_the_place_unless_it_is_el
 
 
 def test_the_empty_place_is_drawn_without_the_thing_the_story_is_about(tmp_path, monkeypatch):
-    b = crew.read(json.dumps({"cast": [], "place": {"look": "a landing"}, "set": [{"thing": "steel lift", "w": 1, "h": 2, "d": 1, "x": 0, "z": -2}, {"thing": "rose bear", "w": .2, "h": .25, "d": .2, "x": 0, "z": -1}],
+    b = crew.read(json.dumps({"cast": [], "place": {"look": "a landing"}, "set": [{"thing": "steel lift", "w": 1, "h": 2, "d": 1, "x": 0, "z": -2}, {"thing": "rose bear", "w": .2, "h": .25, "d": .2, "x": 0, "z": -1},
+                                                                                                   {"thing": "television", "w": 1.1, "h": .6, "d": .1, "x": 0, "z": 1.2}, {"thing": "small TV", "w": .6, "h": .4, "d": .1, "x": 0, "z": -2}],
                               "props": [{"thing": "rose bear", "look": "a bear of roses"}], "shots": [{"size": "wide shot", "action": "x", "seconds": 2}]}))
     film.Film.begin(str(tmp_path), b, True)
     f, told = film.Film(str(tmp_path), {}, FF or "ffmpeg"), []
@@ -365,6 +366,7 @@ def test_the_empty_place_is_drawn_without_the_thing_the_story_is_about(tmp_path,
     monkeypatch.setattr("harness.workflows.scene", lambda cfg, picture, words, *a, **k: told.append(words) or "g")
     f.run = lambda g: b"png"
     f.place()
+    assert "small TV" in told[0] and "television" not in told[0]            # the one in front turns its back to the camera
     assert "steel lift" in told[0] and "rose bear" not in told[0] and "rose bear" not in (tmp_path / "empty" / "set.json").read_text(encoding="utf-8").split('"props"')[0]
 
 

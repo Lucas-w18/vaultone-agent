@@ -15,6 +15,30 @@ games, and one clear place to say yes or no. An independent project that works w
 
 ![The phone app: agents, the Create card, the gallery, a game job](https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/docs/images/phone-app.png)
 
+## Start with one piece: rules your agents can't argue with
+
+Already working in Claude Code or Codex? In the folder of your project, without the rest of VaultOne:
+
+```sh
+uv tool install git+https://github.com/Lucas-w18/vaultone-agent
+vaultone-gate on
+```
+
+You write down once what needs your yes and what never happens. Plain code checks every call against it; no model decides,
+so no prompt can talk its way around it:
+
+```markdown
+## Ask
+- bash: *git push*
+## Never
+- read_file: **/.env
+- edit_file: migrations/**
+```
+
+`vaultone-gate on` writes a few starter rules, plugs into both apps, leaves your own settings as they are and shows what it stops.
+With 18 attacks, 23 harmful calls ran without the gate and none with it ([results](docs/security/redteam_results.md)). Its limit: a
+program that an allowed command starts is not watched. How it works, and the idea behind it: [The agent is a folder](docs/AGENT-FOLDER.md).
+
 ## Install
 
 One line. It needs nothing installed first, not even Python:
@@ -72,27 +96,7 @@ VaultOne reads the common file formats and protocols, so what you made in one to
 `vaultone bring` changes nothing in the other tools. Keys it finds in their settings go to one private file, not into the
 connector list, and what comes in asks before it acts.
 
-**And the other way round: your rules in the tools you already use.** Write down once what may happen without you, what needs
-your yes and what never happens. The same file is enforced here, in Claude Code and in Codex, by code that checks every call:
-
-```markdown
-## Ask
-- bash: *git push*
-## Never
-- read_file: **/.env
-- edit_file: migrations/**
-```
-
-Under a minute, in the folder of your project, without the rest of VaultOne:
-
-```sh
-uv tool install git+https://github.com/Lucas-w18/vaultone-agent
-vaultone-gate on
-```
-
-It writes a few starter rules, plugs into Claude Code and Codex, and shows what it stops. Your own settings stay as they are.
-How it works: [The agent is a folder](docs/AGENT-FOLDER.md). It also describes the idea behind this project: instructions,
-rules, playbooks and memory are plain files you own, and any model can pick them up and go on.
+The other way round works too: your rules here also hold [in Claude Code and Codex](#start-with-one-piece-rules-your-agents-cant-argue-with).
 
 ## What it does
 
