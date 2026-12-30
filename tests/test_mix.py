@@ -446,3 +446,5 @@ def test_a_song_with_a_hole_in_it_is_made_again(tmp_path, monkeypatch):
     monkeypatch.setattr(film.Film, "run", lambda self, seconds: made.pop(0))
     f.score()
     assert len(made) == 1 and 6.8 < f._plays("music.mp3") < 7.3 and not (tmp_path / "song.mp3").exists()      # the first stopped after 2 s, the second plays past the end
+    f.write("whole.mp3", song((0, 8)))
+    assert 7.8 < f._plays("whole.mp3") < 8.3                    # a song without any silence was measured as a video, and the film stopped with an error (12-30)

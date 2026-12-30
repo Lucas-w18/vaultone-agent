@@ -1773,9 +1773,9 @@ class Film:
 
     def _plays(self, name: str) -> float:
         """How many seconds a song goes on before it is silent for the first time."""
-        heard = self._ff("-i", self.path(name), "-af", "silencedetect=n=-50dB:d=0.7,ametadata=print:file=-", "-f", "null", "-").decode(errors="replace")
-        gone = re.search(r"silence_start=([\d.]+)", heard)
-        return float(gone[1]) if gone else length(self.ffmpeg, self.path(name))
+        # silence is laid behind it, so a song without a hole ends in one too
+        heard = self._ff("-i", self.path(name), "-af", "apad=pad_dur=1,silencedetect=n=-50dB:d=0.7,ametadata=print:file=-", "-f", "null", "-").decode(errors="replace")
+        return float(re.search(r"silence_start=([\d.]+)", heard)[1])
 
     def narrate(self) -> None:
         """The narrator's lines in one recording, so it is one voice in one mood; voice.json says where each line lies in it."""
