@@ -1760,7 +1760,22 @@ class Film:
         if tags and (self.b.get("score") or {}).get("mode", "own") == "own" and not self.has("music.mp3"):
             self.say("Playing the music")
             with contextlib.suppress(RuntimeError):      # no music model here: the film has its room sound
-                self.write("music.mp3", self.run(wf.music(self.cfg, tags + ", instrumental, no vocals", int(sum(x["seconds"] for x in self.b["shots"])) + 6, beat.said(tags))))
+                need, longest = sum(x["seconds"] for x in self.b["shots"]) + 3, -1.0
+                for _ in range(3):                       # one piece ended after 7 s and another began 3 s later: a hole in the middle of a quiet film (12-30)
+                    song = self.run(wf.music(self.cfg, tags + ", instrumental, no vocals", int(need) + 9, beat.said(tags)))
+                    self.write("song.mp3", song)
+                    if (plays := self._plays("song.mp3")) > longest:
+                        longest = plays
+                        self.write("music.mp3", song)
+                    if plays >= need:
+                        break
+                os.remove(self.path("song.mp3"))
+
+    def _plays(self, name: str) -> float:
+        """How many seconds a song goes on before it is silent for the first time."""
+        heard = self._ff("-i", self.path(name), "-af", "silencedetect=n=-50dB:d=0.7,ametadata=print:file=-", "-f", "null", "-").decode(errors="replace")
+        gone = re.search(r"silence_start=([\d.]+)", heard)
+        return float(gone[1]) if gone else length(self.ffmpeg, self.path(name))
 
     def narrate(self) -> None:
         """The narrator's lines in one recording, so it is one voice in one mood; voice.json says where each line lies in it."""

@@ -433,3 +433,16 @@ def test_the_studio_counts_its_own_first_takes(tmp_path):
     assert (t["shots"], t["first"], t["takes"]) == (2, 1, 3)
     assert len(t["why"]) == 1 and t["why"][0].endswith("shot 2: two bears")
     assert t["look"] == ["shot 2, take 1"]                       # it is in the film though nobody passed it
+
+
+def test_a_song_with_a_hole_in_it_is_made_again(tmp_path, monkeypatch):
+    f = film.Film.__new__(film.Film)
+    f.folder, f.ffmpeg, f.cfg, f.say, f.b = str(tmp_path), FF, {}, lambda text: None, {"music": "soft piano, 70 bpm", "shots": [{"seconds": 1}, {"seconds": 1}]}
+    song = lambda *loud: subprocess.run([FF, "-v", "error", "-f", "lavfi", "-i", f"sine=f=300:d=8,volume='{'+'.join(f'between(t,{a},{b})' for a, b in loud)}':eval=frame", "-f", "mp3", "-"],  # noqa: E731
+                                        capture_output=True, check=True).stdout
+    made = [song((0, 2), (5, 8)), song((0, 7)), song((0, 8))]
+    from harness import workflows
+    monkeypatch.setattr(workflows, "music", lambda cfg, tags, seconds, bpm: seconds)
+    monkeypatch.setattr(film.Film, "run", lambda self, seconds: made.pop(0))
+    f.score()
+    assert len(made) == 1 and 6.8 < f._plays("music.mp3") < 7.3 and not (tmp_path / "song.mp3").exists()      # the first stopped after 2 s, the second plays past the end

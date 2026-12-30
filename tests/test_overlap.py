@@ -40,7 +40,7 @@ def test_brown_floorboards_are_not_red_roses():
 
 def test_another_bear_than_ours_is_astray_also_where_the_plan_hides_it(tmp_path, monkeypatch):
     f = film.Film.__new__(film.Film)
-    f.dir, f.ffmpeg, f.b = str(tmp_path), "", {"product": "rose-bear", "props": [{"thing": "rose bear"}]}
+    f.folder, f.ffmpeg, f.b = str(tmp_path), "", {"product": "rose-bear", "props": [{"thing": "rose bear"}]}
     def png(im):
         out = io.BytesIO()
         im.save(out, "png")

@@ -145,6 +145,16 @@ def test_the_time_line_follows_the_voice_and_ends_right_after_it():
     assert 0 < d["said"] - words[-1]["at"] < d["seconds"] - words[-1]["at"]
 
 
+def test_a_last_picture_that_is_held_keeps_its_music(tmp_path):
+    e = pe.Edit(str(tmp_path), str(tmp_path), lambda text: None)
+    os.makedirs(e.at(""), exist_ok=True)
+    e.ff("-f", "lavfi", "-i", "sine=f=300:d=12", str(tmp_path / "music.mp3"))
+    e.ff("-f", "lavfi", "-i", "sine=f=500:d=2", e.at("voice.wav"))
+    e.sound({"faster": 1}, {"seconds": 6, "said": 2.0, "shots": [{"at": 0, "pops": []}], "sounds": []}, [(0, 2, 0)])
+    bed = np.frombuffer(e.ff("-i", e.at("bed.wav"), "-f", "f32le", "-ac", "1", "-ar", "1000", "-"), np.float32)
+    assert abs(bed[4200:4600]).max() > .02 and abs(bed[5980:]).max() < .02                                              # 1.5 s of nothing ended a quiet film (12-30)
+
+
 def test_the_music_stops_and_dies_away_in_a_room():
     out = pe.ring(np.sin(np.arange(96000) / 20).astype(np.float32).reshape(-1, 2) * .2, 48000, 2)
     loud = [float(np.sqrt((out[int(a * 48000):int(a * 48000) + 4800] ** 2).mean())) for a in (.8, 1.05, 1.5, 1.9)]

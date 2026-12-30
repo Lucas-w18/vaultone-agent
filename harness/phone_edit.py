@@ -849,7 +849,7 @@ class Edit:
         near = lambda i: rise[max(0, i - 1):i + 2].max() if 0 <= i < len(rise) else 0  # noqa: E731
         lead = max(range(min(100, max(1, len(rise) - int(t * 50) - 3))), key=lambda k: sum(near(k + round(h * 50)) for h in hits)) / 50
         # the music stops on its strongest beat after the last word and rings out. All reels broke off .6 s after the word, the song wherever it was: "awkward ending or cut" (owner, 12-29)
-        after = min(d.get("said", t - .6), t - .4)
+        after = max(min(d.get("said", t - .6), t - .4), t - 1.3)              # a last picture held for longer keeps its music: a quiet film ended in 1.5 s of nothing (12-30)
         stop = min(t - .15, max((after + .15 + k / 50 for k in range(26)), key=lambda x: near(round((lead + x) * 50))) + .22)
         self.ff("-ss", f"{lead:.2f}", "-stream_loop", "-1", "-i", music, "-af", f"aresample=48000,aformat=sample_fmts=flt:channel_layouts=stereo,atrim=0:{stop:.3f},loudnorm=I=-24,aresample=48000", "-c:a", "pcm_f32le", "-y", self.at("bed.wav"))
         bed = np.frombuffer(self.ff("-i", self.at("bed.wav"), "-f", "f32le", "-ac", "2", "-ar", "48000", "-"), np.float32).reshape(-1, 2)
