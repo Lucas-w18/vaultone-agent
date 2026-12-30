@@ -323,6 +323,15 @@ def test_another_corner_of_the_place_has_its_own_picture_and_words(tmp_path, mon
     assert "a landing" in f._key(0).lower() and "the inside of a lift" in f._key(3).lower() and "a landing" not in f._key(3).lower()
 
 
+def test_the_video_model_is_not_told_that_it_rains_outside(tmp_path):
+    plan = lambda *sounds: json.dumps({"cast": [], "place": {"look": "a flower shop", "sounds": list(sounds)}, "shots": [{"size": "wide shot", "action": "x", "seconds": 2}]})      # noqa: E731
+    film.Film.begin(str(tmp_path / "a"), crew.read(plan("rain on the glass door", "warm bulb hum", "wet street dripping")), True)
+    film.Film.begin(str(tmp_path / "b"), crew.read(plan("heavy rain")), True)
+    a, b = (film.Film(str(tmp_path / x), {}, FF or "ffmpeg") for x in "ab")
+    assert "The sound: warm bulb hum." in a._key(0) and "glass door" not in a._key(0) and "a quiet room" in b._key(0)
+    assert crew.bed(a.b) == ["rain on the glass door", "warm bulb hum", "wet street dripping"]                       # the film's own sound keeps it
+
+
 def test_the_same_place_at_night_is_its_first_picture_with_other_light(tmp_path, monkeypatch):
     night = "night, only the floor lamp at the left is on"
     shot = lambda when="": {"size": "wide shot", "action": "x", "seconds": 2, "when": when}                              # noqa: E731

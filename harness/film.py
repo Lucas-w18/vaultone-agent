@@ -718,6 +718,8 @@ class Film:
         # LTX-2.5's own guide: the shot first, one light told once. It was told three times, with notes in brackets and what it is not (12-27)
         light = " ".join(x for x in (crew.light(at) or crew._s(at["place"].get("when")), crew._s(crew.grade(at))) if x)
         light = re.sub(r"\s*\([^)]*\)|,\s*(?:no|not|without)\b[^,.;]*|,[^,.;]*\bshots?\b[^,.;]*", "", light)
+        # the video model draws what it is told it hears: "rain on the glass door" rained inside the flower shop, on the same shot and seed the counter stayed dry without it (12-30)
+        hum = [x for x in crew.bed(at) if not re.search(r"\b(?:rain|wet|drip|storm|thunder|snow|hail|puddle)", x, re.I)]
         shot = self.b["shots"][n]
         shot = crew._s(", ".join(x for x in (shot.get("size"), shot.get("angle")) if x))
         return " ".join([*(f"Image {i}: {crew._s(name)[:-1]}. {crew._s(x)}" for i, (name, x) in enumerate(zip(names, looks, strict=True), 1)),
@@ -725,7 +727,7 @@ class Film:
                          *(f"The {self.b['props'][k]['thing']} stays there the whole time, still, its front turned to the camera{re.sub('.* as tall as', ', no bigger than', self._tall(k, '{}'))}." for k in things),      # "in full view, 25 cm tall" made it stand up on the floor (12-27)
                          crew.once(crew.motion(self.b, n), [self.b["props"][k]["thing"] for k in things]).replace(", the same picture coming to life", "").replace("Everything that is not named stays still and unchanged.", "").strip(),
                          f"{crew._s(names[0] + ' is alone')[:-1]}, nobody else is around." if len(who) == 1 else "Nobody else is around." if who else "Nobody is in the picture.", "Real skin with pores, natural small movements." if who else "", light,
-                         crew._s("The sound: " + ", ".join(crew.bed(at))) if crew.bed(at) else "The sound: a quiet room."])      # the sixth thing LTX's guide asks for; without it the model invented a sound of its own (12-28)
+                         crew._s("The sound: " + ", ".join(hum)) if hum else "The sound: a quiet room."])      # the sixth thing LTX's guide asks for; without it the model invented a sound of its own (12-28)
 
     def _note(self, n: int, take: int, **what) -> None:
         """What was said of a take, with its date: `tally` counts them, so a change to the studio shows in its next films."""

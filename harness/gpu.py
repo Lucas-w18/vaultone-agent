@@ -373,7 +373,14 @@ def file_lock(path: str, *, timeout: float = 10.0, poll: float = 0.02, on_wait=N
               busy: str = "", may=None):
     """Hold an OS lock on `path`, waiting for whichever thread or process has it. `may`: is it our turn to try?"""
     with open(path, "a+") as f:
-        mine = lambda: (may is None or may()) and _try_lock(f)      # noqa: E731
+        def take() -> bool:
+            if not _try_lock(f):
+                return False
+            if may is None or may():
+                return True
+            _unlock(f)                          # asked before the lock was ours, the answer was old: a self-test got into the gap of a film that had just let go (12-30)
+            return False
+        mine = lambda: (may is None or may()) and take()      # noqa: E731
         if not mine():
             if on_wait:
                 on_wait()
@@ -387,7 +394,7 @@ def file_lock(path: str, *, timeout: float = 10.0, poll: float = 0.02, on_wait=N
                 again = time.monotonic() + poll
                 while may is not None and time.monotonic() < again - .002 and may():
                     time.sleep(.002)
-                    if _try_lock(f):
+                    if take():
                         break
                 else:
                     time.sleep(max(0.0, again - time.monotonic()))
