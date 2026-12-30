@@ -186,6 +186,7 @@ WARM = 16                                               # frames filmed before a
 ROOF = "Indoors: the plain ceiling of the room closes the top of the picture."                  # not named, it became the dawn sky (3 of 3, 12-23)
 BELOW = r"\b(trousers|pants|jeans|skirt|shorts|shoes?|boots?|sneakers|sandals|socks?|barefoot|bare feet|apron|belt|leggings|tights|heels)\b"
 SMALL = .12                                             # a head under this share of the picture's height is cast in an enlarged cut-out
+CHEST = .19                                             # a head under this share is no medium close-up, whatever the plan calls it
 
 
 def copied(scene: bytes, made: bytes) -> bool:
@@ -721,7 +722,11 @@ class Film:
         # the video model draws what it is told it hears: "rain on the glass door" rained inside the flower shop, on the same shot and seed the counter stayed dry without it (12-30)
         hum = [x for x in crew.bed(at) if not re.search(r"\b(?:rain|wet|drip|storm|thunder|snow|hail|puddle)", x, re.I)]
         shot = self.b["shots"][n]
-        shot = crew._s(", ".join(x for x in (shot.get("size"), shot.get("angle")) if x))
+        # "Medium close-up" over a plan that stands him further back was filmed as both: the same man twice, 2 of 2; called what the plan shows, once, 0 of 2 on the same seeds (12-30)
+        seen = self._seen(n)
+        head = max((seen.get(w, {}).get("head") or 0 for w in who), default=0)
+        size = "medium shot" if shot.get("size") == "medium close-up" and 0 < head < CHEST else shot.get("size")
+        shot = crew._s(", ".join(x for x in (size, shot.get("angle")) if x))
         return " ".join([*(f"Image {i}: {crew._s(name)[:-1]}. {crew._s(x)}" for i, (name, x) in enumerate(zip(names, looks, strict=True), 1)),
                          f"Image {len(names) + 1}: the empty place{'' if names else ', ' + str(at['place'].get('look') or '')}.", f"{crew.MEDIA[self.b['medium']].get('moving', 'A real live-action film')} in the place of Image {len(names) + 1}.", shot, crew._s(said),
                          *(f"The {self.b['props'][k]['thing']} stays there the whole time, still, its front turned to the camera{re.sub('.* as tall as', ', no bigger than', self._tall(k, '{}'))}." for k in things),      # "in full view, 25 cm tall" made it stand up on the floor (12-27)

@@ -323,6 +323,18 @@ def test_another_corner_of_the_place_has_its_own_picture_and_words(tmp_path, mon
     assert "a landing" in f._key(0).lower() and "the inside of a lift" in f._key(3).lower() and "a landing" not in f._key(3).lower()
 
 
+def test_the_video_model_is_told_the_shot_size_the_plan_shows(tmp_path):
+    film.Film.begin(str(tmp_path), crew.read(json.dumps({"cast": [{"id": "man", "look": "a man of 38, red hair"}], "place": {"look": "a shop"},
+                                                         "shots": [{"size": "medium close-up", "who": ["man"], "action": "he leans in", "seconds": 3}]})), True)
+    f = film.Film(str(tmp_path), {}, FF or "ffmpeg")
+    plan = lambda head: f.write("view.json", json.dumps([{"people": [{"who": "man", "in": True, "sees": "front", "head": head}]}]).encode())      # noqa: E731
+    assert "Medium close-up" in f._key(0)                                                                              # no plan yet
+    plan(.14)
+    assert "Medium shot" in f._key(0) and "close-up" not in f._key(0).lower()
+    plan(.22)
+    assert "Medium close-up" in f._key(0)
+
+
 def test_the_video_model_is_not_told_that_it_rains_outside(tmp_path):
     plan = lambda *sounds: json.dumps({"cast": [], "place": {"look": "a flower shop", "sounds": list(sounds)}, "shots": [{"size": "wide shot", "action": "x", "seconds": 2}]})      # noqa: E731
     film.Film.begin(str(tmp_path / "a"), crew.read(plan("rain on the glass door", "warm bulb hum", "wet street dripping")), True)
