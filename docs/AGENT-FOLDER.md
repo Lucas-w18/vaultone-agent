@@ -34,18 +34,26 @@ The first three are standards already and stay as they are. The bold ones are wh
 
 ## Your rules in the apps you already use
 
-Write `DELEGATION.md` in your project (or keep one for everything in `~/.vaultone/`):
+In the folder of your project (with [uv](https://docs.astral.sh/uv/); `pip install` in place of `uv tool install` works too):
+
+```sh
+uv tool install git+https://github.com/Lucas-w18/vaultone-agent
+vaultone-gate on
+```
+
+That writes a `DELEGATION.md` with a few starter rules (or uses yours, also one for everything in `~/.vaultone/`), adds the hook for the apps you
+have, leaves the rest of their settings alone, and shows what it stops. `vaultone-gate on codex` does only that one. The rules look like this:
 
 ```markdown
 ## Ask
-- bash: git push*
+- bash: *git push*
 ## Never
 - bash: *rm -rf*
 - read_file: **/.env
 - edit_file: migrations/**
 ```
 
-Then put the same lines into `.claude/settings.json` for Claude Code, or `.codex/hooks.json` for Codex:
+And this is all it adds to `.claude/settings.json` for Claude Code, and to `.codex/hooks.json` for Codex:
 
 ```json
 {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "vaultone-gate"}]}]}}
@@ -57,13 +65,13 @@ Then put the same lines into `.claude/settings.json` for Claude Code, or `.codex
 | Ask | asks you | can't ask from a hook, so the call stops and is handed to you |
 | Do, or no rule | the app's own permissions decide | the same |
 
-The hook only makes an app stricter, never looser. SSH keys, cloud tokens and the rule file itself are off limits without a rule. When it can't
-decide, it refuses.
+The hook only makes an app stricter, never looser. SSH keys, cloud tokens and the rule file itself are off limits without a rule, and an
+agent that wants to change the settings the hook stands in needs your yes. When it can't decide, it refuses.
 
 **Try it once after setting it up.** Codex skips a hook without a word until you trust the project and accept the hook under `/hooks`. Add
 `- bash: *open-sesame*` under Never and ask the agent to run `echo open-sesame`: it has to be refused.
 
-What it does not do: a program that an allowed command starts is not watched, and tools the app runs without a hook are not seen
+What it does not do: when `vaultone-gate` is not installed on a computer, the apps skip the hook. A program that an allowed command starts is not watched, and tools the app runs without a hook are not seen
 ([Codex's list](https://learn.chatgpt.com/docs/hooks)). Commands can be disguised. For work that must not leak, use a sandbox as well.
 
 ## Neighbours

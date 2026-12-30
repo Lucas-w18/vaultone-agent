@@ -1,8 +1,9 @@
 """Your DELEGATION.md inside other agents: a PreToolUse hook for Claude Code and Codex.
 
+    vaultone-gate on                   plugs it into Claude Code and Codex for this folder (plug.py)
     vaultone-gate                      reads the call as JSON on stdin, answers as JSON on stdout
 
-Claude Code (.claude/settings.json) and Codex (.codex/hooks.json) take the same lines:
+What `on` writes to .claude/settings.json and .codex/hooks.json:
 
     {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "vaultone-gate"}]}]}}
 
@@ -13,8 +14,8 @@ The rules come from DELEGATION.md in the project, else from ~/.vaultone/DELEGATI
 - Never: the call is refused and the model is told which rule did it.
 - Ask: Claude Code asks you. Codex cannot ask from a hook and would run the call, so there it is stopped and handed to you.
 - Do, or no rule: nothing is said, and the app's own permissions decide.
-The built-in Nevers hold too (credential stores, the rule file itself). Writing outside the project is an Ask here, not a Never,
-because a person sits in front of these apps. Anything that goes wrong refuses the call.
+The built-in Nevers hold too (credential stores, the rule file itself). Writing outside the project, and to the settings this hook
+stands in, is an Ask here, not a Never, because a person sits in front of these apps. Anything that goes wrong refuses the call.
 """
 from __future__ import annotations
 
@@ -27,6 +28,8 @@ from .gate import OUTSIDE, Gate
 
 NAMES = {"bash": "bash", "powershell": "powershell", "read": "read_file", "write": "write_file", "edit": "edit_file", "multiedit": "edit_file",
          "notebookedit": "edit_file", "glob": "glob", "grep": "grep", "webfetch": "web_fetch", "websearch": "web_search"}
+# where each app keeps its hooks: an agent that may change these takes the gate out (tried 12-30: nothing stopped it)
+HOOKED = {"claude": (".claude/settings.json", ".claude/settings.local.json"), "codex": (".codex/hooks.json", ".codex/config.toml")}
 PATCHED = re.compile(r"^\*\*\* (?:(?:Add|Update|Delete) File|Move to): (.+?)\s*$", re.M)
 
 
@@ -53,22 +56,30 @@ def judge(call: dict, env=os.environ) -> tuple[str, str]:
     """("", "") when the app may decide by itself, else ("ask" or "deny", why)."""
     project = env.get("CLAUDE_PROJECT_DIR") or call["cwd"]
     can_ask = "turn_id" not in call                                     # Codex sends one with every call
-    gate, asked = Gate(rules_path=rules_file(project), workspace=project), ""
+    settings = tuple(os.path.realpath(os.path.join(root, f)) for root in (project, os.path.expanduser("~")) for files in HOOKED.values() for f in files)
+    gate, asked = Gate(rules_path=rules_file(project), workspace=project, everyday=settings), ""
     base = call.get("cwd") or project
     for tool, args in calls(call["tool_name"], call.get("tool_input") or {}):
         if isinstance(args.get("path"), str) and args["path"].strip():      # both apps mean the folder they stand in, the gate means the project
             args["path"] = os.path.join(base, os.path.expanduser(args["path"]))
         d = gate.decide(tool, args)
-        if d.decision == "never" and OUTSIDE not in d.reason:
+        unplugs = d.decision == "never" and any(d.reason.endswith("protected path " + p) for p in settings)
+        if d.decision == "never" and OUTSIDE not in d.reason and not unplugs:
             return "deny", d.reason
         if d.decision == "never" or (d.decision == "ask" and d.rule):
-            asked = asked or d.reason.replace("built-in Never", "built-in Ask")
+            asked = asked or d.reason.replace("built-in Never", "built-in Ask") + (" (this gate is plugged in there)" if unplugs else "")
     if asked and not can_ask:
         return "deny", f"{asked}. The user's rules want a yes for this and this app cannot ask from here: stop, show the user the exact call and let them decide"
     return ("ask", asked) if asked else ("", "")
 
 
 def main() -> int:
+    if sys.argv[1:2] == ["on"]:
+        from .plug import on
+        return on(os.getcwd(), sys.argv[2:])
+    if sys.argv[1:] or sys.stdin.isatty():
+        print("vaultone-gate on [claude] [codex]: plugs DELEGATION.md into these apps for this folder")
+        return 1
     try:
         said, why = judge(json.loads(sys.stdin.buffer.read().decode("utf-8")))
     except Exception as e:                                                  # fail closed: both apps refuse the call on exit code 2

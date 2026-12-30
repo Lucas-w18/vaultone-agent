@@ -17,7 +17,8 @@
   It asks before every press, in plain words ("press Send in Outlook"), looks again after you answered, and never reads a password field. Calculator,
   Explorer, Paint and a form were tried; a normal window is read in under a third of a second.
 - `vaultone-gate`: your DELEGATION.md also works inside Claude Code and Codex, as a hook that checks every call. It only makes them stricter. Tried in both
-  apps: protected files, forbidden commands and pushes were stopped, ordinary edits went through.
+  apps: protected files, forbidden commands and pushes were stopped, ordinary edits went through. `vaultone-gate on` sets it up in the folder you stand
+  in: starter rules, the hook, and a look at what it stops. An agent that wants to change the settings the hook stands in needs your yes.
 - A draft of an open format: [The agent is a folder](docs/AGENT-FOLDER.md). What exists already (AGENTS.md, skills, MCP) stays as it is; rules, trials and
   receipts are the parts we add.
 - A scheduled agent goes on after a crash or a power cut: same session, once, and it looks first whether its last call went through. What it is about to do

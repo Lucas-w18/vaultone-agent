@@ -77,13 +77,21 @@ your yes and what never happens. The same file is enforced here, in Claude Code 
 
 ```markdown
 ## Ask
-- bash: git push*
+- bash: *git push*
 ## Never
 - read_file: **/.env
 - edit_file: migrations/**
 ```
 
-Two minutes to set up: [The agent is a folder](docs/AGENT-FOLDER.md). It also describes the idea behind this project: instructions,
+Under a minute, in the folder of your project, without the rest of VaultOne:
+
+```sh
+uv tool install git+https://github.com/Lucas-w18/vaultone-agent
+vaultone-gate on
+```
+
+It writes a few starter rules, plugs into Claude Code and Codex, and shows what it stops. Your own settings stay as they are.
+How it works: [The agent is a folder](docs/AGENT-FOLDER.md). It also describes the idea behind this project: instructions,
 rules, playbooks and memory are plain files you own, and any model can pick them up and go on.
 
 ## What it does
