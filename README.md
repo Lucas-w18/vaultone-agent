@@ -9,6 +9,10 @@ games, and one clear place to say yes or no. An independent project that works w
 ![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue) ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
 
+<p align="center"><img src="https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/docs/images/endless-flight.webp" width="300" alt="One camera flight without an end: from a rainy city into a window, a book, the sea, a whale's eye, an astronaut's helmet, a snowy cabin and back to the city"></p>
+
+*Five pictures in, one flight without a cut and without an end: painted, filmed and scored by open models on one PC. `python -m harness.flight out.mp4 one.jpg two.jpg three.jpg --loop`*
+
 ![The phone app: agents, the Create card, the gallery, a game job](https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/docs/images/phone-app.png)
 
 ## Install
@@ -42,6 +46,7 @@ vaultone run "Find one likely bug here, show how to reproduce it, and fix it wit
 |---|---|
 | `vaultone media setup` | the best tools for pictures, video and music on your PC, and ComfyUI to run them, on one yes |
 | `python -m harness.clip_edit -- out "make this funny" a.mp4 b.mp4` | your own clips and one sentence become a vertical video: script, voice, cuts, captions, music (needs the media setup) |
+| `python -m harness.flight out.mp4 one.jpg two.jpg three.jpg --loop` | your pictures become one endless camera flight, into a window or an eye of one and out into the next, without a cut (needs the media setup) |
 | `vaultone bring` | plugs in what you already have in other AI tools (below) |
 | `vaultone skills add anthropics/skills --skill pdf` | skills from GitHub |
 | `vaultone serve` | the app on your phone, over Tailscale ([how](docs/GATEWAY.md)) |
@@ -102,12 +107,8 @@ work. Protected controls are skipped and prevent a window picture.
   sound, music and the cut. The people, the room and a product stay the same from shot to shot.
 - **A style from a reel:** paste a link and it works out how the video is made, then writes a new story in that style.
 - **Video ads** from one product photo, with a judge that looks for the usual AI mistakes and has bad takes redone.
-- **Animations** in code (explainers, launches, maps, true stories) with a voice-over, no graphics card needed.
+- **Animations** in code (explainers, launches, maps, true stories) with a voice-over, no graphics card needed: start your own from `film-dolls` in the [code-video skill](harness/builtin_skills/code-video/SKILL.md).
 - **Images, music, voices, 3D models** you can spin, and **small games** that a bot plays before you do.
-
-![Four moments of a 55-second film drawn entirely in code: a hunter and a tied bear, a camp, the bear in the hunter's glasses, hundreds of teddy bears](https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/docs/images/film-in-code.webp)
-
-*Drawn by code, spoken by a voice on the same PC. Start your own from it: `film-dolls` in the [code-video skill](harness/builtin_skills/code-video/SKILL.md).*
 
 **Reads the web for you.** `@lens` follows what you name, drops what you don't want, and writes a briefing with its sources and
 the strongest other side.

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `python -m harness.flight`: a few pictures become one camera flight without a cut, and with `--loop` one that never ends. The local model picks where the
+  camera flies in, the video model gets both pictures as first and last frame, and a take that cheats with a cut is measured and filmed again.
 - Edit my clips: send your own videos and one sentence, from the phone app or with `python -m harness.clip_edit`. The local model watches every clip, writes
   the script and picks the moments; the voice, the captions, what pops up and the music follow. iPhone HDR keeps its colours. `edit_model` in `media.json`
   names the model that writes.
