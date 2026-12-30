@@ -149,6 +149,8 @@ def test_the_music_stops_and_dies_away_in_a_room():
     out = pe.ring(np.sin(np.arange(96000) / 20).astype(np.float32).reshape(-1, 2) * .2, 48000, 2)
     loud = [float(np.sqrt((out[int(a * 48000):int(a * 48000) + 4800] ** 2).mean())) for a in (.8, 1.05, 1.5, 1.9)]
     assert len(out) == 96000 and loud[0] > loud[1] > loud[2] > loud[3] > 0 and abs(out[-1]).max() < 1e-4
+    long = pe.ring(np.sin(np.arange(96000) / 20).astype(np.float32).reshape(-1, 2) * .2, 48000, 3.5)                       # a last picture held for 2.5 s after the music
+    assert len(long) == 168000 and abs(long[48000:60000]).max() > .01 and not long[-24000:].any()
 
 
 def test_the_reviewer_can_drop_and_change_but_not_say_what_the_narrator_says():

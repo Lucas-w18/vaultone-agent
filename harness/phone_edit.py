@@ -151,9 +151,9 @@ def ring(bed, rate: int, seconds: float):
     bed = bed[:n].copy()
     bed[-k:] *= np.linspace(1, 0, k)[:, None]
     out[:len(bed)] = bed
-    left = n - len(bed)
+    dry = bed[-rate // 2:]
+    left = min(n - len(bed), 2 * rate - len(dry))                # the room is that long; a last picture held for longer is quiet after it (12-30)
     if left > k:
-        dry = bed[-rate // 2:]
         room = r.standard_normal((rate, 2)) * np.exp(-6 * np.arange(rate) / rate)[:, None]
         size = 2 * rate
         tail = np.fft.irfft(np.fft.rfft(dry, size, axis=0) * np.fft.rfft(room, size, axis=0) / (1 + (np.fft.rfftfreq(size, 1 / rate) / 3500)[:, None] ** 2), size, axis=0)[len(dry):len(dry) + left]
@@ -161,7 +161,7 @@ def ring(bed, rate: int, seconds: float):
         tail[:k] *= np.linspace(0, 1, k)[:, None]
         z = min(left, rate // 5)
         tail[-z:] *= np.linspace(1, 0, z)[:, None]
-        out[len(bed):] = tail
+        out[len(bed):len(bed) + left] = tail
     return out
 
 

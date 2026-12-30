@@ -35,17 +35,30 @@ def spans_for(words: list[tuple], lines: list[str], total: float) -> list[list[f
     """Each line's (start, end) from Whisper's words: walk the script's words in order and
     match them to what was heard (numbers may come back as digits, so a miss just moves on)."""
     heard = [(_norm(w), a, b) for w, a, b in words if _norm(w)]
-    spans, j = [], 0
+    spans, j, found = [], 0, []
     for line in lines:
         mine = [_norm(w) for w in line.split() if _norm(w)]
         start = end = None
-        for w in mine:
+        hits = []
+        for n, w in enumerate(mine):
             for k in range(j, min(j + 4, len(heard))):            # small look-ahead: a dropped or merged word
                 if heard[k][0] == w or (len(w) > 3 and heard[k][0].startswith(w[:4])):
                     start = heard[k][1] if start is None else start
                     end, j = heard[k][2], k + 1
+                    hits.append((n, k))
                     break
         spans.append([start, end])
+        found.append((hits[0][1], hits[-1][1], hits[0][0] == 0, hits[-1][0] == len(mine) - 1) if hits else None)
+    # "Number twelve" came back as "Number 12": the line ended after "Number", and the film lost the rest (12-30). What was heard between two lines belongs to the one that misses a word there
+    edges = [(i, a, b) for i, (a, b) in enumerate(pairwise([(-1, -1, True, True), *found, (len(heard), len(heard), True, True)]))]
+    for i, a, b in edges:                                          # a: line i - 1, b: line i
+        if a and b and b[0] - a[1] > 1:
+            left, right = a[1] + 1, b[0] - 1
+            cut = right + 1 if b[2] else left if a[3] else max(range(left, right + 2), key=lambda k: heard[k][1] - heard[k - 1][2])
+            if cut > left and not a[3]:
+                spans[i - 1][1] = heard[cut - 1][2]
+            if cut <= right and not b[2]:
+                spans[i][0] = heard[cut][1]
     # a line Whisper did not place sits between its neighbours
     for i, s in enumerate(spans):
         if s[0] is None:
@@ -53,6 +66,23 @@ def spans_for(words: list[tuple], lines: list[str], total: float) -> list[list[f
             hi = next((x[0] for x in spans[i + 1:] if x[0] is not None), total)
             spans[i] = [lo, hi]
     return [[round(a, 3), round(b, 3)] for a, b in spans]
+
+
+def snug(spans: list, wav, sr: int) -> list[list[float]]:
+    """Each line from silence to silence: Whisper marks a word late, and "Valentine's" and "Pray" lost their first sound in the film (12-30)."""
+    step = sr // 100
+    loud = np.sqrt((np.asarray(wav, np.float32)[:len(wav) // step * step].reshape(-1, step) ** 2).mean(1))
+    quiet = loud < .06 * np.percentile(loud, 95)
+    still = lambda k: quiet[max(0, k - 2):k + 3].all()                                                                  # noqa: E731
+    out = []
+    for i, (a, b) in enumerate(spans):
+        first, last = int(a * 100), int(b * 100)
+        lo = max(first - 40, int((spans[i - 1][1]) * 100) + 1 if i else 0)
+        hi = min(last + 40, int(spans[i + 1][0] * 100) - 1 if i + 1 < len(spans) else len(quiet) - 1)
+        s = next((k for k in range(min(first, len(quiet) - 1), lo - 1, -1) if still(k)), first)
+        e = next((k for k in range(last, hi + 1) if still(k)), last)
+        out.append([round(float(min(a, s / 100)), 3), round(float(max(b, e / 100)), 3)])
+    return out
 
 
 def main() -> None:
@@ -92,7 +122,7 @@ def _time(job: dict, wav, sr: int) -> None:
     asr = WhisperModel("small.en", device="cpu", compute_type="int8", download_root=job["whisper"])
     segs, _ = asr.transcribe(job["out"], beam_size=5, word_timestamps=True)
     words = [(w.word, w.start, w.end) for s in segs for w in s.words]
-    print(json.dumps({"spans": spans_for(words, job["lines"], len(wav) / sr),
+    print(json.dumps({"spans": snug(spans_for(words, job["lines"], len(wav) / sr), wav, sr),
                       "heard": " ".join(w for w, _, _ in words).strip(), "seconds": len(wav) / sr}))
 
 

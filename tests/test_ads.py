@@ -581,6 +581,8 @@ def test_ltx_keeps_its_scene_sound_and_a_shot_can_name_it(monkeypatch):
 
 
 def test_ming_lines_are_timed_on_the_words_whisper_heard():
+    import numpy as np
+
     from harness import tts_ming
     lines = ["I spent ten minutes scraping every morning.", "This one is heated.", "Honestly, so easy."]
     assert tts_ming.script(lines).startswith(lines[0] + " This one")          # short line: no breath after it
@@ -591,6 +593,11 @@ def test_ming_lines_are_timed_on_the_words_whisper_heard():
              ("heated.", 3.5, 4.0), ("Honestly,", 4.6, 5.1), ("so", 5.1, 5.3), ("easy.", 5.3, 5.8)]
     assert tts_ming.spans_for(words, lines, 6.0) == [[0.1, 2.5], [3.0, 4.0], [4.6, 5.8]]
     assert tts_ming.spans_for(words[:7] + words[11:], lines, 6.0)[1] == [2.5, 4.6]   # unheard line: between
+    said = [("Number", 0.2, 0.5), ("12.", 0.6, 1.1), ("1974", 1.6, 2.4), ("was", 2.5, 2.7), ("cold.", 2.8, 3.2), ("Just", 3.6, 3.8), ("$54", 3.9, 4.4), (".99", 4.4, 5.0)]
+    assert tts_ming.spans_for(said, ["Number twelve.", "Nineteen seventy four was cold.", "Just fifty four, ninety nine."], 6.0) == [[0.2, 1.1], [1.6, 3.2], [3.6, 5.0]]  # numbers at the edges
+    wav = np.zeros(6000, np.float32)
+    wav[1000:2000], wav[2500:3500] = .3, .3
+    assert tts_ming.snug([[1.2, 1.9], [2.6, 3.4]], wav, 1000) == [[.97, 2.02], [2.47, 3.52]]                              # heard late, stopped early: the first sound was cut off
 
 
 def _stills(graphs):

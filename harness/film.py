@@ -971,10 +971,11 @@ class Film:
             return None
         with open(self.path("view.json"), encoding="utf-8") as f:
             box = next((x["box"] for x in json.load(f)[i]["view"]["things"] if x["thing"] == self.b["props"][0]["thing"] and x.get("box")), None)
-        if not box:
-            return None
-        first = self._ff("-i", clip, "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-")
-        return placement.overlap(*(Image.open(io.BytesIO(x)) for x in (self.read("ware-1.png"), self.read(self._scene(i)), first)), box)
+        ware, place = (Image.open(io.BytesIO(x)) for x in (self.read("ware-1.png"), self.read(self._scene(i))))
+        shown = lambda k: Image.open(io.BytesIO(self._ff("-ss", f"{length(self.ffmpeg, clip) * k:.2f}", "-i", clip, "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-")))  # noqa: E731
+        if not box:                                                # hidden behind the desk in the plan, so nobody measured, and a pink bear with a face sat there instead of the red one (12-30)
+            return 0.0 if all(placement.found(ware, place, shown(k)) == () for k in (0, .5, .9)) else None
+        return placement.overlap(ware, place, shown(0), box)
 
     def _least_bad(self, i: int) -> bool:
         """Every take was refused: the best of them goes in, side by side they are easier to judge than alone. The review before posting still sees the whole film.

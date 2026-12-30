@@ -1,7 +1,10 @@
+import io
+import json
+
 """A take is measured against its 3D plan before any model is asked about it."""
 from PIL import Image, ImageDraw
 
-from harness import placement
+from harness import film, placement
 
 BOX = [.4, .6, .8, .9]
 
@@ -33,3 +36,20 @@ def test_where_colour_can_not_tell_nothing_is_said():
 def test_brown_floorboards_are_not_red_roses():
     floor = ([0, .85, 1, 1], "#4a1c10")
     assert placement.overlap(BEAR, picture(floor), picture(floor, (BOX, "#d01020")), BOX) > .95
+
+
+def test_another_bear_than_ours_is_astray_also_where_the_plan_hides_it(tmp_path, monkeypatch):
+    f = film.Film.__new__(film.Film)
+    f.dir, f.ffmpeg, f.b = str(tmp_path), "", {"product": "rose-bear", "props": [{"thing": "rose bear"}]}
+    def png(im):
+        out = io.BytesIO()
+        im.save(out, "png")
+        return out.getvalue()
+    files = {"view.json": b"", "ware-1.png": png(BEAR), "place.png": png(ROOM)}
+    (tmp_path / "view.json").write_text(json.dumps([{"view": {"things": []}}]))
+    for name, put in {"has": lambda self, n: n in files, "path": lambda self, n: str(tmp_path / n), "read": lambda self, n: files[n], "_props": lambda self, i: [0], "_scene": lambda self, i: "place.png"}.items():
+        monkeypatch.setattr(film.Film, name, put)
+    monkeypatch.setattr(film, "length", lambda ffmpeg, clip: 1)
+    for colour, want in (("#e08aa0", 0.0), ("#d01020", None)):                                                              # a pink toy sat in the chair (12-30)
+        monkeypatch.setattr(film.Film, "_ff", lambda self, *a, c=colour: png(picture((BOX, c))))
+        assert f._astray(0, "shot1.mp4") == want
