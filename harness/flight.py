@@ -119,9 +119,9 @@ class Flight:
 
     def tune(self, comfy, seconds: float) -> str:
         to = os.path.join(self.dir, "music-" + hashlib.sha256(self.music.encode()).hexdigest()[:8] + f"-{seconds:.0f}.mp3")
-        if not os.path.isfile(to):
+        if not os.path.isfile(to):                         # the music model ends its piece early: 16 s of loop had 5 s of silence (12-30)
             with open(to, "wb") as f:
-                f.write(comfy.fetch(comfy.run(wf.music(self.cfg, self.music + ", instrumental, no vocals", seconds + 2))[0]))
+                f.write(comfy.fetch(comfy.run(wf.music(self.cfg, self.music + ", instrumental, no vocals", seconds * 2 + 10 if self.loop else seconds + 2))[0]))
         return to
 
     def shown(self, clips: list[str]) -> list[list[int]]:
@@ -144,7 +144,10 @@ class Flight:
             os.replace(silent, self.out)
             return self.out
         long = self._long(silent)
-        self._ff("-i", silent, "-i", music, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-af", f"loudnorm=I=-15:TP=-1.5,afade=t=out:st={max(0, long - 1.5):.2f}:d=1.5", "-ar", "48000",
+        # a loop's music runs on: what comes after the last picture is laid, fading, over the first second, so the ear finds no start either
+        sound = (f"[1:a]loudnorm=I=-15:TP=-1.5,asplit[x][y];[x]atrim=0:{long:.3f},afade=t=in:d=1[a];[y]atrim={long:.3f}:{long + 1:.3f},asetpts=PTS-STARTPTS,afade=t=out:d=1[b];[a][b]amix=inputs=2:normalize=0[s]"
+                 if self.loop else f"[1:a]loudnorm=I=-15:TP=-1.5,afade=t=out:st={max(0, long - 1.5):.2f}:d=1.5[s]")
+        self._ff("-i", silent, "-i", music, "-filter_complex", sound, "-map", "0:v", "-map", "[s]", "-c:v", "copy", "-ar", "48000",
                  "-c:a", "aac", "-b:a", "192k", "-t", f"{long:.3f}", "-movflags", "+faststart", self.out)
         return self.out
 

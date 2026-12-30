@@ -83,6 +83,17 @@ def test_a_loop_flies_home_and_a_take_with_a_cut_is_flown_again(tmp_path, monkey
     assert [x[3] for x in filmed] == [1, 2, 1, 1, 2, 3] and filmed[-1][1] == filmed[0][0]
 
 
+@pytest.mark.skipif(not FF, reason="needs ffmpeg")
+def test_the_music_of_a_loop_runs_on_over_its_start(tmp_path, monkeypatch):
+    f, _, _ = make(tmp_path, monkeypatch, [1, 1, 1], loop=True)
+    out, tone = f.make(), str(tmp_path / "tone.wav")
+    subprocess.run([FF, "-v", "error", "-y", "-f", "lavfi", "-i", "sine=f=300:d=6", tone], check=True)
+    f.join([f._leg(a, b) + ".mp4" for a, b in f.legs], tone)
+    raw = subprocess.run([FF, "-v", "error", "-i", out, "-map", "0:a", "-f", "s16le", "-ac", "1", "-ar", "8000", "-"], check=True, capture_output=True).stdout
+    sound = np.abs(np.frombuffer(raw, np.int16).astype(float))
+    assert sound[:1200].mean() > .5 * sound[8000:16000].mean() and sound[-1800:-600].mean() > .7 * sound[8000:16000].mean()
+
+
 def test_one_picture_is_no_flight(tmp_path, monkeypatch):
     monkeypatch.setattr(media, "config", lambda home: {})
     with pytest.raises(ValueError, match="two pictures"):
