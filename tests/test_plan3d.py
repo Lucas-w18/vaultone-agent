@@ -330,7 +330,7 @@ def test_an_animal_stands_on_its_feet_in_every_pose():
     """A cat, a dog and a mouse take the poses people take, on the floor and not in it, and a change of pose is a smooth one."""
     sync = pytest.importorskip("playwright.sync_api")
     kit = STATIC.parents[1] / "builtin_skills" / "code-video" / "scripts"
-    shot = lambda who, pose, **k: {"size": "medium shot", "angle": "eye level", "move": "static", "who": [who], "seconds": 4, "action": "x", "camera": {"at": [1.2, .5, 2.4], "aim": [.2, .15, 0]},     # noqa: E731
+    shot = lambda who, pose, **k: {"size": "medium shot", "angle": "eye level", "move": "static", "who": [who], "seconds": 4, "action": "walks and sits down", "camera": {"at": [1.2, .5, 2.4], "aim": [.2, .15, 0]},     # noqa: E731
                                    "marks": [{"who": who, "x": 0, "z": 0, "face": 90, "pose": pose, **k}]}
     b = crew.read(json.dumps({"cast": [{"id": k, "body": k, "look": f"a {k}"} for k in crew.BODIES] + [{"id": "mia", "body": "horse", "look": "a waitress"}], "place": {"look": "a room"}, "shots": [
         *(shot(k, p) for k in crew.BODIES for p in ("stand", "sit", "lie", "reach")), shot("cat", "stand", to={"pose": "sit"}), shot("cat", "walk", to={"x": .9}), shot("mia", "stand")]}))

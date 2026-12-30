@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Edit my clips: send your own videos and one sentence, from the phone app or with `python -m harness.clip_edit`. The local model watches every clip, writes
+  the script and picks the moments; the voice, the captions, what pops up and the music follow. iPhone HDR keeps its colours. `edit_model` in `media.json`
+  names the model that writes.
 - Films and their edits end properly: the music stops on a beat and rings out, the last look lasts, and the narrator's voice comes down at the end of a
   sentence instead of hanging in the air. The opening text stays off a mouth, and a caption waits for the first sound.
 - The 3D plan of a film no longer sends somebody through a closed door or into a sofa because the next shot begins there.

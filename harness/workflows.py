@@ -758,7 +758,8 @@ def flux3_ok(cfg: dict | None = None) -> bool:
 
 def flux3(images: list[str], prompt: str, width: int, height: int, seed: int | None = None) -> dict:
     """FLUX 3 Klein: the first uploaded picture edited, with people or things from the others. It sets a known person into a picture better than any other
-    editor here, but it does not read a 3D plan: the camera comes from whatever photograph it is given."""
+    editor here, but it does not read a 3D plan: the camera comes from whatever photograph it is given.
+    Never the seed the first picture was drawn with: the same noise gives that picture back, whatever the words ask (eight of eight edits, 12-29: at most the product was put in)."""
     unet, te, vae = FLUX3
     n = lambda kind, **i: {"class_type": kind, "inputs": i}                                     # noqa: E731
     g = {"unet": n("UNETLoader", unet_name=unet, weight_dtype="default"), "clip": n("CLIPLoader", clip_name=te, type="flux3", device="default"),

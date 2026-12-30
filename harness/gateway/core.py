@@ -798,6 +798,9 @@ class Gateway:
     def studio_reel(self, form: dict) -> dict:
         return self._studio(self.studio.submit_reel, {**form, "to": self._studio_target(form.get("to"))})
 
+    def studio_clip(self, form: dict) -> dict:
+        return self._studio(self.studio.keep_clip, form)
+
     def studio_quick(self, form: dict) -> dict:
         return self._studio(self.studio.submit_quick, {**form, "to": self._studio_target(form.get("to"))})
 

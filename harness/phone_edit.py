@@ -31,7 +31,7 @@ PAPER = {"wanted": "one blank sheet of old yellowed parchment paper, portrait, w
 HEAR = """import sys,json
 from faster_whisper import WhisperModel
 s,_=WhisperModel("small.en",device="cpu",compute_type="int8",download_root=sys.argv[1],local_files_only=True).transcribe(sys.argv[2],beam_size=5,language="en",word_timestamps=True)
-print(json.dumps([[w.word.strip(),round(w.start,2),round(w.end,2)] for x in s for w in x.words]))"""
+print(json.dumps([[w.word.strip(),round(w.start,2),round(w.end,2)] for x in s if x.words and sum(w.probability for w in x.words)/len(x.words)>.3 for w in x.words]))"""      # out of the noise of a train it heard "You", 5 to 16 percent sure, and a whole script was built on it (12-29)
 PITCH = """You are the head writer of a channel whose short videos people send to a friend. A film is finished; a second storyteller comes on top of it: a few objects, big words and perhaps one paper that pop up.
 The pictures are one strip per shot, in order: its start, middle and end. The narrator says:
 {lines}
@@ -177,6 +177,17 @@ def when(e: dict, s: dict, word) -> float | None:
 
 # ---- what may be shown
 
+def hook_faults(p: dict) -> list[str]:
+    """Tidies the hook of a plan and says what keeps it from standing on the picture."""
+    # two lines came as `"It's just a teddy bear" / "Me:` and stood in the film like that (12-28)
+    lines = [" ".join((x if x.count('"') % 2 == 0 else x.replace('"', "")).split()) for x in re.split(r"\s/\s|\n", str(p.get("hook") or "")) if x.strip()]
+    hook = p["hook"] = "\n".join(lines)
+    most, letters = (12, 70) if len(lines) == 2 else (9, 52)
+    if len(lines) > 2 or not 3 <= len(hook.split()) <= most or len(hook) > letters:
+        return ["the hook needs 4 to 9 words, at most 52 letters; or two lines, somebody's words and the answer, at most 12 words and 70 letters"]
+    return []
+
+
 def rules(e: dict, p: dict, used: list[dict]) -> list[str]:
     """Holds a plan to what can be shown (what does not fit is taken out of it) and says what the model has to put right."""
     bad, n = [], len(e["shots"])
@@ -203,13 +214,9 @@ def rules(e: dict, p: dict, used: list[dict]) -> list[str]:
     p["shots"][0]["big"] = None                          # the hook is read there, and one thing at a time
     if sum(bool(o["big"]) for o in p["shots"]) > 2:
         bad.append("more than two big words: keep the two best")
-    # two lines came as `"It's just a teddy bear" / "Me:` and stood in the film like that (12-28)
-    lines = [" ".join((x if x.count('"') % 2 == 0 else x.replace('"', "")).split()) for x in re.split(r"\s/\s|\n", str(p.get("hook") or "")) if x.strip()]
-    hook = p["hook"] = "\n".join(lines)
-    most, letters = (12, 70) if len(lines) == 2 else (9, 52)
-    if len(lines) > 2 or not 3 <= len(hook.split()) <= most or len(hook) > letters:
-        bad.append("the hook needs 4 to 9 words, at most 52 letters; or two lines, somebody's words and the answer, at most 12 words and 70 letters")
-    elif {norm(w) for w in hook.split() if len(norm(w)) > 3} >= {norm(w[0]) for w in said(e, e["shots"][0]) if len(norm(w[0])) > 3}:
+    bad += hook_faults(p)
+    hook = p["hook"]
+    if hook and {norm(w) for w in hook.split() if len(norm(w)) > 3} >= {norm(w[0]) for w in said(e, e["shots"][0]) if len(norm(w[0])) > 3}:
         bad.append("the hook says what the narrator says in shot 1: it has to add something")
     if p["shots"][-1]["thing"]:
         bad.append("the last shot stays calm: no thing there")
@@ -566,7 +573,7 @@ class Edit:
         recent = ("The last videos already had these, so take others. Cards: " + (", ".join(sorted({u["card"] for u in used[-2:] if u.get("card")})) or "none")
                   + ". Things: " + (", ".join(sorted({x for u in used[-3:] for x in u.get("things", [])})) or "none") + ".") if used else ""
         try:                                             # the joke first, chosen out of six; the first one that comes to mind is everybody's
-            j = answer(media.see(qa.VLM, PITCH.format(taste=taste(self.home), lines=lines(e)), strips, side=1024, max_tokens=3500, temperature=.8))
+            j = answer(media.see(qa.VLM, PITCH.format(taste=taste(self.home), lines=lines(e)), strips, side=1024, max_tokens=3500, temperature=1.0, effort="high"))
             own = j["pitches"][int(j["best"]) - 1]
             pitch = f"The joke is chosen, build everything on it: it is as if {str(own['as_if']).removeprefix('It is as if ')} Its best moments: {'; '.join(map(str, own['moments']))}. What the film is about: {j.get('heart')}\n"
             self.save("pitches.json", j)
@@ -576,11 +583,13 @@ class Edit:
         ask, more, best = ASK.format(taste=taste(self.home), lines=lines(e), recent=recent, pitch=pitch), "", None
         blind = lambda text: media.see(qa.VLM, text, [], max_tokens=2500, temperature=.2)  # noqa: E731
         for k in range(4):
-            text = media.see(qa.VLM, ask + more, strips, side=1024, max_tokens=3500, temperature=.4)
+            text = media.see(qa.VLM, ask + more, strips, side=1024, max_tokens=3500, temperature=1.0)
             try:
                 p = answer(text)
                 p["hook"] = self.hook() or p.get("hook")
                 bad = rules(e, p, used)
+                if self.hook():                          # written before the edit: the model was asked four times to shorten what it may not change (12-29)
+                    bad = [b for b in bad if not b.startswith("the hook")]
             except ValueError as x:
                 p, bad = None, [str(x)]
             gone = lost(e, p, blind) if p and not bad else []

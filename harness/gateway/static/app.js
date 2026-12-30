@@ -954,6 +954,9 @@ async function studioDraft(b) {
   } finally { b.disabled = false; b.textContent = "✨ Write it for me"; }
 }
 const KINDS = {
+  cut: ["✂️ Edit my clips", "Your own videos and one sentence → a finished vertical video: your PC watches them, writes the script, picks the moments, and adds the voice, captions, pop-ups and music.",
+        "What should it be?", "make it funny, start with the fall, end with: link in bio", "✂️ Edit it",
+        "Queued. The finished video shows below."],
   reel: ["🎞️ Copy a reel", "Send a video you like. Your PC takes it apart: style, hook, story, turn, cuts, beat. Then it writes a new story of your own in that style, filmed or animated, for you to change before anything is made.",
          "What should yours be about? (optional)", "a woman and her guitar, just before the biggest show of her life", "🎞️ Take it apart",
          "Queued. The breakdown and the plan show below in a few minutes."],
@@ -985,12 +988,20 @@ const KINDS = {
          "Describe the game", "tap to jump between lanes and dodge falling rose petals; score goes up each second", "🎮 Make game",
          "Queued. The coding agent is on it; it shows below when it's playable."],
 };
-let studioRef = "", studioReel = null;
+let studioRef = "", studioReel = null, studioClips = [];
 const fileBase64 = (file) => new Promise((ok, no) => {
   const r = new FileReader();
   r.onload = () => ok(r.result.slice(r.result.indexOf(",") + 1)); r.onerror = () => no(new Error("The video could not be read."));
   r.readAsDataURL(file);
 });
+async function sendClips(b) {               // one at a time: together they would be too large for one request
+  const names = [];
+  for (const [i, f] of studioClips.entries()) {
+    b.textContent = `Sending ${i + 1} of ${studioClips.length}…`;
+    names.push((await api("POST", "/api/studio/clip", { video: await fileBase64(f) })).clip);
+  }
+  return names;
+}
 async function sendReel(b) {
   const link = $("s-reel-link").value.trim();
   if (!studioReel && !link) throw new Error("Paste the link or choose the video first.");
@@ -1192,11 +1203,17 @@ async function findWords() {
 async function studioQuick(b) {
   if (studioKind === "reel") return sendReel(b);
   b.disabled = true;
+  const label = b.textContent;
   try {
     const kind = studioKind;
     const payload = { kind, prompt: $("s-prompt").value.trim(), to: $("s-to").value };
     if (kind === "image") Object.assign(payload, { product: $("s-product").value, shape: $("s-shape").value });
     if (kind === "music") Object.assign(payload, { lyrics: $("s-lyrics").value, seconds: +$("s-seconds").value });
+    if (kind === "cut") {
+      if (!studioClips.length) throw new Error("Choose your videos first.");
+      if (!payload.prompt) throw new Error("Say in a sentence what it should be.");
+      Object.assign(payload, { clips: await sendClips(b), seconds: +$("s-cut-seconds").value, voice: $("s-cut-voice").value });
+    }
     if (kind === "voice") payload.speaker = $("s-speaker").value;
     if (kind === "film") Object.assign(payload, { brief: filmBrief, shape: $("s-film-shape").value, music: $("s-film-music").value, bpm: +$("s-bpm").value || 0, prompt: (filmBrief && filmBrief.title) || payload.prompt });
     if (kind === "animation") Object.assign(payload, { style: $("s-code-style").value, seconds: +$("s-anim-seconds").value, narrator: $("s-narrator").checked, shape: $("s-film-shape").value });
@@ -1210,7 +1227,7 @@ async function studioQuick(b) {
     $("studio").open = false;
     toast(KINDS[kind][5]);
     await loadStudio();
-  } finally { b.disabled = false; }
+  } finally { b.disabled = false; b.textContent = label; }
 }
 async function studioQueue(b, path, msg) {
   b.disabled = true;
@@ -1382,7 +1399,7 @@ async function loadStudio() {
           () => openMedia(j.to, { file: v.file, poster: v.poster, kind: "model", meta: { title: j.title }, size: 0, ts: j.finished })));
         c.appendChild(r);
         c.appendChild(el("p", "muted small", "A .glb file: open it in Blender, a game engine, or Shopify's 3D product view."));
-      } else if (["image", "music", "clip", "photo", "voice", "animation"].includes(j.kind)) {
+      } else if (["image", "music", "clip", "photo", "voice", "animation", "cut"].includes(j.kind)) {
         const r = el("div", "grid");
         for (const v of j.videos) r.appendChild(thumb(j.to, { file: v.file, kind: studioMediaKind(j.kind),
           meta: { title: j.title }, size: 0, ts: j.finished }));
@@ -1418,6 +1435,11 @@ async function loadStudio() {
     studioTimer = setTimeout(() => { if (currentTab === "media") loadStudio().catch(() => {}); }, 20000);
 }
 function initStudio() {
+  $("s-cut-pick").onchange = (e) => {
+    const all = [...e.target.files], ok = all.filter((f) => f.size <= 80e6);
+    studioClips = ok.slice(0, 12);
+    $("s-cut-name").textContent = `${studioClips.length} of ${all.length} chosen: ${studioClips.map((f) => f.name).join(", ")}` + (ok.length < all.length ? ". The others are over 80 MB; trim them first." : "");
+  };
   $("s-reel-pick").onchange = (e) => {
     const f = e.target.files[0];
     studioReel = f && f.size <= 80e6 ? f : null;

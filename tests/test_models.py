@@ -453,3 +453,8 @@ def test_the_sampling_of_the_model_card_goes_out_with_every_request(tmp_path, mo
     seen = []
     media.see("eyes", "what is it?", [], temperature=.8, http=scripted([{"choices": [{"message": {"content": "a cup"}}]}], seen))
     assert card.items() <= seen[0][1].items() and seen[0][1]["temperature"] == .8
+    monkeypatch.setattr(media, "image_b64", lambda i, side: "aW1n")
+    media.see("eyes", "what is it?", [b"img"], system="You name objects.", effort="high", http=scripted([{"choices": [{"message": {"content": "a cup"}}]}], seen))
+    first, second = seen[1][1]["messages"]                  # as Meta's guide has it: the job in the system message, the picture before the text
+    assert first == {"role": "system", "content": "You name objects."} and [x["type"] for x in second["content"]] == ["image_url", "text"]
+    assert seen[1][1]["chat_template_kwargs"]["reasoning_effort"] == "high" and seen[1][1]["max_tokens"] > 9000

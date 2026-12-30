@@ -148,7 +148,7 @@ class _Handler(BaseHTTPRequestHandler):
             pass                                        # the body is read before the login is checked: a stranger gets no room for a video
         elif self.path == "/api/studio/train":
             limit = 4 * SEND_BODY  # up to 30 training photos
-        elif self.path == "/api/studio/reel":
+        elif self.path in ("/api/studio/reel", "/api/studio/clip"):
             limit = 9 * SEND_BODY  # one video of up to 80 MB
         elif self.path.endswith(("/send", "/file", "/hear")) or self.path.startswith("/api/studio/"):
             limit = SEND_BODY
@@ -412,6 +412,7 @@ ROUTES: dict[tuple[str, str], _Endpoint] = {
     ("POST", "/api/studio/train"): lambda r: r._studio_action(r.gw.studio_train),
     ("POST", "/api/studio/film"): lambda r: r._studio_action(r.gw.studio_film),
     ("POST", "/api/studio/reel"): lambda r: r._studio_action(r.gw.studio_reel),
+    ("POST", "/api/studio/clip"): lambda r: r._studio_action(r.gw.studio_clip),
     ("POST", "/api/studio/plan"): lambda r: r._studio_action(r.gw.studio_plan),
     ("POST", "/api/studio/brief"): lambda r: r._studio_action(r.gw.studio_brief),
     ("POST", "/api/studio/quick"): lambda r: r._studio_action(r.gw.studio_quick),

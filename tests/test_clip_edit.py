@@ -1,0 +1,124 @@
+import base64
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from harness import clip_edit, media, phone_edit
+from harness.gateway import studio
+from harness.paths import find_ffmpeg
+
+FF = find_ffmpeg(None)
+
+
+def test_a_script_is_held_to_the_clips_it_was_given():
+    shots = [{"clip": 1, "from": 0, "say": "He said it was fine."}, {"clip": 2, "from": 3, "to": 5, "own": True}, {"clip": 1, "from": 4, "say": "It was not."}]
+    assert clip_edit.faults({"hook": "never trust a quiet man", "shots": shots}, [8, 6], 3, 6) == []
+    wrong = [{"clip": 3, "from": 0, "say": "x"}, {"clip": 1, "from": 9, "say": "x"}, {"clip": 2, "from": 1, "own": True}, {"clip": 1, "from": 1, "say": ""}, {"clip": 1, "from": 1.2, "say": "x"}, {"clip": "one"}]
+    said = " ".join(clip_edit.faults({"shots": wrong}, [8, 6], 1, 5))
+    for part in ("6 shots", "no clip 3", "only 8.0 seconds", "own sound", "1 to 14 words", "same moment", "clip number", "hook"):
+        assert part in said
+
+
+def test_a_long_clip_is_seen_whole_and_a_short_one_closely():
+    assert len(clip_edit.times(4)) == 8 and len(clip_edit.times(600)) == 60 and clip_edit.times(600)[-1] > 590
+
+
+@pytest.mark.skipif(not FF, reason="needs ffmpeg")
+def test_clips_become_upright_shots_as_long_as_their_lines(tmp_path, monkeypatch):
+    wide = str(tmp_path / "wide.mp4")
+    subprocess.run([FF, "-v", "error", "-f", "lavfi", "-i", "testsrc=s=640x360:r=30:d=3", "-f", "lavfi", "-i", "sine=d=3", "-pix_fmt", "yuv420p", wide], check=True)
+    monkeypatch.setattr(media, "config", lambda home: {"edit_model": "mine"})
+    monkeypatch.setattr(clip_edit, "find_ffmpeg", lambda cfg: FF)
+    monkeypatch.setattr(clip_edit.Cut, "heard", lambda self, c: [["Look", 1.0, 1.3], ["here", 1.4, 1.8]])
+    c = clip_edit.Cut(str(tmp_path / "out"), str(tmp_path), "a wish", [wide], say=lambda x: None)
+    asked = []
+    monkeypatch.setattr(media, "see", lambda model, text, pictures, **k: asked.append((model, len(pictures))) or json.dumps(
+        {"about": "a test card", "moments": [{"from": 0, "to": 1.4, "see": "bars", "kind": "screen", "x": .5}, {"from": 1.5, "to": 3, "see": "more", "kind": "scene", "x": 1}]}))
+    seen = c.watch()
+    assert asked == [("mine", 1)] and seen[0]["w"] == 640 and seen[0]["sound"] and "said: [1.0] Look here" in c.told(seen)
+    s = {"shots": [{"clip": 1, "from": .2, "say": "one two"}, {"clip": 1, "from": 1, "to": 1.8, "own": True}, {"clip": 1, "from": 2.6, "say": "the end"}]}
+    c.cut(s, seen, [(0, .7), (1, 1.6)])
+    assert s["shots"][1]["say"] == "Look here"
+    size = [c.measure(c.at(f"shot{i}.mp4")) for i in (1, 2, 3)]
+    assert all((x["w"], x["h"]) == (1080, 1920) for x in size) and [x["sound"] for x in size] == [False, True, False]
+    assert abs(size[0]["seconds"] - 1.5) < .1 and abs(size[2]["seconds"] - 2.2) < .1                  # the last look lasts, though its clip ends at 3 s
+    with pytest.raises(ValueError):
+        c.measure(__file__)
+    assert os.path.isfile(c.at("clips.json"))
+
+
+@pytest.mark.skipif(not FF, reason="needs ffmpeg")
+def test_an_hdr_clip_from_a_phone_keeps_its_colours(tmp_path, monkeypatch):
+    if b"zscale" not in subprocess.run([FF, "-hide_banner", "-filters"], capture_output=True).stdout:
+        pytest.skip("this ffmpeg has no zscale")
+    hdr = str(tmp_path / "hdr.mp4")
+    subprocess.run([FF, "-v", "error", "-f", "lavfi", "-i", "color=red:s=360x640:r=30:d=2", "-vf", "zscale=tin=bt709:min=bt709:pin=bt709:rin=tv:t=arib-std-b67:m=2020_ncl:p=2020:r=tv,format=yuv420p10le",
+                    "-c:v", "libx265", "-x265-params", "log-level=error:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc", hdr], check=True)
+    monkeypatch.setattr(media, "config", lambda home: {})
+    monkeypatch.setattr(clip_edit, "find_ffmpeg", lambda cfg: FF)
+    c = clip_edit.Cut(str(tmp_path / "out"), str(tmp_path), "a wish", [hdr], say=lambda x: None)
+    seen = [{**c.measure(hdr), "words": []}]
+    assert seen[0]["hdr"]
+    c.cut({"shots": [{"clip": 1, "from": 0, "say": "one"}]}, seen, [(0, .5)])
+    r, g, b = c.ff("-i", c.at("shot1.mp4"), "-frames:v", "1", "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-")[:3]
+    assert r > 170 and g < 70 and b < 70
+
+
+def test_clips_from_the_phone_go_to_the_editor_and_come_back_as_one_video(tmp_path, monkeypatch):
+    monkeypatch.setattr(studio.Studio, "_worker", lambda self: None)
+    s = studio.Studio(str(tmp_path), lambda to: str(tmp_path))
+    sent = {"video": base64.b64encode(b"\0\0\0\x20ftypisom" + b"x" * 20_000).decode()}
+    names = [s.keep_clip(sent)["clip"] for _ in range(2)]
+    for wrong in ([], ["../../x.mp4"], ["0" * 32 + ".mp4"], names * 7, "x"):
+        with pytest.raises(studio.StudioError):
+            s.submit_quick({"kind": "cut", "prompt": "funny", "clips": wrong})
+    with pytest.raises(studio.StudioError):
+        s.keep_clip({"video": base64.b64encode(b"MZ" + b"x" * 20_000).decode()})
+    job = s.submit_quick({"kind": "cut", "prompt": "--seconds 9 funny", "clips": names, "seconds": 15, "voice": "female"})
+    assert [os.path.basename(p) for p in job["photos"]] == names
+
+    class Editor:
+        def __init__(self, args, **k):
+            self.args, self.stdout, self.returncode = args, ["Watching clip 1 of 2\n"], 0
+            assert args[args.index("--") + 2] == "--seconds 9 funny" and k["env"]["VAULTONE_HOME"] == str(tmp_path)
+
+        def __enter__(self):
+            folder = self.args[self.args.index("--") + 1]
+            os.makedirs(folder)
+            with open(os.path.join(folder, os.path.basename(folder) + ".mp4"), "wb") as f:
+                f.write(b"video")
+            with open(os.path.join(folder, "story.json"), "w") as f:
+                json.dump({"title": "Bear", "hook": "look", "caption": "c"}, f)
+
+        def __exit__(self, *a):
+            pass
+    monkeypatch.setattr(subprocess, "Popen", Editor)
+    os.makedirs(tmp_path / "media", exist_ok=True)
+    out, = s._make_cut(job)
+    assert out["hook"] == "look" and (tmp_path / "media" / out["file"]).read_bytes() == b"video" and job["stage"] == "Watching clip 1 of 2"
+
+
+def test_one_sentence_becomes_a_brief_and_then_a_script(tmp_path, monkeypatch):
+    monkeypatch.setattr(media, "config", lambda home: {"edit_model": "mine"})
+    c = clip_edit.Cut(str(tmp_path / "out"), str(tmp_path), "make it funny", ["a.mp4"], seconds=15, say=lambda x: None)
+    good = {"title": "Bear", "hook": "never trust a quiet man", "shots": [{"clip": 1, "from": i, "say": f"Line number {i}."} for i in range(4)]}
+    says, asked = ["no idea", {"brief": {"idea": "a guard who loves his job"}}, {**good, "hook": "x"}, good], []
+    monkeypatch.setattr(media, "see", lambda model, text, pictures, **k: asked.append((model, text, k)) or json.dumps(says[len(asked) - 1]))
+    assert c.write([{"seconds": 9, "words": [], "moments": []}])["hook"] == good["hook"]
+    assert all(m == "mine" and k["effort"] == "high" and k["temperature"] == 1.0 and k["system"] for m, _, k in asked)
+    assert "a guard who loves his job" in asked[2][1] and "make it funny" in asked[2][1] and "the hook needs" in asked[3][1]
+
+
+def test_a_word_guessed_out_of_noise_is_not_heard(tmp_path):
+    (tmp_path / "faster_whisper.py").write_text("""
+from types import SimpleNamespace as N
+def said(text, sure): return N(words=[N(word=text, start=0, end=1, probability=sure)])
+class WhisperModel:
+    def __init__(self, *a, **k): pass
+    def transcribe(self, *a, **k): return [said(" You", .06), said(" Look", .9), N(words=[])], None
+""")
+    out = subprocess.run([sys.executable, "-c", phone_edit.HEAR, "models", "a.mp4"], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(tmp_path)})
+    assert json.loads(out.stdout) == [["Look", 0, 1]], out.stderr

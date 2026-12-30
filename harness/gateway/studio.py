@@ -13,6 +13,7 @@ import io
 import json
 import os
 import re
+import sys
 import tempfile
 import threading
 import time
@@ -131,14 +132,28 @@ def review_notes(result: dict, variant: int) -> list[str]:
 QUICK_PROMPTS = {"image": "describe the picture", "music": "describe the music (genre, mood, instruments)",
                  "photo": "describe the new setting", "clip": "describe the camera move",
                  "voice": "enter the narration", "game": "describe the game", "film": "tell the idea",
-                 "animation": "tell the idea"}
+                 "animation": "tell the idea", "cut": "say in a sentence what the video should be"}
 PLAN_TOKENS = 20000
 STYLES_CODE = ("toy town story", "low-poly host show", "embroidery", "flat vector explainer", "whiteboard doodle", "stick figure comedy", "paper cut-out", "kinetic type", "physics toy", "generative loop", "data race",
                "isometric world", "pixel art", "one line", "retro poster", "clay or toy 3D", "code or terminal")
 
 
+MAX_CLIPS = 12
+
+
 class StudioError(Exception):
     pass
+
+
+def _video(form: dict) -> bytes:
+    """The uploaded video, checked by its first bytes."""
+    try:
+        data = base64.b64decode(str(form.get("video") or ""), validate=True)
+    except ValueError:
+        raise StudioError("the video did not arrive whole") from None
+    if len(data) < 10_000 or not (data[4:8] == b"ftyp" or data[:4] == b"\x1aE\xdf\xa3"):
+        raise StudioError("send a video file (MP4, MOV or WebM)")
+    return data
 
 
 PHOTO_MODELS = {"ideogram": "Ideogram 4.6 Dev", "qwen": "Qwen Image Edit"}
@@ -225,6 +240,8 @@ class Studio:
         jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
         opts = self._quick_opts(kind, form)
         photos = self._save_reference(jid, form) if kind in ("photo", "clip") else []
+        if kind == "cut":
+            photos = [os.path.join(self.home, "studio", "clips", n) for n in form["clips"]]
         job = {"id": jid, "kind": kind, "status": "queued", "created": time.time(), "to": to, "photos": photos,
                "title": text[:80], "prompt": text[:4000], "opts": opts, "lines": [], "hashtags": [], "videos": [],
                "error": ""}
@@ -243,12 +260,7 @@ class Studio:
         url = reel.link(str(form.get("link") or "")[:4000])
         if form.get("link") and not url:
             raise StudioError("paste a link to a video on TikTok, Instagram, Facebook, YouTube, X, Pinterest, Reddit or Vimeo")
-        try:
-            data = base64.b64decode(str(form.get("video") or ""), validate=True)
-        except ValueError:
-            raise StudioError("the video did not arrive whole") from None
-        if not url and (len(data) < 10_000 or not (data[4:8] == b"ftyp" or data[:4] == b"\x1aE\xdf\xa3")):
-            raise StudioError("send a video file (MP4, MOV or WebM)")
+        data = b"" if url else _video(form)
         to = form.get("to") or ""
         self.workspace_of(to)
         jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4]
@@ -265,6 +277,42 @@ class Studio:
             self._save()
         self._wake.set()
         return job
+
+    def keep_clip(self, form: dict) -> dict:
+        """One of the owner's clips, sent ahead of the edit it is for: several together would not fit one request."""
+        data, name = _video(form), uuid.uuid4().hex + ".mp4"
+        os.makedirs(os.path.join(self.home, "studio", "clips"), exist_ok=True)
+        with open(os.path.join(self.home, "studio", "clips", name), "xb") as f:
+            f.write(data)
+        return {"clip": name}
+
+    def _make_cut(self, job: dict) -> list[dict]:
+        """The clips become one finished video, in a process of its own: it picks its own model and holds the card in turns."""
+        import subprocess
+
+        from .. import media
+        folder, o = os.path.join(self.home, "studio", job["id"] + "-cut"), job["opts"]
+        p = subprocess.Popen([sys.executable, "-m", "harness.clip_edit", "--seconds", str(o["seconds"]), "--voice", o["voice"], "--", folder, job["prompt"], *job["photos"]],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
+                             cwd=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                             env={**os.environ, "VAULTONE_HOME": self.home, "PYTHONIOENCODING": "utf-8"}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        last = ""
+        with p:
+            for line in p.stdout:
+                if line.strip():
+                    last = line.strip()
+                    job["stage"] = last[:160]
+                    with self._lock:
+                        self._save()
+        made = os.path.join(folder, os.path.basename(folder) + ".mp4")
+        if p.returncode or not os.path.isfile(made):
+            raise StudioError(last[-400:] or "the edit stopped")
+        with open(os.path.join(folder, "story.json"), encoding="utf-8") as f:
+            story = json.load(f)
+        with open(made, "rb") as f:
+            rel = media.save(self.workspace_of(job["to"]), f.read(), story.get("title") or job["title"], ".mp4",
+                             {"tool": "clip_edit", "title": story.get("title") or job["title"], "caption": story.get("caption") or "", "draft": True})
+        return [{"file": os.path.basename(rel), "poster": "", "hook": story.get("hook") or "", "seconds": o["seconds"], "review": ""}]
 
     def _make_reel(self, job: dict) -> list[dict]:
         """What makes it work, and a plan for one of our own in that shape. Nothing is filmed: the owner reads the plan first."""
@@ -307,6 +355,16 @@ class Studio:
         return []
 
     def _quick_opts(self, kind: str, form: dict) -> dict:
+        if kind == "cut":
+            names = form.get("clips")
+            if not isinstance(names, list) or not 1 <= len(names) <= MAX_CLIPS:
+                raise StudioError(f"choose 1 to {MAX_CLIPS} videos")
+            if any(not re.fullmatch(r"[0-9a-f]{32}\.mp4", str(n)) or not os.path.isfile(os.path.join(self.home, "studio", "clips", n)) for n in names):
+                raise StudioError("one of the videos did not arrive; choose them again")
+            seconds, voice = form.get("seconds", 25), form.get("voice", "male")
+            if seconds not in (15, 25, 40, 60) or voice not in ("male", "female"):
+                raise StudioError("unknown length or voice")
+            return {"seconds": seconds, "voice": voice}
         if kind == "music":
             try:
                 seconds = int(form.get("seconds") or 30)
@@ -384,6 +442,8 @@ class Studio:
             return self._make_animation(job)
         if job["kind"] == "reel":
             return self._make_reel(job)
+        if job["kind"] == "cut":
+            return self._make_cut(job)
         cfg = media.config(self.home)
         if cfg is None:
             raise StudioError("ComfyUI is not installed")

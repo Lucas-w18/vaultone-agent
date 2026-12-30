@@ -41,6 +41,7 @@ vaultone run "Find one likely bug here, show how to reproduce it, and fix it wit
 | Then, if you like | |
 |---|---|
 | `vaultone media setup` | the best tools for pictures, video and music on your PC, and ComfyUI to run them, on one yes |
+| `python -m harness.clip_edit -- out "make this funny" a.mp4 b.mp4` | your own clips and one sentence become a vertical video: script, voice, cuts, captions, music (needs the media setup) |
 | `vaultone bring` | plugs in what you already have in other AI tools (below) |
 | `vaultone skills add anthropics/skills --skill pdf` | skills from GitHub |
 | `vaultone serve` | the app on your phone, over Tailscale ([how](docs/GATEWAY.md)) |

@@ -398,11 +398,12 @@ THINK_ROOM = 4000        # tokens a reasoning model may spend before its answer
 
 def see(alias: str, prompt: str, images: list[bytes], side: int = 768, max_tokens: int = 1500,
         temperature: float = 0, json_mode: bool = False, keep: str = "5m", ctx: int = 16384,
-        http: httpx.Client | None = None) -> str:
+        http: httpx.Client | None = None, system: str = "", effort: str = "low") -> str:
     """One vision answer from a local model, on whichever backend models.yaml names
     for it (Ollama or llama.cpp). Thinking is off, except for a llama.cpp model whose `think`
     is a level (low, medium, high): it reasons either way, and told not to it reasons in the answer
-    and runs out of tokens there. It gets low effort and THINK_ROOM on top of max_tokens.
+    and runs out of tokens there. It gets `effort` and THINK_ROOM on top of max_tokens.
+    With `system` (who it is, the job, the limits, the format) the request is laid out as Meta's guide for Muse asks: system first, pictures before the text.
     Raises httpx.HTTPError / KeyError."""
     m, h = local_model(alias), http or httpx.Client(timeout=900)
     pics = [image_b64(i, side) for i in images]
@@ -411,10 +412,10 @@ def see(alias: str, prompt: str, images: list[bytes], side: int = 768, max_token
             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + p}} for p in pics]
         body = {**m["sampling"], "model": m["model"], "max_tokens": max_tokens, "temperature": temperature,
                 "chat_template_kwargs": {"enable_thinking": False},
-                "messages": [{"role": "user", "content": content}]}
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": content[1:] + content[:1]}] if system else [{"role": "user", "content": content}]}
         if isinstance(m["think"], str):
-            body["max_tokens"] += THINK_ROOM
-            body["chat_template_kwargs"] = {"enable_thinking": True, "reasoning_effort": "low"}
+            body["max_tokens"] += THINK_ROOM * (1 if effort == "low" else 4)
+            body["chat_template_kwargs"] = {"enable_thinking": True, "reasoning_effort": effort}
         if json_mode:
             body["response_format"] = {"type": "json_object"}
         r = h.post(m["base_url"].removesuffix("/v1") + "/v1/chat/completions", json=body)
@@ -422,7 +423,7 @@ def see(alias: str, prompt: str, images: list[bytes], side: int = 768, max_token
         return r.json()["choices"][0]["message"]["content"]
     body = {"model": m["model"], "stream": False, "think": False, "keep_alive": keep,
             "options": {**m["sampling"], "temperature": temperature, "num_ctx": ctx, "num_predict": max_tokens},
-            "messages": [{"role": "user", "content": prompt, "images": pics}]}
+            "messages": [*([{"role": "system", "content": system}] if system else []), {"role": "user", "content": prompt, "images": pics}]}
     if json_mode:
         body["format"] = "json"
     r = h.post(m["base_url"].removesuffix("/v1") + "/api/chat", json=body)
