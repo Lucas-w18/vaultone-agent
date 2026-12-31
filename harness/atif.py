@@ -43,7 +43,8 @@ class Recorder:
             if calls := data.get("calls"):
                 s["tool_calls"] = [{"tool_call_id": c["id"], "function_name": c["name"], "arguments": c["arguments"]
                                     if isinstance(c["arguments"], dict) else {"unreadable": str(c["arguments"])}} for c in calls]
-            counts = {"prompt_tokens": usage.get("input_tokens"), "completion_tokens": usage.get("output_tokens")}
+            counts = {"prompt_tokens": usage.get("input_tokens"), "completion_tokens": usage.get("output_tokens"),
+                      "cached_tokens": usage.get("cached_tokens")}
             if counts := {k: v for k, v in counts.items() if v is not None}:
                 s["metrics"] = counts
             s["llm_call_count"] = 1

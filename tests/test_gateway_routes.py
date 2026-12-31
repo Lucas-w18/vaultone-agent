@@ -135,3 +135,17 @@ def test_what_the_owner_says_comes_back_as_text_and_is_not_sent(server, monkeypa
 def test_the_app_answers_to_its_own_name_over_https_and_to_no_other():
     from harness.gateway.security import allowed_hosts
     assert allowed_hosts(["127.0.0.1"], 8765, ["PC.example"]) == {"127.0.0.1:8765", "localhost:8765", "pc.example:8765", "pc.example"}
+
+
+def test_a_crash_or_a_busy_card_is_answered_and_half_an_emoji_is_text(server, monkeypatch, capsys):
+    heard = []
+
+    def board(self, data):
+        heard.append(data["text"])
+        if data["text"] == "busy":
+            raise TimeoutError
+        return {"ok": 1} if len(heard) < 2 else {}["gone"]
+    monkeypatch.setattr(type(server.gw), "board_add", board)
+    assert server.authed("POST", "/api/board", {"text": "hi \ud83d"}).status == 200 and heard[0].encode("utf-8")
+    assert server.authed("POST", "/api/board", {"text": "x"}).status == 500 and "KeyError" in capsys.readouterr().err
+    assert server.authed("POST", "/api/board", {"text": "busy"}).status == 503

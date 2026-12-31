@@ -216,6 +216,10 @@ class Gate:
             return Decision("never", builtin)
 
         decision, why, rule, explicit_ask = self._match_rules(tool_n, subjects)
+        if tool_n in self.exec_tools and decision != "never":
+            hit = self._command_means(args)
+            if hit and (rule is None or SEVERITY[hit.decision] > SEVERITY[decision]):
+                decision, why, rule, explicit_ask = hit.decision, f"matched {hit}", hit, True
 
         if decision == "ask" and explicit_ask and preapproved and self._preapprovable(tool_n, args) and \
                 any(self._preapproval_matches(tool_n, subjects, p) for p in preapproved):
@@ -548,10 +552,12 @@ class Gate:
     def _match_rules(self, tool, subjects):
         every = self.rules()
         rules = [r for r in every if fnmatch.fnmatchcase(tool, r.tool.lower())]
-        alias = self.content_readers.get(tool)
+        alias = self.content_readers.get(tool) or ("read_file" if tool.startswith("mcp__") else None)       # a connector's own way to open a file
         if alias:                                  # grep inherits read_file's Nevers
             rules += [r for r in every if r.decision == "never" and r not in rules
                       and fnmatch.fnmatchcase(alias, r.tool.lower())]
+        if tool in self.exec_tools and tool != "bash":      # Claude Code on Windows has PowerShell beside Bash: `git push` went through there (12-30)
+            rules += [r for r in every if r.decision != "do" and r not in rules and fnmatch.fnmatchcase("bash", r.tool.lower())]
         per = []
         for s in subjects:
             best = None
@@ -564,6 +570,38 @@ class Gate:
         why = f"matched {rule}" if rule else f"no rule matches {tool} {s.value!r} — default Ask"
         explicit_ask = overall == "ask" and all(r is not None for _, r, d in per if d == "ask")
         return overall, why, rule, explicit_ask
+
+    def _command_means(self, args: dict) -> Rule | None:
+        """The strictest rule a command falls under by what it does, where its text alone matches none: a file it names that may never be
+        read (`source .env; ..`, `open('.env')`), and `git -C x push`, which is a `git push`."""
+        rules, best = self.rules(), None
+        unread = [r for r in rules if r.decision == "never" and r.glob != "**" and fnmatch.fnmatchcase("read_file", r.tool)]
+        for cmd in (args.get(k) for k in COMMAND_KEYS):
+            if not isinstance(cmd, str):
+                continue
+            for tok in dict.fromkeys(t for t in _TOKEN_SPLIT.split(cmd) if t and not t.startswith("-")) if unread else ():
+                for s in self._files_named(tok):
+                    if hit := next((r for r in unread if self._glob_matches(r.glob, s, never=True)), None):
+                        return hit
+            for words in (w for pipeline in shelltext.commands(cmd) for w in pipeline):
+                plain = shelltext.plain_git(words)
+                for r in rules if plain else ():
+                    if r.decision != "do" and fnmatch.fnmatchcase("bash", r.tool) and P.text_glob_to_regex(r.glob).match(plain) \
+                            and (best is None or SEVERITY[r.decision] > SEVERITY[best.decision]):
+                        best = r
+        return best
+
+    def _files_named(self, tok: str) -> list[_Subject]:
+        out = []
+        try:
+            path = P.resolve(_shell_path(tok), self.workspace)
+            star = any(c in tok for c in _GLOB_CHARS)
+            for ap in glob.glob(path)[:200] if star and os.path.basename(path) != "*" else [path]:
+                rel = P.relative_to(ap, self.workspace)
+                out.append(_Subject("path", P.key(ap) if rel is None else rel, rel is None, ap))
+        except (OSError, ValueError):                       # not a path at all
+            pass
+        return out
 
     def _glob_matches(self, glob: str, s: _Subject, never: bool = False) -> bool:
         if s.kind == "text":

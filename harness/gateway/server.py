@@ -15,11 +15,13 @@ import pkgutil
 import re
 import socket
 import threading
+import traceback
 import urllib.parse
 from collections.abc import Callable
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from ..models import ConfigError, ModelError
 from .core import Gateway, GatewayError
 from .security import Auth
 
@@ -103,6 +105,7 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
     def _dispatch(self) -> None:
+        self.answered = False
         try:
             post = self.command == "POST"
             raw = self._read_post() if post else b""
@@ -133,6 +136,17 @@ class _Handler(BaseHTTPRequestHandler):
             self._err(e.status, str(e))
         except ConnectionError:                 # the phone went away before its answer
             self.close_connection = True
+        except Exception as e:                  # the phone showed nothing at all: the connection just closed (12-30)
+            self.close_connection = True
+            if self.answered:
+                return
+            if isinstance(e, TimeoutError):
+                self._err(503, "the graphics card is busy with something else; try again in a moment")
+            elif isinstance(e, (ModelError, ConfigError)):
+                self._err(502, str(e)[:500])
+            else:
+                traceback.print_exc()
+                self._err(500, "that went wrong on the PC; its log says why")
 
     do_GET = do_HEAD = do_POST = _dispatch
 
@@ -167,6 +181,8 @@ class _Handler(BaseHTTPRequestHandler):
             raise GatewayError("bad JSON") from None
         if not isinstance(data, dict):
             raise GatewayError("JSON object required")
+        if re.search(rb"\\u[dD][89a-fA-F]", raw):               # half an emoji, cut by a length limit: no file could take it
+            data = json.loads(json.dumps(data, ensure_ascii=False).encode("utf-16", "surrogatepass").decode("utf-16", "replace"))
         return data
 
     def _public_get(self, path: str, logged_in: bool) -> bool:
@@ -285,6 +301,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     # ── responses ────────────────────────────────────────────────────────
     def _headers(self, status: int, ctype: str, length: int | None, extra: dict | None = None, csp: str = CSP):
+        self.answered = True
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         if length is not None:

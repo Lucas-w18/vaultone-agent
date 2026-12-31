@@ -11,7 +11,8 @@ from __future__ import annotations
 import os
 import re
 from datetime import UTC, datetime
-from pathlib import Path
+
+from .instructions import read_text
 
 SECTIONS = {"goals": "Active goals", "tasks": "Open tasks", "blockers": "Blockers"}
 HARNESS_SECTION = "Last session"
@@ -32,7 +33,7 @@ def parse(text: str) -> dict[str, str]:
 
 def read(path: str) -> dict[str, str]:
     """Model-maintained sections keyed by short name (goals/tasks/blockers)."""
-    text = Path(path).read_text(encoding="utf-8") if os.path.isfile(path) else ""
+    text = read_text(path) if os.path.isfile(path) else ""
     by_title = parse(text)
     return {k: by_title.get(t, EMPTY) or EMPTY for k, t in SECTIONS.items()}
 
@@ -60,7 +61,7 @@ def update_section(path: str, section: str, content: str) -> str:
         raise ValueError(f"section must be one of {list(SECTIONS)}")
     if len(content) > MAX_SECTION_CHARS:
         raise ValueError(f"section content over {MAX_SECTION_CHARS} chars")
-    text = Path(path).read_text(encoding="utf-8") if os.path.isfile(path) else ""
+    text = read_text(path) if os.path.isfile(path) else ""
     by_title = parse(text)
     sections = read(path)
     sections[section] = content.strip() or EMPTY
@@ -78,7 +79,7 @@ def write_snapshot(path: str, *, model: str, session: str, stop: str = "", reaso
 def prompt_block(path: str) -> str:
     if not os.path.isfile(path):
         return ""
-    body = Path(path).read_text(encoding="utf-8")
+    body = read_text(path)
     body = re.split(r"(?m)^## Last session\b", body)[0].strip()   # harness bookkeeping, not context
     return ("# Current state (state.md)\nThis is what is true right now. Update goals/tasks/blockers with "
             "state_update when they change (the user approves each change).\n\n" + body) if body else ""

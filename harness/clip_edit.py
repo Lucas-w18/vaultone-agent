@@ -286,15 +286,17 @@ class Cut:
         return out
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     from .instructions import vaultone_home
-    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a = argparse.ArgumentParser(prog="vaultone clip", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("folder")
     a.add_argument("ask")
     a.add_argument("clips", nargs="+")
     a.add_argument("--seconds", type=int, default=25)
     a.add_argument("--voice", default="male")
-    o = a.parse_args()
+    o = a.parse_args(argv)
+    if gone := [f for f in o.clips if not os.path.isfile(f)]:
+        a.error("no such file: " + ", ".join(gone))
     print("Done:", Cut(o.folder, vaultone_home(), o.ask, o.clips, o.seconds, o.voice, lambda x: print(x, flush=True)).make())
     return 0
 

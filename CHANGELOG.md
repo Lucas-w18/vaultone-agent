@@ -2,9 +2,18 @@
 
 ## Unreleased
 
-- `python -m harness.flight`: a few pictures become one camera flight without a cut, and with `--loop` one that never ends. The local model picks where the
+- Permission gate: rules for `bash` hold for Claude Code's PowerShell too (`git push` went through there). A file that may never be read stays
+  closed to every command, search and connector that names it, `git -C x push` counts as a push, rules may use Claude Code's own names
+  (`Bash`, `Read`), and `vaultone-gate on` and `doctor` show each line that looks like a rule and is none.
+- `vaultone clip` and `vaultone flight`: the clip editor and the endless flight as commands, so they work after the one-line install.
+- A settings file that can't be read ends in a sentence that names it, also a `.env` written by Windows PowerShell. `vaultone report` no longer
+  fails on the very thing it should report.
+- Without a model, or with the server off, the answer says what to do. `vaultone run` says when it waits for the graphics card.
+- The phone app shows an error where the connection used to close without a word.
+- Claude models read an agent's earlier steps from the prompt cache.
+- `vaultone flight`: a few pictures become one camera flight without a cut, and with `--loop` one that never ends. The local model picks where the
   camera flies in, the video model gets both pictures as first and last frame, and a take that cheats with a cut is measured and filmed again.
-- Edit my clips: send your own videos and one sentence, from the phone app or with `python -m harness.clip_edit`. The local model watches every clip, writes
+- Edit my clips: send your own videos and one sentence, from the phone app or with `vaultone clip`. The local model watches every clip, writes
   the script and picks the moments; the voice, the captions, what pops up and the music follow. iPhone HDR keeps its colours. `edit_model` in `media.json`
   names the model that writes.
 - Films and their edits end properly: the music stops on a beat and rings out, the last look lasts, and the narrator's voice comes down at the end of a

@@ -170,7 +170,7 @@ function onEvent(e) {
     case "error": notice("error: " + d.error); break;
     case "done":
       streamEl = null; setBusy(false);
-      if (d.stop && d.stop !== "done") info("stopped: " + d.stop + (d.reason ? " — " + d.reason : ""));
+      if (d.stop && d.stop !== "done" && d.stop !== "error") info("stopped: " + d.stop + (d.reason ? " — " + d.reason : ""));
       refreshSessions();
       break;
   }

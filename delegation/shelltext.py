@@ -209,6 +209,20 @@ def places(text: str) -> list[str] | None:
     return [o.rpartition("/")[0] + "/" for o in out if "/" in o]
 
 
+_GIT_TAKES = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--config-env"})
+
+
+def plain_git(words: list[str]) -> str:
+    """`git -C x --no-pager push origin` as `git push origin`; empty when there is nothing to take out."""
+    at = next((i for i, w in enumerate(words) if re.fullmatch(r"(?:.*/)?git(?:\.exe)?", w, re.I)), None)
+    if at is None:
+        return ""
+    i = at + 1
+    while i < len(words) and words[i].startswith("-"):
+        i += 2 if words[i] in _GIT_TAKES else 1
+    return " ".join(["git", *words[i:]]) if i > at + 1 else ""
+
+
 _REDIRECT = re.compile(r"\d*(?:&>>?|<<<|<<-?|<>|>>|>\||[<>]&?)(?:\s*&?\d+(?=[\s;&|)]|$)|\s*)")
 _BRACES = re.compile(r"(?<!\$)\{([^{}\s]*,[^{}\s]*)\}")
 

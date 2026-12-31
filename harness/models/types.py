@@ -94,6 +94,9 @@ class ModelConfig:
             raise ValueError(f"{self.name}: think must be true/false/null or one of {THINK_LEVELS}")
         if not isinstance(self.sampling, dict):
             raise ValueError(f"{self.name}: sampling must be a mapping such as {{top_p: 0.95, top_k: 64}}")
+        for key in ("context_length", "max_tokens"):
+            if type(getattr(self, key)) is not int or getattr(self, key) < 1:
+                raise ValueError(f"{self.name}: {key} must be a number such as 32768")
         self.base_url = self.base_url.rstrip("/")
 
     def api_key(self) -> str | None:
@@ -126,6 +129,10 @@ class ModelConfig:
         elif provider == "anthropic":
             base = base.removesuffix("/v1")     # the provider adds /v1/messages
         return cls(name=name, **{**values, "base_url": base})
+
+
+class ConfigError(ValueError):
+    """A settings file that can't be used. The message says which one and what to do: it is all the user sees."""
 
 
 class ModelError(RuntimeError):

@@ -47,7 +47,7 @@ Some prose under the rule.
 - write_file: **
 ## Never
 - `bash: *curl *`
-- Note: capitalized tools are prose
+- Capitals and spaces are prose
 """
     rules = parse(text)
     got = [(r.decision, r.tool, r.glob) for r in rules]

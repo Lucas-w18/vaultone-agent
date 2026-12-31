@@ -59,6 +59,16 @@ class Provider:
             on_delta(r.text)
         return r
 
+    def _advice(self, what: Exception | int) -> str:
+        """What a person can do about it: the first message of somebody without a model ended in `WinError 10061` (12-30)."""
+        if isinstance(what, httpx.ConnectError):
+            return f"\nNothing answers at {self.cfg.base_url}. Start the program that serves the model, or run `vaultone setup` to choose another."
+        if what == 404:
+            return f"\nThe server at {self.cfg.base_url} does not have the model {self.cfg.model}. Get it there, or run `vaultone setup` to choose another."
+        if what in (401, 403):
+            return "\nThe key was refused" + (f": check {self.cfg.api_key_env}, or run `vaultone setup`." if self.cfg.api_key_env else ".")
+        return ""
+
     @staticmethod
     def _again(tries: int, e: Exception | None = None, status: int = 0) -> bool:
         """Wait, and say whether to send the request once more. A connection that broke while the server restarted
@@ -87,13 +97,13 @@ class Provider:
                 if not begun and self._again(tries, e):
                     tries += 1
                     continue
-                raise ModelError(f"{self.cfg.name}: request failed: {e}") from e
+                raise ModelError(f"{self.cfg.name}: request failed: {e}{self._advice(e)}") from e
             if status == 503 and time.monotonic() <= deadline:
                 time.sleep(BUSY_POLL)          # as in _post
             elif self._again(tries, status=status):
                 tries += 1
             else:
-                raise ModelError(f"{self.cfg.name}: HTTP {status}: {r.text[:500]}")
+                raise ModelError(f"{self.cfg.name}: HTTP {status}: {r.text[:500]}{self._advice(status)}")
 
     def _post(self, url: str, body: dict, headers: dict | None = None) -> dict:
         deadline, tries = time.monotonic() + BUSY_WAIT, 0
@@ -104,7 +114,7 @@ class Provider:
                 if self._again(tries, e):
                     tries += 1
                     continue
-                raise ModelError(f"{self.cfg.name}: request failed: {e}") from e
+                raise ModelError(f"{self.cfg.name}: request failed: {e}{self._advice(e)}") from e
             if r.status_code == 503 and time.monotonic() <= deadline:
                 time.sleep(BUSY_POLL)          # the server is swapping models for another program: it comes back
             elif self._again(tries, status=r.status_code):
@@ -112,7 +122,7 @@ class Provider:
             else:
                 break
         if r.status_code >= 400:
-            raise ModelError(f"{self.cfg.name}: HTTP {r.status_code}: {r.text[:500]}")
+            raise ModelError(f"{self.cfg.name}: HTTP {r.status_code}: {r.text[:500]}{self._advice(r.status_code)}")
         try:
             return r.json()
         except ValueError as e:
@@ -301,6 +311,8 @@ class OpenAIProvider(Provider):
     def _usage(u: dict, timings: dict | None = None) -> dict:
         """Token counts, plus how long reading and writing took when the server says so (llama.cpp does)."""
         out = {"input_tokens": u.get("prompt_tokens"), "output_tokens": u.get("completion_tokens")}
+        if cached := (u.get("prompt_tokens_details") or {}).get("cached_tokens"):
+            out["cached_tokens"] = cached
         if timings and timings.get("predicted_ms"):
             out.update(gen_seconds=timings["predicted_ms"] / 1000, read_seconds=(timings.get("prompt_ms") or 0) / 1000,
                        read_tokens=timings.get("prompt_n") or 0, guessed_tokens=timings.get("draft_n_accepted") or 0)
@@ -548,6 +560,10 @@ class AnthropicProvider(Provider):
             body["tools"] = [{"name": t["name"], "description": t.get("description", ""),
                               "input_schema": t.get("parameters") or {"type": "object", "properties": {}}}
                              for t in tools]
+        if tools or any(m["role"] == "assistant" for m in msgs):      # an agent or a chat: each step sends all the earlier ones again,
+            body["cache_control"] = {"type": "ephemeral"}             # at full price until 12-30. A single question pays only the surcharge
+            if system:                                                # its own mark: the next run begins with the same rules and tools
+                body["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
         d = self._post(f"{self.cfg.base_url}/v1/messages", body,
                        {"x-api-key": key, "anthropic-version": self.VERSION})
         if d.get("stop_reason") == "refusal":
@@ -563,8 +579,10 @@ class AnthropicProvider(Provider):
             elif b.get("type") == "tool_use":
                 calls.append(ToolCall(b["name"], b.get("input", {}), b["id"]))
         u = d.get("usage") or {}
+        cached, fresh = u.get("cache_read_input_tokens") or 0, u.get("cache_creation_input_tokens") or 0
+        usage = {"input_tokens": (u.get("input_tokens") or 0) + cached + fresh, "output_tokens": u.get("output_tokens")}
         return self._finish("".join(text), "\n".join(t for t in thinking if t), calls,
-                            {"input_tokens": u.get("input_tokens"), "output_tokens": u.get("output_tokens")},
+                            {**usage, **({"cached_tokens": cached} if cached else {})},      # `input_tokens` of theirs leaves the cache out
                             raw=d.get("content"), cut=d.get("stop_reason") == "max_tokens")
 
 

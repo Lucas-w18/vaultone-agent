@@ -35,8 +35,12 @@ def load(home: str) -> dict:
     p = os.path.join(home, "hooks.json")
     if not os.path.isfile(p):
         return {}
-    with open(p, encoding="utf-8") as f:
-        return (json.load(f) or {}).get("hooks") or {}
+    from .instructions import read_text
+    from .models import ConfigError
+    try:
+        return (json.loads(read_text(p)) or {}).get("hooks") or {}
+    except (ValueError, AttributeError) as e:                 # not without them: they may be somebody's guard
+        raise ConfigError(f"{p} can't be used: {e}\nCorrect it, or move it away to go on without hooks.") from e
 
 
 # harness tool -> Claude Code's name for it, so Claude Code matchers apply

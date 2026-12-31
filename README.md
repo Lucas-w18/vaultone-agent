@@ -11,7 +11,7 @@ games, and one clear place to say yes or no. An independent project that works w
 
 <p align="center"><img src="https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/docs/images/endless-flight.webp" width="300" alt="One camera flight without an end: from a rainy city into a window, a book, the sea, a whale's eye, an astronaut's helmet, a snowy cabin and back to the city"></p>
 
-*Five pictures in, one flight without a cut and without an end: painted, filmed and scored by open models on one PC. `python -m harness.flight out.mp4 one.jpg two.jpg three.jpg --loop`*
+*Five pictures in, one flight without a cut and without an end: painted, filmed and scored by open models on one PC. `vaultone flight out.mp4 one.jpg two.jpg three.jpg --loop`*
 
 ![The phone app: agents, the Create card, the gallery, a game job](https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/docs/images/phone-app.png)
 
@@ -25,7 +25,7 @@ vaultone-gate on
 ```
 
 You write down once what needs your yes and what never happens. Plain code checks every call against it; no model decides,
-so no prompt can talk its way around it:
+so no prompt can talk it into a yes:
 
 ```markdown
 ## Ask
@@ -36,8 +36,9 @@ so no prompt can talk its way around it:
 ```
 
 `vaultone-gate on` writes a few starter rules, plugs into both apps, leaves your own settings as they are and shows what it stops.
-With 18 attacks, 23 harmful calls ran without the gate and none with it ([results](docs/security/redteam_results.md)). Its limit: a
-program that an allowed command starts is not watched. How it works, and the idea behind it: [The agent is a folder](docs/AGENT-FOLDER.md).
+With 18 attacks, 23 harmful calls ran without the gate and none with it ([results](docs/security/redteam_results.md)). Its limits: a
+program that an allowed command starts is not watched, a command disguised on purpose can slip past a pattern, and a search through
+a whole folder is the app's own (it leaves out what `.gitignore` names). How it works, and the idea behind it: [The agent is a folder](docs/AGENT-FOLDER.md).
 
 ## Install
 
@@ -69,8 +70,8 @@ vaultone run "Find one likely bug here, show how to reproduce it, and fix it wit
 | Then, if you like | |
 |---|---|
 | `vaultone media setup` | the best tools for pictures, video and music on your PC, and ComfyUI to run them, on one yes |
-| `python -m harness.clip_edit -- out "make this funny" a.mp4 b.mp4` | your own clips and one sentence become a vertical video: script, voice, cuts, captions, music (needs the media setup) |
-| `python -m harness.flight out.mp4 one.jpg two.jpg three.jpg --loop` | your pictures become one endless camera flight, into a window or an eye of one and out into the next, without a cut (needs the media setup) |
+| `vaultone clip out "make this funny" a.mp4 b.mp4` | your own clips and one sentence become a vertical video: script, voice, cuts, captions, music (needs the media setup) |
+| `vaultone flight out.mp4 one.jpg two.jpg three.jpg --loop` | your pictures become one endless camera flight, into a window or an eye of one and out into the next, without a cut (needs the media setup) |
 | `vaultone bring` | plugs in what you already have in other AI tools (below) |
 | `vaultone skills add anthropics/skills --skill pdf` | skills from GitHub |
 | `vaultone serve` | the app on your phone, over Tailscale ([how](docs/GATEWAY.md)) |

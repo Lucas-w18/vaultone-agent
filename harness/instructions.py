@@ -25,6 +25,13 @@ MAX_FILE_CHARS = 60_000
 _IMPORT_RE = re.compile(r"(?<![\w`/])@((?:~[/\\]|\.{1,2}[/\\]|/)?[\w.\-][\w./\\\-]*)")
 
 
+def read_text(path: str) -> str:
+    """A file somebody may have made by hand. Windows PowerShell's `echo KEY=1 > .env` writes UTF-16, and every command died of it (12-30)."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    return raw.decode("utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig", "replace").replace("\r\n", "\n")
+
+
 def vaultone_home() -> str:
     return os.environ.get("VAULTONE_HOME") or os.path.join(os.path.expanduser("~"), ".vaultone")
 

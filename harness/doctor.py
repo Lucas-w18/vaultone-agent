@@ -128,11 +128,16 @@ def _server(provider: str, url: str, models: list, http: httpx.Client, default: 
 
 def _rules(home: str) -> list[Check]:
     from delegation import Gate
+    from delegation.rules import unread
+
+    from .instructions import read_text
     p = os.path.join(home, "DELEGATION.md")
     if not os.path.isfile(p):
         return [Check("permissions", FAIL, "no DELEGATION.md: every tool call will ask", "run `vaultone init`")]
     rules = Gate(p, os.path.join(home, "workspace")).rules()
     counts = {d: sum(r.decision == d for r in rules) for d in ("do", "ask", "never")}
+    if odd := unread(read_text(p)):
+        return [Check("permissions", FAIL, f"{len(odd)} line(s) in DELEGATION.md hold nothing back: " + "; ".join(odd[:4]), "write each as `- tool: pattern` under ## Do, ## Ask or ## Never")]
     return [Check("permissions", OK, f"{len(rules)} rules: {counts['do']} do, {counts['ask']} ask, "
                                      f"{counts['never']} never")]
 

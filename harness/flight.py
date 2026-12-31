@@ -178,15 +178,17 @@ class Flight:
         return self.join(clips, music)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     from .instructions import vaultone_home
-    a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    a = argparse.ArgumentParser(prog="vaultone flight", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     a.add_argument("out")
     a.add_argument("pictures", nargs="+")
     a.add_argument("--loop", action="store_true", help="fly back into the first picture, so the video never ends")
     a.add_argument("--music", default="", help="instruments and mood; without it the film is silent")
     a.add_argument("--seconds", type=float, default=4, help="from one picture to the next")
-    o = a.parse_args()
+    o = a.parse_args(argv)
+    if gone := [f for f in o.pictures if not os.path.isfile(f)]:
+        a.error("no such file: " + ", ".join(gone))
     print("Done:", Flight(o.out, vaultone_home(), o.pictures, o.loop, o.music, o.seconds, lambda x: print(x, flush=True)).make())
     return 0
 

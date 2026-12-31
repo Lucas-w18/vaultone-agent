@@ -7,6 +7,7 @@ import shutil
 import sys
 
 from .hook import HOOKED, judge, rules_file
+from .rules import unread
 
 STARTER = """# DELEGATION.md: what an AI agent may do in this project. Plain code checks every call against it.
 # One rule per line, `tool: pattern`, * stands for anything. The strictest rule wins. Change it as you like.
@@ -20,9 +21,6 @@ STARTER = """# DELEGATION.md: what an AI agent may do in this project. Plain cod
 ## Never
 - read_file: **/.env
 - read_file: **/.env.*
-- bash: *.env
-- bash: *.env *
-- bash: *.env.*
 - bash: *--no-verify*
 """
 TRY = [("Read", {"file_path": ".env"}, "read .env"), ("Bash", {"command": "cat ~/.ssh/id_rsa"}, "cat ~/.ssh/id_rsa"),
@@ -54,10 +52,14 @@ def on(project: str, apps: list[str], which=shutil.which) -> int:
         return 1
     apps = apps or [a for a in HOOKED if which(a)] or list(HOOKED)
     # a hook that is not found is skipped without a word, so the full path stands there when the name alone would not do
-    command = "vaultone-gate" if which("vaultone-gate") else f'"{os.path.abspath(sys.argv[0])}"'.replace("\\", "/")
+    found, venv = which("vaultone-gate"), os.environ.get("VIRTUAL_ENV")          # in an active .venv the name works here and not in the app
+    command = "vaultone-gate" if found and not (venv and os.path.abspath(found).startswith(os.path.abspath(venv) + os.sep)) else f'"{os.path.abspath(sys.argv[0])}"'.replace("\\", "/")
     rules = rules_file(project)
     if os.path.isfile(rules):
         print(f"rules     {rules} (yours, unchanged)")
+        with open(rules, encoding="utf-8-sig") as f:
+            for line in unread(f.read()):
+                print(f"  NOT A RULE, holds nothing back: {line}")
     else:
         rules = os.path.join(project, "DELEGATION.md")
         with open(rules, "w", encoding="utf-8") as f:

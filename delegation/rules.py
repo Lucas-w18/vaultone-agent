@@ -9,11 +9,13 @@
 
 Rules are list items of the form `tool: glob` (backticks optional). A bare
 `- tool` means every call to that tool. Anything else — prose, other
-headings, code fences — is for humans and ignored. Tool names are lowercase
-identifiers or globs over them (`*`, `mcp_*`).
+headings, code fences — is for humans and ignored; `unread` names the lines
+that look like a rule and are none. Tool names are identifiers or globs over
+them (`*`, `mcp_*`), in any case; Claude Code's own names count as ours.
 """
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass
 
@@ -22,7 +24,9 @@ SEVERITY = {"do": 0, "ask": 1, "never": 2}
 
 _HEADING_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$")
 _RULE_RE = re.compile(
-    r"^\s*[-*+]\s+`?(?P<tool>[a-z0-9_*?\[\]-]+)`?\s*(?::\s*(?P<glob>.*?))?\s*$")
+    r"^\s*[-*+]\s+`?(?P<tool>[A-Za-z0-9_*?\[\]-]+)`?\s*(?::\s*(?P<glob>.*?))?\s*$")
+
+THEIRS = {"read": "read_file", "write": "write_file", "edit": "edit_file", "webfetch": "web_fetch", "websearch": "web_search"}
 
 
 @dataclass(frozen=True)
@@ -70,8 +74,27 @@ def parse(text: str) -> list[Rule]:
             glob = glob.lstrip("`")          # "- `bash: *curl*`" -> tool/glob split inside ticks
         if glob is not None and glob.endswith("`") and not glob.startswith("`"):
             glob = glob[:-1]
-        rules.append(Rule(section, m.group("tool"), _clean_glob(glob), n))
+        tool = m.group("tool").lower()                   # `- Bash: *git push*` was skipped without a word until 12-30
+        rules.append(Rule(section, THEIRS.get(tool, tool), _clean_glob(glob), n))
     return rules
+
+
+def unread(text: str) -> list[str]:
+    """Lines somebody surely meant as a rule and that hold nothing back: a list item under Do, Ask or Never that is no `tool: pattern`,
+    and a heading that is nearly one of the three."""
+    read, out, section, fence = {r.line for r in parse(text)}, [], False, False
+    for n, line in enumerate(text.splitlines(), start=1):
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        h = None if fence else _HEADING_RE.match(line)
+        if h:
+            title = h.group(2).strip().lower()
+            section = h.group(1) == "##" and title in DECISIONS
+            if not section and (title in DECISIONS or difflib.get_close_matches(title, DECISIONS, 1, .75)):
+                out.append(f"line {n}: `{line.strip()}` (the headings are ## Do, ## Ask and ## Never)")
+        elif section and not fence and n not in read and re.match(r"\s*[-*+]\s", line):
+            out.append(f"line {n}: `{line.strip()[:80]}` (a rule is `- tool: pattern`)")
+    return out
 
 
 def parse_file(path: str) -> list[Rule]:

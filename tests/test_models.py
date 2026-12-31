@@ -124,7 +124,7 @@ def test_anthropic_shapes(monkeypatch):
                {"role": "tool", "tool_call_id": "tu9", "name": "add", "content": "3"}]
     r = c.complete(history, [ADD])
     path, body, headers = seen[0]
-    assert path == "/v1/messages" and headers["x-api-key"] == "k" and body["system"] == "sys"
+    assert path == "/v1/messages" and headers["x-api-key"] == "k" and body["system"][0]["text"] == "sys"
     assert "temperature" not in body and "thinking" not in body
     assert body["tools"][0]["input_schema"]["required"] == ["a", "b"]
     assert [m["role"] for m in body["messages"]] == ["user", "assistant", "user"]
@@ -132,6 +132,20 @@ def test_anthropic_shapes(monkeypatch):
     assert r.text == "ok" and r.thinking == "t" and r.tool_calls[0].id == "tu1"
     replay = r.assistant_message(keep_thinking=True)
     assert replay["provider_raw"][0]["type"] == "thinking"
+
+
+def test_claude_reads_the_earlier_steps_from_its_cache(monkeypatch):
+    monkeypatch.setenv("AK", "k")
+    seen = []
+    reply = {"content": [{"type": "text", "text": "ok"}],
+             "usage": {"input_tokens": 5, "output_tokens": 2, "cache_read_input_tokens": 900, "cache_creation_input_tokens": 95}}
+    c = ModelClient(cfg(provider="anthropic", base_url="https://api", api_key_env="AK"), http=scripted([reply, reply], seen))
+    ask = [{"role": "system", "content": "sys"}, {"role": "user", "content": "q"}]
+    r = c.complete(ask, [ADD])
+    assert seen[0][1]["cache_control"] == seen[0][1]["system"][0]["cache_control"] == {"type": "ephemeral"}
+    assert (r.usage["input_tokens"], r.usage["cached_tokens"]) == (1000, 900)      # the size of the context is the sum
+    c.complete(ask)
+    assert "cache_control" not in seen[1][1] and seen[1][1]["system"] == "sys"              # nothing would read it again
 
 
 def test_anthropic_missing_key_fails_cleanly(monkeypatch):

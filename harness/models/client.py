@@ -20,7 +20,7 @@ import yaml
 from ..gpu import give_way
 from .parse import parse_prompted_tool_calls, validate_calls
 from .providers import PROVIDER_CLASSES, Provider
-from .types import ModelConfig, ModelError, Response
+from .types import ConfigError, ModelConfig, ModelError, Response
 
 MAX_RETRIES = 2
 # HTTP 500 bodies that mean the model wrote a broken tool call: retried like a bad call
@@ -149,8 +149,16 @@ class Registry:
 
     @classmethod
     def load(cls, path: str) -> Registry:
-        with open(path, encoding="utf-8") as f:
-            data = yaml.safe_load(f) or {}
+        from ..instructions import read_text
+        try:
+            return cls._load(path, yaml.safe_load(read_text(path)) or {})
+        except (yaml.YAMLError, ValueError, TypeError) as e:
+            raise ConfigError(f"{path} can't be used: {e}\nCorrect it, or move it away and run `vaultone setup` for a new one.") from e
+
+    @classmethod
+    def _load(cls, path: str, data) -> Registry:
+        if not isinstance(data, dict) or not isinstance(data.get("models") or {}, dict):
+            raise ValueError("it needs a `models:` list of names, each with provider and model")
         models = {n: ModelConfig.from_dict(n, d or {}) for n, d in (data.get("models") or {}).items()}
         default = data.get("default")
         if default and default not in models:
@@ -180,7 +188,7 @@ class Registry:
     def get(self, name: str | None = None) -> ModelConfig:
         name = self.resolve(name)
         if not name or name not in self.models:
-            raise KeyError(f"unknown model {name!r}; registered: {', '.join(self.models)}")
+            raise KeyError(f"unknown model {name!r}; registered: {', '.join(self.models)}" if name else "no model is chosen yet: run `vaultone setup`")
         return self.models[name]
 
     def client(self, name: str | None = None, http: httpx.Client | None = None) -> ModelClient:

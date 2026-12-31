@@ -280,7 +280,11 @@ def cmd_run(args) -> int:
         print("give a task: harness run \"...\"  (or - to read it from stdin)", file=sys.stderr)
         return 2
     skills = project.skills()
-    client = project.client(args.model)
+    try:
+        client = project.client(args.model)
+    except KeyError as e:
+        print(e.args[0], file=sys.stderr)
+        return 1
     denied: list[str] = []
 
     def approve(call, _reason):
@@ -301,8 +305,13 @@ def cmd_run(args) -> int:
     if args.trajectory:
         from .atif import Recorder
         log = Recorder(args.trajectory, s.id, client.cfg.model, s.messages[0]["content"], task, client.cfg.think)
+
+    def wait() -> None:                                 # it stood there for minutes without a word, and looked frozen
+        from . import gpu
+        now = gpu.using(None) or {}
+        print(f"The graphics card is busy ({now.get('who') or 'another job'}). This starts by itself when it is free; Ctrl-C stops waiting.", file=sys.stderr, flush=True)
     # one graphics card, one lock, whatever home this run was given; a benchmark that already holds it says so
-    with contextlib.nullcontext() if os.environ.get("VAULTONE_GPU_HELD") else LongTurn(None, who="vaultone run", doing=task[:80]) as turn:
+    with contextlib.nullcontext() if os.environ.get("VAULTONE_GPU_HELD") else LongTurn(None, on_wait=wait, who="vaultone run", doing=task[:80]) as turn:
         client.activate()
 
         def between_steps(kind, data):
@@ -320,6 +329,8 @@ def cmd_run(args) -> int:
                           "model": client.cfg.name, "workspace": d.workspace}, ensure_ascii=False))
     else:
         print(res.text or res.reason or "")
+    if res.stop_reason == "error" and not args.models and not os.path.isfile(os.path.join(project.home, "models.yaml")):
+        print("No model is set up yet. Run `vaultone setup`: it finds one that suits this computer, or takes your key.", file=sys.stderr)
     if denied:
         print(f"[{len(denied)} action(s) needed approval and were denied: {', '.join(sorted(set(denied)))}. "
               "Rerun with --yes, or allow them with `vaultone permissions`.]", file=sys.stderr)
@@ -503,6 +514,8 @@ def _parser() -> argparse.ArgumentParser:
     im.add_argument("--apply", action="store_true", help="write the kept rules into <home>/AGENTS.md and exit")
     wd = sub.add_parser("word", help="what's the word for ...? plain words in, the terms of film, 3D, design, music, agents out")
     wd.add_argument("words", nargs="+")
+    sub.add_parser("clip", help="your own clips and one sentence become a vertical video (`vaultone clip -h`)")
+    sub.add_parser("flight", help="your pictures become one endless camera flight (`vaultone flight -h`)")
     sub.add_parser("scout", help="what is new at the frontier: models and tools worth a test here (asks huggingface.co, github.com)")
     sub.add_parser("doctor", help="check models, servers, keys, permissions, agents, media, GPU and gateway")
     st = sub.add_parser("setup", help="first-run setup: model, API key, permissions, your context (asks; --yes for defaults)")
@@ -557,6 +570,7 @@ def _parser() -> argparse.ArgumentParser:
 COMMANDS = {"init": cmd_init, "setup": cmd_setup, "permissions": cmd_permissions, "skills": cmd_skills, "bring": cmd_bring, "report": cmd_report,
             "models": cmd_models, "doctor": cmd_doctor, "word": cmd_word, "scout": cmd_scout, "eval": cmd_eval, "improve": cmd_improve, "serve": cmd_serve, "wake": cmd_wake,
             "run": cmd_run, "media": cmd_media, "mcp": cmd_mcp}
+MAKERS = {"clip": "clip_edit", "flight": "flight"}       # they read their own arguments. An installed VaultOne has its own Python: `python -m harness.flight` was not found there
 
 
 def _new_here(home: str) -> bool:
@@ -567,16 +581,26 @@ def _new_here(home: str) -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] not in COMMANDS and os.path.isdir(argv[0]):     # vaultone <folder>
+    if argv and argv[0] not in COMMANDS | MAKERS and os.path.isdir(argv[0]):     # vaultone <folder>
         argv.insert(0, "--workspace")
+    if argv and argv[0] in MAKERS:
+        import importlib
+        return importlib.import_module("." + MAKERS[argv[0]], __package__).main(argv[1:])
     args = _parser().parse_args(argv)
     for stream in (sys.stdout, sys.stderr):      # cp1252 consoles/log files: never crash on a stray arrow
         with contextlib.suppress(AttributeError, ValueError):
             stream.reconfigure(errors="replace")
     from . import engine
     engine.HOME = _home(args)
-    if args.cmd in COMMANDS:
-        return COMMANDS[args.cmd](args)
+    from .models import ConfigError
+    try:
+        return COMMANDS[args.cmd](args) if args.cmd in COMMANDS else _chat(args)
+    except ConfigError as e:
+        print(e, file=sys.stderr)
+        return 1
+
+
+def _chat(args) -> int:
     if not args.models and sys.stdin.isatty() and _new_here(_home(args)):
         from . import setup as su  # the very first start: set up, then chat
         print("Welcome to VaultOne. Three questions, then you can start.\n")

@@ -17,6 +17,10 @@ if (-not $PSScriptRoot) {      # piped into iex: `return`, because `exit` would 
             Say "Getting uv, which brings Python along"
             powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://astral.sh/uv/install.ps1 | iex"
         }
+        if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {      # went on without it and said it was done
+            Write-Host "uv could not be installed (the messages above say why). Get it from https://docs.astral.sh/uv/ and run this again." -ForegroundColor Yellow
+            return
+        }
         Say "Installing VaultOne"
         $what = if ($env:VAULTONE_PACKAGE) { $env:VAULTONE_PACKAGE } else { "vaultone" }
         uv tool install --quiet --upgrade --python 3.12 $what

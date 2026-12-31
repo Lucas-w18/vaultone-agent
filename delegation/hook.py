@@ -14,17 +14,22 @@ The rules come from DELEGATION.md in the project, else from ~/.vaultone/DELEGATI
 - Never: the call is refused and the model is told which rule did it.
 - Ask: Claude Code asks you. Codex cannot ask from a hook and would run the call, so there it is stopped and handed to you.
 - Do, or no rule: nothing is said, and the app's own permissions decide.
+Rules for `bash` hold for Claude Code's PowerShell too. A file that may never be read stays closed to commands and searches that name it; a
+search through a whole folder is the app's own, and leaves out what .gitignore names.
 The built-in Nevers hold too (credential stores, the rule file itself). Writing outside the project, and to the settings this hook
 stands in, is an Ask here, not a Never, because a person sits in front of these apps. Anything that goes wrong refuses the call.
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
 import sys
 
 from .gate import OUTSIDE, Gate
+from .rules import Rule
+from .shelltext import _braces
 
 NAMES = {"bash": "bash", "powershell": "powershell", "read": "read_file", "write": "write_file", "edit": "edit_file", "multiedit": "edit_file",
          "notebookedit": "edit_file", "glob": "glob", "grep": "grep", "webfetch": "web_fetch", "websearch": "web_search"}
@@ -52,6 +57,16 @@ def rules_file(project: str) -> str:
     return here if os.path.isfile(here) else os.path.join(os.path.expanduser(os.environ.get("VAULTONE_HOME") or "~/.vaultone"), "DELEGATION.md")
 
 
+def closed(gate: Gate, pattern) -> Rule | None:
+    """The Never for reading that a search's file pattern reaches into: with `glob: .env*` ripgrep opens even an ignored file."""
+    names = [p.rsplit("/", 1)[-1].casefold() for p in _braces(pattern) if not p.startswith("!")] if isinstance(pattern, str) else []
+    for r in gate.rules():
+        last = r.glob.replace("\\", "/").rsplit("/", 1)[-1].casefold()
+        if r.decision == "never" and fnmatch.fnmatchcase("read_file", r.tool) and last.strip("*") and any(fnmatch.fnmatchcase(last.replace("*", "x"), n) for n in names):
+            return r
+    return None
+
+
 def judge(call: dict, env=os.environ) -> tuple[str, str]:
     """("", "") when the app may decide by itself, else ("ask" or "deny", why)."""
     project = env.get("CLAUDE_PROJECT_DIR") or call["cwd"]
@@ -62,6 +77,8 @@ def judge(call: dict, env=os.environ) -> tuple[str, str]:
     for tool, args in calls(call["tool_name"], call.get("tool_input") or {}):
         if isinstance(args.get("path"), str) and args["path"].strip():      # both apps mean the folder they stand in, the gate means the project
             args["path"] = os.path.join(base, os.path.expanduser(args["path"]))
+        if tool == "grep" and (named := closed(gate, args.get("glob"))):
+            return "deny", f"matched {named}: this search names such files, narrow its glob"
         d = gate.decide(tool, args)
         unplugs = d.decision == "never" and any(d.reason.endswith("protected path " + p) for p in settings)
         if d.decision == "never" and OUTSIDE not in d.reason and not unplugs:

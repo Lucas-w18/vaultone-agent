@@ -23,6 +23,7 @@ import yaml
 
 from . import bring, engine, pick
 from .init import init_home
+from .instructions import read_text
 
 SECTIONS = ("Do", "Ask", "Never")
 PRESETS = {
@@ -120,7 +121,7 @@ def permissions(home: str, argv: list[str], say=print) -> int:
     path = os.path.join(home, "DELEGATION.md")
     if not os.path.exists(path):
         init_home(home)
-    text = Path(path).read_text(encoding="utf-8")
+    text = read_text(path)
     if not argv or argv[0] == "show":
         _, rules = parse(text)
         say(f"{path}  (yours to edit by hand too; agents can never change it)")
@@ -176,7 +177,7 @@ def write_models(home: str, entry: dict) -> str:
 
 def save_key(home: str, name: str, value: str) -> None:
     path = os.path.join(home, ".env")
-    lines = [ln for ln in (Path(path).read_text(encoding="utf-8").splitlines() if os.path.exists(path) else [])
+    lines = [ln for ln in (read_text(path).splitlines() if os.path.exists(path) else [])
              if not ln.startswith(name + "=")]
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join([*lines, f"{name}={value}"]) + "\n")
@@ -187,7 +188,7 @@ def load_keys(home: str) -> None:
     path = os.path.join(home, ".env")
     if not os.path.exists(path):
         return
-    for ln in Path(path).read_text(encoding="utf-8").splitlines():
+    for ln in read_text(path).splitlines():
         k, sep, v = ln.strip().partition("=")
         if sep and k and not k.startswith("#"):
             os.environ.setdefault(k.strip(), v.strip().strip('"'))

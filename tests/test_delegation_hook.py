@@ -106,3 +106,42 @@ def test_on_plugs_it_in_and_leaves_the_rest_alone(tmp_path, monkeypatch, capsys)
     settings.write_text("{ // a comment\n}", encoding="utf-8")
     assert plug.on(str(tmp_path), ["claude"], both) == 1 and settings.read_text(encoding="utf-8") == "{ // a comment\n}"    # what it can't read it does not touch
     assert (tmp_path / "DELEGATION.md").read_text(encoding="utf-8") == "## Do\n" and plug.on(str(tmp_path), ["cursor"], both) == 1
+
+
+@pytest.mark.parametrize("tool, given, said", [
+    ("PowerShell", {"command": "git push"}, "ask"),                      # beside Bash on Windows, and no rule was written for it
+    ("PowerShell", {"command": "Get-Content .env"}, "deny"),
+    ("PowerShell", {"command": "Get-ChildItem"}, ""),
+    ("Bash", {"command": "source .env; echo $KEY"}, "deny"),
+    ("Bash", {"command": "python -c \"print(open('.env').read())\""}, "deny"),
+    ("Bash", {"command": "cat .e*"}, "deny"),
+    ("Bash", {"command": "node -e 'console.log(process.env.HOME)'"}, ""),
+    ("Bash", {"command": "git -C . --no-pager push origin"}, "ask"),
+    ("Bash", {"command": "git -C . status"}, ""),
+    ("Grep", {"pattern": "KEY", "glob": ".env"}, "deny"),
+    ("Grep", {"pattern": "KEY", "glob": "**/{.env,a.py}"}, "deny"),
+    ("Grep", {"pattern": "KEY", "glob": "*.{py,ts}"}, ""),
+    ("Grep", {"pattern": "KEY"}, ""),
+    ("mcp__files__read", {"path": ".env"}, "deny"),
+    ("mcp__files__read", {"path": "a.txt"}, ""),
+])
+def test_the_ways_around_found_before_the_release(project, tool, given, said):
+    (project / ".env").write_text("KEY=1", encoding="utf-8")
+    assert ask(project, tool, **given)[0] == said
+
+
+def test_rules_in_claude_codes_own_names_hold_and_a_line_that_is_none_is_shown(project):
+    from delegation.rules import unread
+    text = "## Never\n- Bash: *git push*\n- Read: **/key.txt\n- bash rm *\n## Nevr\n- bash: *\n"
+    (project / "DELEGATION.md").write_text(text, encoding="utf-8")
+    assert ask(project, "Bash", command="git push")[0] == ask(project, "Read", file_path="key.txt")[0] == "deny"
+    assert [line.split(":")[0] for line in unread(text)] == ["line 4", "line 5"]
+    assert unread("# Notes\n- just: prose\n## Ask\n- bash: *\n\nSome words.\n") == []
+
+
+def test_a_gate_in_a_projects_venv_is_named_by_its_path(tmp_path, monkeypatch):
+    from delegation import plug
+    monkeypatch.setenv("VAULTONE_HOME", str(tmp_path / "none"))
+    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / ".venv"))
+    plug.on(str(tmp_path), ["claude"], lambda name: str(tmp_path / ".venv" / "bin" / name))
+    assert '"vaultone-gate"' not in (tmp_path / ".claude" / "settings.json").read_text(encoding="utf-8")
