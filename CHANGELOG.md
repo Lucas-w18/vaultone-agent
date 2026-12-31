@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
 
 - Permission gate: rules for `bash` hold for Claude Code's PowerShell too (`git push` went through there). A file that may never be read stays
   closed to every command, search and connector that names it, `git -C x push` counts as a push, rules may use Claude Code's own names
