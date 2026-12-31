@@ -16,6 +16,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -257,29 +258,32 @@ def _up(start: bool = True) -> bool:
     return False
 
 
-def _local_model(home: str, q, yes, say) -> tuple[str, str, str]:
-    """(provider, model, address) of the model on this PC: one that is there, or the best that fits, fetched and set up on a yes."""
+def _local_model(home: str, q, yes, say) -> tuple[str, str, str, object]:
+    """(provider, model, address, get) of the model on this PC: one that is there, or the best that fits. `get()` fetches it and
+    sets it up; the other questions come before that, so nobody sits through gigabytes to be asked the next one."""
     old = [("ollama", m, PROVIDERS["ollama"]["base_url"]) for m in (ollama_models() if yes or not _ollama() or _up() else [])]
     here = [("llamacpp", n, engine.address(home)) for n in engine.names(home)] + old
     if yes:
-        return here[0] if here else ("llamacpp", "none-yet", engine.address(home))
+        return *(here[0] if here else ("llamacpp", "none-yet", engine.address(home))), None
     pc = pick.look()
     say(f"\nThis PC: {pc.words()}\nLooking up the best models for it ... (public lists; nothing about your PC is sent)")
     fit = [p for p in pick.Live().best(pc) if p.name not in engine.names(home)]
     if not here and not fit:
         say("No model could be found for this PC (or there is no network). A service with a key works everywhere: `vaultone setup`, then 2.")
-        return "llamacpp", "none-yet", engine.address(home)
+        return "llamacpp", "none-yet", engine.address(home), None
     n = _choose(q, say, "Which model?", [f"{p.label}: {p.words()}" for p in fit] + [f"{m}: already here" for _, m, _ in here])
     model = here[n - len(fit)][1] if n >= len(fit) else fit[n].name
     if n >= len(fit) and here[n - len(fit)][0] == "ollama":
-        return here[n - len(fit)]
-    try:
-        engine.install(home, "nvidia" if "nvidia" in pc.gpu.lower() else "other" if pc.vram else "", say)
-        if n < len(fit):
-            engine.add(home, fit[n], say)
-    except (OSError, httpx.HTTPError) as e:
-        say(f"The download stopped ({str(e)[:160]}). Run `vaultone setup` again: it goes on where it was.")
-    return "llamacpp", model, engine.address(home)
+        return *here[n - len(fit)], None
+
+    def get() -> None:
+        try:
+            engine.install(home, "nvidia" if "nvidia" in pc.gpu.lower() else "other" if pc.vram else "", say)
+            if n < len(fit):
+                engine.add(home, fit[n], say)
+        except (OSError, httpx.HTTPError) as e:
+            say(f"The download stopped ({str(e)[:160]}). Run `vaultone setup` again: it goes on where it was.")
+    return "llamacpp", model, engine.address(home), get
 
 
 def _ask_key(home: str, provider: str, base_url: str, opts: dict, yes, ask) -> str | None:
@@ -391,6 +395,20 @@ FIRST = ("Use the folder-map skill to look through this folder, and write no map
          "(copies, old versions beside new ones, names that say nothing), and the one thing here you could do for me next. Change nothing.")
 
 
+def glance(folder: str) -> str:
+    """What stands out in a folder, in seconds and without any model: something to read while one is on its way."""
+    look = Path(__file__).parent / "builtin_skills" / "folder-map" / "scripts" / "look.py"
+    try:
+        out = subprocess.run([sys.executable, str(look), folder], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20, stdin=subprocess.DEVNULL).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    top, *parts = out.split("\n\n")
+    count = next((line for line in top.splitlines() if re.search(r": \d+ files", line)), "")
+    short = lambda line: line if len(line) < 110 else line[:106] + " ..."       # noqa: E731
+    found = [p.strip().splitlines() for p in parts if p.startswith(("The same file", "Versions side", "Names that"))]
+    return "\n".join([count] + [short(line) for title, *rows in found for line in [title, *rows[:3], *["  ..."] * (len(rows) > 3)]]) if count else ""
+
+
 def first_job(q, say, cloud: str = "") -> tuple[str, str] | None:
     """(folder, what to say) for a first result right after setup: an empty prompt is where new people stop."""
     if _choose(q, say, "\nWhat should it do first?", ["Look through a folder of yours: what is in it, what is out of order. It changes nothing", "Nothing yet, I'll type"]):
@@ -401,7 +419,10 @@ def first_job(q, say, cloud: str = "") -> tuple[str, str] | None:
     for _ in range(3):
         said = q("Which folder?", here).strip("\"' ")
         if said and Path(said).expanduser().is_dir():
-            return str(Path(said).expanduser().resolve()), FIRST
+            folder = str(Path(said).expanduser().resolve())
+            if seen := glance(folder):
+                say(f"\nAt first glance, before any AI has looked:\n{seen}")
+            return folder, FIRST
         say(f"There is no folder {said}." if said else "Type or paste its path.")
     return None
 
@@ -416,7 +437,7 @@ def setup(home: str, opts: dict, ask=input, say=print) -> int:
         a = ask(f"{prompt}{f' [{default}]' if default else ''}: ").strip()
         return a or default
 
-    provider, url, key, model = opts.get("provider"), None, None, None
+    provider, url, key, model, get, job = opts.get("provider"), None, None, None, None, None
     if provider and provider not in PROVIDERS:
         say(f"unknown provider {provider!r}; one of {', '.join(PROVIDERS)}")
         return 2
@@ -429,16 +450,12 @@ def setup(home: str, opts: dict, ask=input, say=print) -> int:
             say(f"Found {what} running here.")
     base_url = opts.get("base_url") or (q("Server address", url) if url and "localhost" in url else url) or PROVIDERS[provider]["base_url"]
     if provider == "ollama" and not opts.get("model"):
-        provider, model, base_url = _local_model(home, q, yes, say)
+        provider, model, base_url, get = _local_model(home, q, yes, say)
     elif provider == "ollama":
         model = opts["model"]
     else:
         model = opts.get("model") or q("Model (Enter is fine)", model or next(p[4] for p in PLACES if p[1] == provider and not p[2]))
     key_env = _ask_key(home, provider, base_url, {**opts, "key_env": opts.get("key_env") or key}, yes, ask)
-    entry = model_entry(provider, model, base_url, key_env)
-    if provider == "llamacpp":
-        entry.update(vision=engine.sees(home, model), thinking="separate_field")
-    write_models(home, entry)
     levels = list(PRESETS)
     level = opts.get("permissions") or ("cautious" if yes else levels[_choose(q, say, "\n2. How much may it do without asking you?", [
         "Careful: it asks before it changes anything", "Balanced: it may edit files in its folder and read the web",
@@ -446,6 +463,15 @@ def setup(home: str, opts: dict, ask=input, say=print) -> int:
     path = os.path.join(home, "DELEGATION.md")
     _write(path, preset(Path(path).read_text(encoding="utf-8"), level))
     add_context(home, opts.get("about") or q("\n3. What do you do, and what do you want help with? (Enter to skip)"), opts.get("style") or "", opts.get("folder") or "")
+    if opts.get("first"):
+        job = first_job(q, say, "" if re.match(r"https?://(localhost|127\.)", base_url) else httpx.URL(base_url).host)
+    if get:
+        say("\nThat was all. Now the model comes; you can leave this window alone" + (", and it starts on your folder when it is here.\n" if job else ".\n"))
+        get()
+    entry = model_entry(provider, model, base_url, key_env)
+    if provider == "llamacpp":
+        entry.update(vision=engine.sees(home, model), thinking="separate_field")
+    write_models(home, entry)
     if not yes:
         if not opts.get("first"):
             phone(home, q, say, ask)
@@ -456,8 +482,7 @@ def setup(home: str, opts: dict, ask=input, say=print) -> int:
         wrong = answers(home)
         say("It answers. All set." if not wrong else f"Saved, but the model doesn't answer yet: {wrong}\nRun `vaultone setup` again to change it, or `vaultone doctor` for a check.")
         if opts.get("first"):
-            if not wrong:
-                opts["job"] = first_job(q, say, "" if re.match(r"https?://(localhost|127\.)", entry.get("base_url") or base_url) else httpx.URL(base_url).host)
+            opts["job"] = None if wrong else job
             say("\nLater: `vaultone serve` puts it on your phone, `vaultone bring` takes over what you have in other AI tools, `vaultone setup` changes any of this.\n")
             return 0
     say(f"\nChat:             vaultone\nIn a project:     vaultone <folder>\nOn your phone:    vaultone serve\nMake things:      vaultone media setup\nMore skills:      vaultone skills add owner/repo\nPlug in more:     vaultone bring\nYour rules:       the app (System, Your rules) or vaultone permissions\nChange anything:  vaultone setup, or the files in {home}")

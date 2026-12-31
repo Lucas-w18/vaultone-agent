@@ -53,7 +53,8 @@ curl -fsSL https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/insta
 
 Then type `vaultone`. The first start asks three questions: where the AI runs, how much it may do without asking, and what
 you do. Enter is a good answer to each. Then it offers a first result: it looks through a folder of yours and says what is in it
-and what is out of order, without changing anything.
+and what is out of order, without changing anything. All questions come before the model is
+downloaded, so you can leave it alone after that.
 
 **On your PC.** Setup reads your graphics card, memory and disk, looks up today's open models with their independent test
 scores, and offers the best one in the size that fits, a faster one, and one with fewer refusals. It downloads your pick,

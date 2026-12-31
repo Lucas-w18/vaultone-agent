@@ -216,9 +216,29 @@ def test_the_first_start_ends_in_a_job_and_not_in_an_empty_prompt(tmp_path, monk
     assert "go to api.openai.com" in said and "There is no folder" in said and "4. Reach it" not in said
 
 
-@pytest.mark.parametrize(("typed", "works"), [(["3", "", "", "", "2"], True), (["3", "", "", ""], False)])
+@pytest.mark.parametrize(("typed", "works"), [(["3", "", "", "", "2"], True), (["3", "", "", "", "", "."], False)])
 def test_no_first_job_when_nobody_wants_one_or_the_model_is_silent(tmp_path, monkeypatch, typed, works):
     assert not getattr(_first_start(tmp_path, monkeypatch, typed, works)[2], "first", "")
+
+
+def test_every_question_comes_before_the_download_and_the_folder_is_glanced_at_without_a_model(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    work.mkdir()
+    for i in range(5):
+        (work / f"list {i}.csv").write_text("the same")
+    order = []
+    monkeypatch.setattr(su, "_local_model", lambda *_: ("llamacpp", "m", "http://127.0.0.1:1/v1", lambda: order.append("download")))
+    monkeypatch.setattr(su, "answers", lambda _home: order.append("model tried") or "")
+    typed = iter(["1", "", "I bake", "", str(work)])
+
+    def ask(prompt):
+        order.append("question")
+        return next(typed)
+    opts = {"first": True}
+    assert su.setup(str(tmp_path / "home"), opts, ask, order.append) == 0 and opts["job"] == (str(work.resolve()), su.FIRST)
+    first = next(i for i, x in enumerate(order) if "At first glance" in x)
+    assert "5 files" in order[first] and "The same file more than once" in order[first] and max(map(len, order[first].splitlines()[3:])) < 112      # below the path
+    assert first < order.index("download") < order.index("model tried") and "question" not in order[order.index("download"):]
 
 
 def test_the_first_job_is_said_once_and_then_the_person_types(tmp_path, monkeypatch):

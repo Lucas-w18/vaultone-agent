@@ -3,6 +3,7 @@
 ## 0.5.0 (not released yet)
 
 - The first start is three questions and then a first result: it looks through a folder of yours and says what is in it.
+  Every question comes before the model is downloaded, and copies and old versions in the folder are shown at once, without any AI.
 - A long chat is summarized from inside the chat, so facts from long files and logs are kept.
 - **Folder map**: ask an agent to map a folder of work. It writes one short page that says where things are and which copy counts, as a draft for you to accept. It moves and deletes nothing.
 - Share an agent and its skills with `vaultone share NAME`. Install with `vaultone bring NAME.zip` and review the printed schedule before adding it back.
