@@ -15,3 +15,4 @@ build/
 redteam_run.log
 /CODEX_REPORT.md
 /.cache/
+/harness/Microsoft/

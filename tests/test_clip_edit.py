@@ -77,13 +77,13 @@ def test_clips_from_the_phone_go_to_the_editor_and_come_back_as_one_video(tmp_pa
             s.submit_quick({"kind": "cut", "prompt": "funny", "clips": wrong})
     with pytest.raises(studio.StudioError):
         s.keep_clip({"video": base64.b64encode(b"MZ" + b"x" * 20_000).decode()})
-    job = s.submit_quick({"kind": "cut", "prompt": "--seconds 9 funny", "clips": names, "seconds": 15, "voice": "female"})
+    job = s.submit_quick({"kind": "cut", "prompt": "--seconds 9 funny", "clips": names, "seconds": 15, "voice": "female", "look": "diary"})
     assert [os.path.basename(p) for p in job["photos"]] == names
 
     class Editor:
         def __init__(self, args, **k):
             self.args, self.stdout, self.returncode = args, ["Watching clip 1 of 2\n"], 0
-            assert args[args.index("--") + 2] == "--seconds 9 funny" and k["env"]["VAULTONE_HOME"] == str(tmp_path)
+            assert args[args.index("--look") + 1] == "diary" and args[args.index("--") + 2] == "--seconds 9 funny" and k["env"]["VAULTONE_HOME"] == str(tmp_path)
 
         def __enter__(self):
             folder = self.args[self.args.index("--") + 1]
@@ -99,6 +99,22 @@ def test_clips_from_the_phone_go_to_the_editor_and_come_back_as_one_video(tmp_pa
     os.makedirs(tmp_path / "media", exist_ok=True)
     out, = s._make_cut(job)
     assert out["hook"] == "look" and (tmp_path / "media" / out["file"]).read_bytes() == b"video" and job["stage"] == "Watching clip 1 of 2"
+
+
+def test_a_failed_edit_is_tried_again_as_it_was_and_says_plainly_why(tmp_path, monkeypatch):
+    monkeypatch.setattr(studio.Studio, "_worker", lambda self: None)
+    s = studio.Studio(str(tmp_path), lambda to: str(tmp_path))
+    name = s.keep_clip({"video": base64.b64encode(b"\0\0\0\x20ftypisom" + b"x" * 20_000).decode()})["clip"]
+    job = s.submit_quick({"kind": "cut", "prompt": "my own words", "clips": [name], "seconds": 15, "voice": "male"})
+    with pytest.raises(studio.StudioError):
+        s.again({"job": job["id"]})                       # it waits already
+    before = {k: job[k] for k in ("id", "prompt", "photos", "opts", "to")}
+    job.update(status="error", error=studio.plainly(studio.StudioError("httpx.ReadTimeout: timed out")))
+    assert "stopped answering" in job["error"] and "httpx" not in job["error"]
+    assert s.again({"job": job["id"]})["status"] == "queued" and {k: job[k] for k in before} == before and not job["error"]
+    assert "graphics card was busy" in studio.plainly(TimeoutError("waited 1800 s"))
+    assert studio.plainly(FileNotFoundError(2, "No such file", "C:/a/b/reel.mp4")) == "A file this needs is not there: reel.mp4"
+    assert studio.plainly(studio.StudioError("add a photo")) == "add a photo"
 
 
 def test_one_sentence_becomes_a_brief_and_then_a_script(tmp_path, monkeypatch):

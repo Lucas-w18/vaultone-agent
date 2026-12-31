@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import contextlib
 import os
-from dataclasses import dataclass
+import queue
+import threading
+import time
+from dataclasses import dataclass, replace
 
 from rich.console import Console
 from rich.markup import escape
@@ -17,7 +20,8 @@ from .screen import Screen
 from .sessions import Session
 from .skills import SkillSet
 
-HELP = """/mode [chat|agent]  show or switch: chat = no tools at all, agent = tools through the gate
+HELP = """/goal [task|stop]  work until checked, show progress, or stop
+/mode [chat|agent]  show or switch: chat = no tools at all, agent = tools through the gate
 /model [name]   list models, or switch
 /new            start a new chat
 /compact        summarize the chat so far to free context
@@ -126,7 +130,64 @@ def _cmd_undo(st: State, _arg: str) -> str:
     return Checkpoints(st.dispatcher.workspace, st.project.home).undo()
 
 
-COMMANDS = {"/mode": _cmd_mode, "/model": _cmd_model, "/skills": _cmd_skills,
+class TerminalScreen(Screen):
+    """During a goal the prompt stays open. Only it reads the keyboard, even for approvals."""
+    answer = None
+
+    def _ask(self, always):
+        if threading.current_thread() is threading.main_thread():
+            return super()._ask(always)
+        answer = self.answer = queue.Queue()
+        self.con.print(f"y = yes / n = no{always} / or type what you want instead", markup=False)
+        try:
+            return answer.get(timeout=max(0, self.goal.p.deadline - time.time()))
+        except queue.Empty:
+            return "n"
+        finally:
+            self.answer = None
+
+
+def _start_goal(st):
+    st = replace(st)  # /new can open another session while this one works
+    goal, screen = st.session.goal, st.screen
+
+    @contextlib.contextmanager
+    def model():
+        with _model(st, owner=False) as turn:
+            screen.turn = turn
+            screen.goal = goal
+            screen.begin()
+            try:
+                yield turn, st.client
+            finally:
+                screen.turn = None
+                screen.end(st.client.cfg.context_length)
+
+    def event(kind, data):
+        if kind == "goal":
+            screen.con.print(f"Working on your goal, round {data['round']}")
+        elif kind == "tool":
+            screen.on_event(kind, data)
+
+    def finish(text):
+        screen.con.print(text, markup=False, highlight=False)
+
+    threading.Thread(target=goal.work, args=(model, st, st.project.home, st.project.handoff_path,
+                                             event, finish), kwargs={"steps": st.step_cap}, daemon=True).start()
+
+
+def _cmd_goal(st, arg, correction=False):
+    goal = st.session.goal
+    with goal.lock:
+        start, reply = goal.request(arg, "terminal", correction=correction)
+        if start:
+            _start_goal(st)
+        elif not correction and arg == "stop" and getattr(st.screen, "answer", None):
+            st.screen.answer.put("n")
+        return reply or goal.status()
+
+
+COMMANDS = {"/goal": _cmd_goal, "/mode": _cmd_mode, "/model": _cmd_model, "/skills": _cmd_skills,
             "/delegation": _cmd_delegation, "/resume": _cmd_resume, "/undo": _cmd_undo,
             "/new": _cmd_new, "/compact": _cmd_compact, "/diff": _cmd_diff}
 
@@ -164,9 +225,10 @@ def _turn(st: State, line: str):
 
 
 @contextlib.contextmanager
-def _model(st: State):
+def _model(st: State, owner=True):
     """The model lock, with this chat's model loaded."""
-    with LongTurn(st.project.home, who="The terminal chat", owner=True, on_wait=lambda: st.screen.busy(in_use(st.project.home))) as turn:
+    with LongTurn(st.project.home, who="The terminal chat", owner=owner, on_poll=None if owner else st.session.goal.guard,
+                  on_wait=lambda: st.screen.busy(in_use(st.project.home))) as turn:
         if st.replaced is not None:
             st.replaced.unload()
             st.replaced = None
@@ -183,7 +245,7 @@ def main(args) -> int:
     project = Project.at(args.home, args.workspace, args.models)
     registry = Registry.load(project.models_path)
     model = args.model or registry.default
-    skills, screen = project.skills(), Screen(con)
+    skills, screen = project.skills(), TerminalScreen(con)
     st = State(project, registry, model, registry.client(model), skills, None, args.step_cap,
                project.dispatcher(skills, approve=screen.approve, as_owner=True), screen)
     resume = args.resume or (Session.latest(project.sessions_dir, project.workspace) if args.last else None)
@@ -198,18 +260,33 @@ def main(args) -> int:
         ask = PromptSession(history=FileHistory(os.path.join(project.home, "repl_history"))).prompt
     except Exception:   # no real console (Git Bash/mintty, a pipe): plain input still works
         ask = input
+    if st.session.goal.resume("terminal"):
+        _start_goal(st)
     while True:
         try:
             line = ask(f"{st.session.mode}› ").strip()
         except KeyboardInterrupt:
+            if st.session.goal.active:
+                _cmd_goal(st, "stop")
             continue
         except EOFError:
             break
         if not line:
             continue
         try:
+            goal = st.session.goal
+            if (answer := screen.answer) and not line.startswith("/"):
+                answer.put(line)
+                continue
+            if not line.startswith("/") and (goal.active or goal.p and goal.p.state == "waiting"):
+                con.print(_cmd_goal(st, line, correction=True), markup=False)
+                continue
+            if goal.active and line == "/mode chat":
+                _cmd_goal(st, "stop")
             if line.startswith("/"):
                 con.print(handle_command(st, line), markup=False, highlight=False)
+                if line.startswith("/resume ") and st.session.goal.resume("terminal"):
+                    _start_goal(st)
                 continue
             st.last = _turn(st, line)
         except SystemExit:

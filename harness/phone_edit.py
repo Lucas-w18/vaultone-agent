@@ -18,13 +18,15 @@ import shutil
 import subprocess
 import sys
 
+import httpx
+
 from . import gpu, media, qa
 from .paths import find_ffmpeg
 
 W, H, FPS, FASTER = 1080, 1920, 24, 1.08
 SKILL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "builtin_skills", "phone-edit")
 RENDER = os.path.join(os.path.dirname(SKILL), "code-video", "scripts")
-KINDS = ("chat", "list", "form", "badge", "wanted")
+KINDS = ("chat", "list", "form", "badge", "wanted", "notes", "lock", "search", "receipt", "level")
 PAPER = {"wanted": "one blank sheet of old yellowed parchment paper, portrait, with worn edges and a single nail at the top",
          "list": "one blank page torn out of a small spiral notepad, portrait, cream paper with faint lines, slightly creased",
          "form": "one blank white sheet of paper on a brown clipboard with a metal clip at the top, portrait"}
@@ -41,7 +43,11 @@ The pictures are one strip per shot, in order: its start, middle and end. The na
 First say in one sentence what is really funny or touching here: what does somebody in it take far too seriously, hide, or get wrong?
 Then pitch six second storytellers that have nothing in common. Each one finishes the sentence "It is as if ..." with something the film does not show and the narrator does not say, exact and a little absurd, and names its two best moments: the word of the narrator, and the one real object that answers it.
 Then judge them like somebody who has seen ten thousand of these videos. Read all the lines through once with each: it must be the film's own trouble made bigger, with the same winner and the same loser, and grow with every line up to the last. A world the lines know nothing of (a court, a clinic, a church, when nobody speaks of one) needs explaining. Throw out what only says again what we see, what a first thought would be, what needs explaining, and what a person without sound does not get in half a second. One is left.
-JSON only: {{"heart": "", "pitches": [{{"as_if": "", "moments": ["word: object, why it is funny", ""]}}], "best": 1, "why": ""}}"""
+
+Last, the look of the video. These there are:
+{looks}
+{wish}{recent}Take three that would make three different videos out of this joke, say what each does to it, and choose the one that makes a stranger stop. The first that comes to mind is what everybody would take; "plain" wins only when the face alone is the whole joke.
+JSON only: {{"heart": "", "pitches": [{{"as_if": "", "moments": ["word: object, why it is funny", ""]}}], "best": 1, "why": "", "looks": [{{"look": "", "makes_it": ""}}], "look": ""}}"""
 ASK = """You edit short vertical videos that people cannot scroll past: fast, funny, clear, professional. The film is finished; you add what pops up on top of it.
 The pictures are one strip per shot, in order: its start, middle and end. The narrator says:
 {lines}
@@ -56,16 +62,21 @@ For every shot choose:
 - "big": 1 or 2 short words, at most 7 letters, standing huge behind the person or animal, or null. It must add something the narrator does not say: a label, a verdict, a count that runs through the film. Never in shot 1: the hook stands there. At most two in the film, and only where they are read as a joke or a fact by somebody who hears nothing: two nouns put together ("SEAT WAR") are neither.
 - "thing": one real object that pops up as a sticker, or null. It is something somebody in THIS story would own, be given, or have made because of what happens in this line; it would make no sense in another video. Never a symbol (a sign, heart, star, tick, clock, trophy, warning).
   On one or two of them a word makes the joke, and only on what carries words in real life (a name plate, a mug, a label, a door hanger; never a ribbon or a bag): "says" (at most 14 letters, what somebody in the story would have had printed, engraved or written on it), or "". "when" is "with" (it shows what the word "at" names, and comes together with it) or "after" (it is the answer to the word, a joke: it comes a beat later).
-  Two, or at most half of the shots, have one, each a different thing, never in the last shot and never in a shot with a big word. The others stay empty: a weak thing costs more than none. Never something already in the picture. "what" describes the single object so it can be photographed alone: material, colour, side seen. No people, animals, hands, flags or brands. Choose objects that are about as wide as they are tall by nature: a thin or tall one is lost on a phone.
+  One to half of the shots have one (two at least when there is no big word, card or spot), each a different thing, never in the last shot and never in a shot with a big word. The others stay empty: a weak thing costs more than none. Never something already in the picture. "what" describes the single object so it can be photographed alone: material, colour, side seen. No people, animals, hands, flags or brands. Choose objects that are about as wide as they are tall by nature: a thin or tall one is lost on a phone.
 - "stamp": only when the story jumps in time (another day, the middle of the night): the day or the time of this shot as a phone writes it, "MONDAY", "DAY 3" or "2:14 AM"; it stands small at the top, so that somebody without sound follows the jump. Then every shot has one, and it fits what the narrator says. Else null in every shot.
 For the whole film choose at most one of each, or null:
 - "card": one paper or card out of THIS story that fills the screen for two seconds after a shot, only when somebody in the story could really have written it or carried it, and it tells a joke the narrator does not tell. It knows only what was told up to that shot: a line that belongs to a later one gives the next joke away. "after" (shot number, never the last), "kind", "title" (1 or 2 words), "lines":
   "chat": a short conversation on the phone with the person or animal seen in that very shot, whose name in the contacts is the title (an emoji may follow it). 2 or 3 lines of at most 6 words, as people really text, each begins with "<" (they write) or ">" (the narrator writes). The last message is the joke. The best card for a story filmed with a phone.
   "list": somebody's handwritten list, 3 lines of at most 4 words, each begins with "+" (ticked), "-" (crossed out) or "?" (still open). "form": a form as it exists in real life (an application, a time sheet, a report), filled in by hand by the person who takes it too seriously, about themselves: the title names the form, 3 lines "QUESTION: answer", answer at most 3 words. Every answer fits its question, and the last one is the joke. "badge": a pass with the person's photo, 2 lines: the job, a small line below. "wanted": a wanted poster with the photo, 2 lines; only for a story about a crime or a chase.
+  "notes": a note somebody typed on their phone about this, a title and 3 lines of at most 5 words, the last one the joke. "lock": the locked phone of somebody in the story, at the moment of this shot; the title is the time and the day ("2:14 AM Tuesday"), 3 notifications "Sender: message" of at most 6 words, as they arrive one after the other; the last is the joke.
+  "search": what somebody in the story types into a search box, the title (at most 4 words), and 3 suggestions that each begin with the title and add at most 4 words; the last is the joke. "receipt": a receipt from a place in the story, the title is the place (at most 3 words), 3 or 4 lines "ITEM: price", the last "TOTAL: ..." is the joke. "level": a bar that runs out, like a phone battery, for a feeling or a thing that runs out in this story: the title (at most 3 words, "DAD'S PATIENCE"), 2 or 3 lines: the start in percent, the end in percent, a short word for the end ("critically low").
 - "score": a running score between two sides, only when the story itself is a contest somebody can win: "left" and "right", each {{"name": at most 5 letters, "shot": the shot where that side's face is seen largest}}, "points": [shot number, word, left, right] every time it changes.
-{recent}
+- "spot": the film stands still for a second, the person or animal is cut out of it and named, as a crime series introduces a suspect: "shot" (never the first or the last, and one without a big word or a thing), "at" (a word of its line), "name" (at most 14 letters: a name, a rank, a nickname), "fact" (2 to 5 words nobody says, the joke: "won't share his chair"). A card or a spot, not both; most good edits have one of them, it is what people remember.
+- "turn": the number of the shot with which everything changes, never the first. Only there the picture goes over in the way of the look; all other cuts are plain.
+- "look": the one look of the whole video, its name.
+{wish}{recent}
 Every word you name must be in that shot's own line.
-Answer only with JSON: {{"idea": "the running joke in one sentence", "hook": "", "world": "the one world all things, big words and the card come from", "shots": [{{"n": 1, "key": "", "zoom": "", "big": "", "stamp": null, "thing": {{"at": "", "when": "after", "name": "one word", "what": "", "says": ""}}}}], "card": null, "score": null}}"""
+Answer only with JSON: {{"idea": "the running joke in one sentence", "hook": "", "world": "the one world all things, big words and the card come from", "shots": [{{"n": 1, "key": "", "zoom": "", "big": "", "stamp": null, "thing": {{"at": "", "when": "after", "name": "one word", "what": "", "says": ""}}}}], "look": "", "turn": 3, "spot": null, "card": null, "score": null}}"""
 NAMED = "What is this object? JSON only: {\"name\": \"its everyday name in one to five words, or unclear when nobody could tell\"}"
 SAME = """Somebody looked at a picture and called what is on it: "{name}".
 The picture was meant to show: {what}
@@ -79,6 +90,7 @@ STAMP = r"(?:MON|TUES|WEDNES|THURS|FRI|SATUR|SUN)DAY|(?:DAY|NIGHT|WEEK) \d{1,3}|
 WORN = {"ban", "heart", "star", "clock", "hourglass", "tick", "check", "checkmark", "cross", "arrow", "warning", "lightbulb", "trophy", "medal", "exclamation", "question", "stop", "prohibition"}
 TRIES = 3
 CAPTION = 106                    # the size of a caption, as edit.html sets it
+LOOKS = ("plain", "marker", "karaoke", "punch", "loud", "tape", "diary", "film", "camcorder", "headline")      # told apart in references/looks.md, drawn in edit.html
 OBJECT = ("{}. It stands alone, whole and centred, filling most of the picture, photographed for a high-end product catalogue: from the front and slightly above, crisp from edge to edge, "
           "rich real materials, soft studio light, bright clean colours, a plain mid-grey background.")      # grey: on white, half of a white sign was cut away (12-27)
 BLIND = """A short funny video tells this story:
@@ -98,7 +110,7 @@ For every picture answer as somebody who sees it for one second on a phone, with
 - Do you see at once what the added thing is, and does it make this very moment funnier or clearer? Or is it only decoration, a second time the same joke, or the wrong object?
 - Does it cover a face, the caption, the product or another added thing?
 Be hard, but keep what works: a lively video has something new every two seconds.
-"do" is "keep", "drop", or "change" with "to": for a big word the new word (at most 7 letters, not one the narrator says); for a thing one other real object, described so that it can be photographed alone (material, colour, side seen; no people, animals, text, brands) and "name", one word. A card can only be kept or dropped.
+"do" is "keep", "drop", or "change" with "to": for a big word the new word (at most 7 letters, not one the narrator says); for a thing one other real object, described so that it can be photographed alone (material, colour, side seen; no people, animals, text, brands) and "name", one word. A card or somebody named can only be kept or dropped.
 JSON only: {{"moments": [{{"n": 1, "seen": "what you see added", "why": "one short sentence", "do": "keep", "to": "", "name": ""}}]}}"""
 
 
@@ -188,7 +200,7 @@ def hook_faults(p: dict) -> list[str]:
     return []
 
 
-def rules(e: dict, p: dict, used: list[dict]) -> list[str]:
+def rules(e: dict, p: dict, used: list[dict], wished: str = "") -> list[str]:
     """Holds a plan to what can be shown (what does not fit is taken out of it) and says what the model has to put right."""
     bad, n = [], len(e["shots"])
     if len(p.get("shots") or []) != n:
@@ -209,8 +221,9 @@ def rules(e: dict, p: dict, used: list[dict]) -> list[str]:
             o["stamp"] = None
     things = [norm(o["thing"].get("name")) for o in p["shots"] if o["thing"]]
     most = max(2, n // 2)
-    if not 2 <= len(things) <= most:
-        bad.append(f"{len(things)} shots have a thing that pops up with a word of their own line; keep the 2 to {most} that are funniest, null for the others")
+    least = 1 if p.get("card") or p.get("spot") or any(o["big"] for o in p["shots"][1:]) else 2      # one good thing beside a card is enough: the model was sent back three times for a second (12-30)
+    if not least <= len(things) <= most:
+        bad.append(f"{len(things)} shots have a thing that pops up with a word of their own line; keep the {least} to {most} that are funniest, null for the others")
     p["shots"][0]["big"] = None                          # the hook is read there, and one thing at a time
     if sum(bool(o["big"]) for o in p["shots"]) > 2:
         bad.append("more than two big words: keep the two best")
@@ -233,12 +246,32 @@ def rules(e: dict, p: dict, used: list[dict]) -> list[str]:
         bad.append("a thing is used twice")
     if worn := sorted(set(things) & {x for u in used[-3:] for x in u.get("things", [])}):
         bad.append(f"used in the last videos, take something else: {', '.join(worn)}")
+    worn = [u.get("look") or u.get("captions", "plain") for u in used[-3:]]
+    if p.get("look") not in LOOKS:
+        bad.append(f"look is one of {', '.join(LOOKS)}")
+    elif p["look"] in worn and not wished:
+        bad.append(f"the last videos had the looks {', '.join(worn)}; take another one")
+    p["turn"] = int(p["turn"]) if str(p.get("turn", "")).isdigit() and 1 < int(p["turn"]) <= n else None
+    if o := p.get("spot"):
+        i = int(o["shot"]) if isinstance(o, dict) and str(o.get("shot", "")).isdigit() else 0
+        if not 1 < i < n or when(e, e["shots"][i - 1], o.get("at")) is None or not 0 < len(str(o.get("name") or "")) <= 16 or not 0 < len(str(o.get("fact") or "")) <= 34:
+            bad.append("a spot needs a shot that is not the first or the last, a word of its line, a name of at most 14 letters and a fact of 2 to 5 words")
+        elif p["shots"][i - 1]["thing"] or p["shots"][i - 1]["big"]:
+            bad.append(f"shot {i} has the spot and something else: keep the better one")
+        elif p.get("card"):
+            bad.append("a card and a spot: keep the better one, the other is null")
     c = p.get("card")
     if c:
         if c.get("kind") not in KINDS or not c.get("title") or len(c.get("lines") or []) < 2 or not str(c.get("after", "")).isdigit() or not 0 < int(c["after"]) < n:
-            bad.append("the card needs kind chat, list, form, badge or wanted, a title, its lines, and the shot it comes after, not the last")
+            bad.append(f"the card needs kind {', '.join(KINDS)}, a title, its lines, and the shot it comes after, not the last")
         elif c["kind"] == "chat" and not (len(c["lines"]) <= 3 and all(re.match(r"[<>] ?\S", str(x)) and len(str(x)) <= 40 for x in c["lines"])):
             bad.append("a chat has 2 or 3 short messages, each begins with < or >")
+        elif c["kind"] in ("lock", "receipt") and not all(":" in str(x) for x in c["lines"]):
+            bad.append(f"every line of a {c['kind']} card is 'Sender: message' or 'ITEM: price'")
+        elif c["kind"] == "search" and not all(str(x).casefold().startswith(str(c["title"]).casefold()) and len(str(x)) <= 34 for x in c["lines"]):
+            bad.append("every suggestion of a search card begins with the title and is at most 34 letters long")
+        elif c["kind"] == "level" and not all(re.fullmatch(r"\d{1,3}%?", str(x).strip()) for x in c["lines"][:2]):
+            bad.append("a level card's first two lines are the start and the end in percent")
         elif c["kind"] in {u.get("card") for u in used[-2:]}:
             bad.append(f"a {c['kind']} card was in one of the last videos; take another kind or null")
     return bad
@@ -419,7 +452,7 @@ def over(body, text: str = "", thing=()) -> int:
 def timeline(e: dict, frames) -> dict:
     """Shots, captions and sounds in seconds of the finished video. `frames(clip)` says how many pictures a clip has."""
     fast, words, t = e["faster"], e["words"], 0.0
-    out: dict = {"accent": e["accent"], "key": e["key"], "faces": e.get("faces", []), "shots": [], "caps": [], "score": [], "sounds": []}
+    out: dict = {"accent": e["accent"], "key": e["key"], "look": e.get("look") or e.get("captions", "plain"), "faces": e.get("faces", []), "shots": [], "caps": [], "score": [], "sounds": []}
     voice = []
     for s in e["shots"]:
         start, end, at = t, t + s.get("seconds", 0), {}
@@ -443,9 +476,10 @@ def timeline(e: dict, frames) -> dict:
                     row = []
         T = lambda x, at=at, start=start: at[x] if isinstance(x, str) else start + x      # noqa: E731  a time is a word of the line, or seconds into the shot
         o = {"clip": s["clip"], "frames": frames(s["clip"]), "from": s.get("from", 0), "at": start, "view": [[T(v[0]), *v[1:]] for v in s.get("view", [])]}
-        for k in ("behind", "pops"):
+        for k in ("behind", "pops", "spot"):
             o[k] = [{**x, "at": T(x["at"]), "to": T(x["to"]) if "to" in x else end} for x in s.get(k, [])]
-        out["shots"].append({**o, **{k: s[k] for k in ("freeze", "poster", "stamp", "hook") if k in s}})
+        o["spot"] = next(iter(o["spot"]), None)
+        out["shots"].append({**o, **{k: s[k] for k in ("freeze", "poster", "stamp", "hook", "turn") if k in s}})
         out["sounds"] += [[name, T(x), loud] for name, x, loud in s.get("sounds", [])]
         if "score" in s:
             out["score"].append({"at": T(s["score"][0]), "a": s["score"][1], "b": s["score"][2]})
@@ -466,10 +500,14 @@ def remembered(home: str) -> list[dict]:
         return []
 
 
+def read(name: str) -> str:
+    with open(os.path.join(SKILL, "references", name), encoding="utf-8") as f:
+        return f.read().strip()
+
+
 def taste(home: str) -> str:
     """How to choose, and above it what the owner said about earlier videos."""
-    with open(os.path.join(SKILL, "references", "taste.md"), encoding="utf-8") as f:
-        text = f.read().strip()
+    text = read("taste.md")
     try:
         with open(os.path.join(home, "taste.md"), encoding="utf-8") as f:
             return f"{text}\n\nWhat the owner of the channel said (counts more than everything above):\n{f.read().strip()}"
@@ -571,24 +609,27 @@ class Edit:
                 im.paste(x, (i * x.width, 0))
             strips.append(png(im))
         recent = ("The last videos already had these, so take others. Cards: " + (", ".join(sorted({u["card"] for u in used[-2:] if u.get("card")})) or "none")
-                  + ". Things: " + (", ".join(sorted({x for u in used[-3:] for x in u.get("things", [])})) or "none") + ".") if used else ""
+                  + ". Things: " + (", ".join(sorted({x for u in used[-3:] for x in u.get("things", [])})) or "none")
+                  + ". Looks: " + ", ".join(u.get("look") or u.get("captions", "plain") for u in used[-3:]) + ".\n") if used else ""
+        wish = f"The owner asked for: {self.told('wish')}\nWhat this says about the look counts more than everything above.\n" if self.told("wish") else ""
         try:                                             # the joke first, chosen out of six; the first one that comes to mind is everybody's
-            j = answer(media.see(qa.VLM, PITCH.format(taste=taste(self.home), lines=lines(e)), strips, side=1024, max_tokens=3500, temperature=1.0, effort="high"))
+            j = answer(media.see(qa.VLM, PITCH.format(taste=taste(self.home), lines=lines(e), looks=read("looks.md"), wish=wish, recent=recent), strips, side=1024, max_tokens=3500, temperature=1.0, effort="high"))
             own = j["pitches"][int(j["best"]) - 1]
-            pitch = f"The joke is chosen, build everything on it: it is as if {str(own['as_if']).removeprefix('It is as if ')} Its best moments: {'; '.join(map(str, own['moments']))}. What the film is about: {j.get('heart')}\n"
+            pitch = f"The joke is chosen, build everything on it: it is as if {str(own['as_if']).removeprefix('It is as if ')} Its best moments: {'; '.join(map(str, own['moments']))}. What the film is about: {j.get('heart')}\n" + (f"Its look is chosen too: {j['look']}\n" if j.get("look") in LOOKS else f"The looks there are: {', '.join(LOOKS)}\n")
             self.save("pitches.json", j)
             self.say(f"The joke: {own['as_if']}")
         except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-            pitch = ""
-        ask, more, best = ASK.format(taste=taste(self.home), lines=lines(e), recent=recent, pitch=pitch), "", None
+            pitch = f"The looks there are:\n{read('looks.md')}\n"
+        ask, more, best = ASK.format(taste=taste(self.home), lines=lines(e), recent=recent, pitch=pitch, wish=wish), "", None
         blind = lambda text: media.see(qa.VLM, text, [], max_tokens=2500, temperature=.2)  # noqa: E731
         for k in range(4):
             text = media.see(qa.VLM, ask + more, strips, side=1024, max_tokens=3500, temperature=1.0)
             try:
                 p = answer(text)
-                p["hook"] = self.hook() or p.get("hook")
-                bad = rules(e, p, used)
-                if self.hook():                          # written before the edit: the model was asked four times to shorten what it may not change (12-29)
+                p["hook"] = self.told("hook") or p.get("hook")
+                p["look"] = self.told("look") or p.get("look")
+                bad = rules(e, p, used, self.told("wish"))
+                if self.told("hook"):                          # written before the edit: the model was asked four times to shorten what it may not change (12-29)
                     bad = [b for b in bad if not b.startswith("the hook")]
             except ValueError as x:
                 p, bad = None, [str(x)]
@@ -608,11 +649,11 @@ class Edit:
         self.save("plan.json", best[1])
         return best[1]
 
-    def hook(self) -> str:
-        """The opening line of whoever wrote the story counts more than the model's."""
+    def told(self, what: str) -> str:
+        """What came with the story: its own opening line ("hook") counts more than the model's, and what the owner asked for ("wish") or chose in the app ("look") more than its taste."""
         try:
             with open(os.path.join(os.path.dirname(self.run), "story.json"), encoding="utf-8") as f:
-                return str(json.load(f).get("hook") or "")
+                return str(json.load(f).get(what) or "")
         except (OSError, ValueError):
             return ""
 
@@ -660,6 +701,11 @@ class Edit:
                 q["hook"] = {"text": p["hook"], "y": over(seen(m0, (1, .5, .5)) | seen(m1, (1, .5, .5)), p["hook"], here), "to": 3.4 if "\n" in p["hook"] else 2.8}        # two lines take longer to read
             if o.get("stamp"):
                 q["stamp"] = o["stamp"]
+            if i + 1 == p.get("turn"):
+                q["turn"] = True
+            if (one := p.get("spot")) and i + 1 == int(one["shot"]) and not o["thing"] and not o["big"]:
+                at_ = min(when(e, s, one["at"]) or .3, max(.2, s["len"] - 1.3))
+                q["spot"] = [{"at": round(at_, 3), "to": round(min(s["len"], at_ + 1.35), 3), "name": str(one["name"]).upper(), "fact": str(one["fact"]).upper(), "y": over(seen(m1, v if zoom <= at_ + .1 else (1, .5, .5)), one["name"])}]
             if o["zoom"]:
                 q["view"] = [[norm(o["zoom"]), *(round(x, 3) for x in v)]]
             if o["big"]:
@@ -687,8 +733,8 @@ class Edit:
                     face = [round(min(1 - side, max(0, float(xs[top].mean()) / m0.shape[1] - side / 2)), 3), round(max(0, ys.min() / m0.shape[0] - .03), 3), round(side, 2)]
                 up = card["kind"] in ("badge", "wanted")
                 rows = [str(x).upper() if up else str(x) for x in card["lines"]]
-                out.append({"clip": s["clip"], "freeze": .1, "seconds": 2.0 if up else 2.5, "sounds": [["tick", round(.2 + .6 * k, 2), .5] for k in range(len(rows))] if card["kind"] == "chat" else [["thud", .12, .6]],
-                            "poster": {"kind": card["kind"], "title": str(card["title"]) if card["kind"] in ("list", "chat") else str(card["title"]).upper(), "lines": rows, "text": rows[0], "reward": rows[1], "face": face}})
+                out.append({"clip": s["clip"], "freeze": .1, "seconds": 2.0 if up else 2.5, "sounds": [["tick", round(.2 + .6 * k, 2), .5] for k in range(len(rows))] if card["kind"] == "chat" else [["tick", round(.25 + .55 * k, 2), .5] for k in range(len(rows))] if card["kind"] == "lock" else [["thud", .12, .6]],
+                            "poster": {"kind": card["kind"], "title": str(card["title"]) if card["kind"] in ("list", "chat", "notes", "lock", "search") else str(card["title"]).upper(), "lines": rows, "text": rows[0], "reward": rows[1], "face": face}})
         faces = []
         for side, ground in (("left", "#f0b53c"), ("right", "#7fa8c9")) if score else ():
             i = min(len(masks), max(1, int(score[side].get("shot") or 1))) - 1
@@ -704,7 +750,7 @@ class Edit:
                 q.pop("score", None)
         if card and card["kind"] in PAPER:
             props["paper"] = "|" + PAPER[card["kind"]] + ", seen straight from the front"
-        self.save("edit.json", {**{k: x for k, x in e.items() if k != "shots"}, "shots": out, "props": props, "faces": faces if len(faces) == 2 else []})
+        self.save("edit.json", {**{k: x for k, x in e.items() if k != "shots"}, "look": p.get("look") if p.get("look") in LOOKS else "plain", "shots": out, "props": props, "faces": faces if len(faces) == 2 else []})
 
     def comfy(self, doing: str, work) -> None:
         with self.turn(doing):
@@ -734,13 +780,15 @@ class Edit:
         for clip in {s["clip"] for s in e["shots"]}:
             if not self.has(clip, "001.jpg"):             # a second more than the clip has: a cut may ask for a frame past the end
                 os.makedirs(self.at(clip), exist_ok=True)
-                self.ff("-i", os.path.join(self.run, clip + ".mp4"), "-vf", f"scale={W}:-2,tpad=stop_mode=clone:stop={FPS}", "-r", str(FPS), "-q:v", "2", self.at(clip, "%03d.jpg"))
+                self.ff("-i", os.path.join(self.run, clip + ".mp4"), "-vf", f"scale={W}:-2,tpad=stop_mode=clone:stop={FPS}", "-r", str(FPS), "-q:v", "2", self.at(clip, "new%03d.jpg"))
+                for x in sorted((x for x in os.listdir(self.at(clip)) if x.startswith("new")), reverse=True):      # 001.jpg last: it says that all are there
+                    os.replace(self.at(clip, x), self.at(clip, x[3:]))
         t = timeline(e, lambda clip: sum(bool(re.fullmatch(r"\d{3}\.jpg", x)) for x in os.listdir(self.at(clip))))
         d = t["data"]
         self.sound(e, d, t["voice"])
         need = {(a["clip"], a["frame"]) for a in d["faces"]}
         for s in d["shots"]:
-            for b in s["behind"]:
+            for b in [*s["behind"], *([s["spot"]] if s.get("spot") else [])]:
                 need |= {(s["clip"], k) for _, k in self.frames(s, b)}
         need = sorted(x for x in need if not self.has(x[0], f"c{x[1]:03}.webp"))
         things = self.undrawn(e["props"])
@@ -750,7 +798,7 @@ class Edit:
             for clip, k in need:
                 im = Image.open(self.at(clip, f"{k:03}.jpg")).convert("RGB")
                 im.putalpha(Image.fromarray(cut(im)))
-                im.save(self.at(clip, f"c{k:03}.webp"), quality=92)
+                whole(im, self.at(clip, f"c{k:03}.webp"), 92)
             for name, what in things.items():
                 w, h = (832, 1088) if what.startswith("|") else (1024, 1024)
                 for k in range(TRIES):
@@ -758,7 +806,7 @@ class Edit:
                     m = Image.fromarray(cut(im))
                     im.putalpha(m)
                     if box := m.point(lambda q: 255 if q > 40 else 0).getbbox():
-                        im.crop(box).save(self.at(f"try-{name}-{k + 1}.webp"), quality=94)
+                        whole(im.crop(box), self.at(f"try-{name}-{k + 1}.webp"), 94)
         if need or things:
             self.comfy(f"{self.name}: what pops up in the edit", draw)
         for name in self.choose(things) if things else ():      # no thing is better than a broken one
@@ -811,11 +859,14 @@ class Edit:
                     shown.append(png(ground))
                 try:
                     good = [int(x) for x in answer(media.see(qa.VLM, DRAWN.format(n=len(shown), what=what.lstrip("|")), shown, side=768, max_tokens=2000, temperature=.1)).get("good") or []]
+                    good = [x for x in good if 0 < x <= len(tries)]
+                    if not what.startswith("|"):
+                        good = next(([x] for x in good if self.known(shown[x - 1], what)), [])
                 except (ValueError, TypeError):
                     good = []
-                good = [x for x in good if 0 < x <= len(tries)]
-                if not what.startswith("|"):
-                    good = next(([x] for x in good if self.known(shown[x - 1], what)), [])
+                except httpx.TimeoutException:                 # one look that hung threw away an edit of two hours (12-30)
+                    self.say(f"The model did not answer about the {name}")
+                    good = []
                 if good:
                     shutil.copyfile(tries[good[0] - 1], self.at(f"prop-{name}.webp"))
                     self.save("drawn.json", {**self.drawn(), name: what})
@@ -862,7 +913,8 @@ class Edit:
 
     def render(self, to: str) -> None:
         shutil.copyfile(os.path.join(SKILL, "scripts", "edit.html"), self.at("edit.html"))
-        shutil.copyfile(os.path.join(RENDER, "archivo.woff2"), self.at("archivo.woff2"))
+        for font in ("archivo.woff2", "newsreader.woff2"):
+            shutil.copyfile(os.path.join(RENDER, font), self.at(font))
         new = self.at("new.mp4")
         if os.path.isfile(new):
             os.remove(new)
@@ -886,6 +938,8 @@ class Edit:
             if s.get("poster"):
                 seen_.append((i, "poster", "", s["at"] + 1.6, f"the {s['poster']['kind']} card", line))
             seen_ += [(i, "behind", b["text"], max(b["at"], 0) + .5, f"the big word {b['text']}", line) for b in s["behind"]]
+            if o := s.get("spot"):
+                seen_.append((i, "spot", o["name"], o["at"] + .8, f"the film stands still and names somebody: {o['name']}, {o['fact']}", line))
             seen_ += [(i, "pops", p["prop"], min(p["at"] + .5, p["to"] - .15), f"the {p['prop']} that pops up", line) for p in s["pops"]]
         look = lambda t: png(Image.open(io.BytesIO(self.ff("-ss", f"{t:.2f}", "-i", self.at("first.mp4"), "-frames:v", "1", "-vf", "scale=432:-2", "-f", "image2pipe", "-c:v", "png", "-"))))  # noqa: E731
         what = "\n".join(f'{n}. {x[4]}, while the narrator says "{x[5]}"' for n, x in enumerate(seen_, 1))
@@ -903,7 +957,7 @@ class Edit:
         with open(self.at("edit.data.js"), encoding="utf-8") as f:
             d = json.loads(f.read()[len("const EDIT = "):-1])
         row = {"film": self.name, "hook": next((b["text"] for b in d["shots"][0]["behind"]), ""), "card": next((s["poster"]["kind"] for s in d["shots"] if s.get("poster")), None),
-               "score": bool(d["score"]), "things": sorted({p["prop"] for s in d["shots"] for p in s["pops"]}), "seconds": d["seconds"], "shots": len(d["shots"])}
+               "look": d.get("look", "plain"), "spot": any(s.get("spot") for s in d["shots"]), "score": bool(d["score"]), "things": sorted({p["prop"] for s in d["shots"] for p in s["pops"]}), "seconds": d["seconds"], "shots": len(d["shots"])}
         rows = [x for x in remembered(self.home) if x.get("film") != self.name] + [row]
         with open(os.path.join(self.home, "edits.jsonl"), "w", encoding="utf-8") as f:
             f.writelines(json.dumps(x, ensure_ascii=False) + "\n" for x in rows)
@@ -943,7 +997,7 @@ def revise(e: dict, seen_: list, moments: list) -> int:
             if kind == "poster":
                 s["gone"] = True
             else:
-                s[kind] = [x for x in s[kind] if x.get("text", x.get("prop")) != name]
+                s[kind] = [x for x in s[kind] if x.get("text", x.get("prop", x.get("name"))) != name]
         elif do == "change" and kind == "behind" and 0 < len(to) <= 9 and not ("line" in s and {norm(w) for w in to.split()} <= {norm(w[0]) for w in said(e, s)}):
             for b in s["behind"]:
                 b.update(text=to.upper(), size=min(310, round(1500 / max(3, len(to)))))
@@ -974,6 +1028,12 @@ def moments(folder: str) -> list[float]:
     except (OSError, ValueError):
         return []
     return sorted(round(x, 2) for x in [*(s["at"] + 1.6 for s in d["shots"] if s.get("poster")), *(min(p["at"] + .5, p["to"] - .1) for s in d["shots"] for p in s["pops"])])
+
+
+def whole(im, path: str, quality: int) -> None:
+    """A picture that is there is complete: an edit stopped while it saved one, and every later try died of the half file (12-30)."""
+    im.save(path + ".new", "WEBP", quality=quality)
+    os.replace(path + ".new", path)
 
 
 def png(im) -> bytes:

@@ -7,12 +7,15 @@ that the income agent learns from."""
 from __future__ import annotations
 
 import base64
+import contextlib
 import csv
 import dataclasses
+import glob
 import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import threading
@@ -134,7 +137,7 @@ QUICK_PROMPTS = {"image": "describe the picture", "music": "describe the music (
                  "voice": "enter the narration", "game": "describe the game", "film": "tell the idea",
                  "animation": "tell the idea", "cut": "say in a sentence what the video should be"}
 PLAN_TOKENS = 20000
-STYLES_CODE = ("toy town story", "low-poly host show", "embroidery", "flat vector explainer", "whiteboard doodle", "stick figure comedy", "paper cut-out", "kinetic type", "physics toy", "generative loop", "data race",
+STYLES_CODE = ("toy town story", "low-poly host show", "embroidery", "flat vector explainer", "whiteboard doodle", "stick figure comedy", "paper cut-out", "motion poster", "kinetic type", "physics toy", "generative loop", "data race",
                "isometric world", "pixel art", "one line", "retro poster", "clay or toy 3D", "code or terminal")
 
 
@@ -186,6 +189,17 @@ def choose_photo_model(requested, prompt, available):
     return preferred if preferred in available else available[0]
 
 
+def plainly(e: Exception) -> str:
+    """Why a job failed, for somebody on a phone (12-30: "StudioError: httpx.ReadTimeout: timed out" told the owner nothing)."""
+    if isinstance(e, TimeoutError):                      # the line for the card gave up, no model was asked yet
+        return "The graphics card was busy with other work for too long. Try again."
+    if re.search(r"(?:Read|Connect|Pool)Timeout|timed out", f"{type(e).__name__}: {e}"):
+        return "The AI model on this PC stopped answering. Try again."
+    if isinstance(e, FileNotFoundError) and e.filename:
+        return f"A file this needs is not there: {os.path.basename(str(e.filename))}"
+    return str(e) if isinstance(e, StudioError) else f"{type(e).__name__}: {e}"
+
+
 class Studio:
 
     def __init__(self, home: str, workspace_of, *, make=None, ask=None):
@@ -197,7 +211,7 @@ class Studio:
         self.jobs = self._load()
         for j in self.jobs:                        # a restart interrupts what was running; the queue waits on
             if j["status"] == "running":
-                j.update(status="error", error="the gateway restarted; press Make again")
+                j.update(status="error", error="VaultOne was restarted while this was being made. Try again.")
         self._save()                               # on disk too: anything reading the file saw "running" forever
         threading.Thread(target=self._worker, daemon=True, name="studio").start()
 
@@ -253,7 +267,7 @@ class Studio:
 
     def submit_reel(self, form: dict) -> dict:
         """A video from the phone to take apart. It stays on this PC, under <home>/studio."""
-        medium = form.get("medium") or ""
+        medium = str(form.get("medium") or "")
         if medium and medium not in crew.MEDIA:
             raise StudioError("unknown medium")
         self._product(form)
@@ -292,7 +306,7 @@ class Studio:
 
         from .. import media
         folder, o = os.path.join(self.home, "studio", job["id"] + "-cut"), job["opts"]
-        p = subprocess.Popen([sys.executable, "-m", "harness.clip_edit", "--seconds", str(o["seconds"]), "--voice", o["voice"], "--", folder, job["prompt"], *job["photos"]],
+        p = subprocess.Popen([sys.executable, "-m", "harness.clip_edit", "--seconds", str(o["seconds"]), "--voice", o["voice"], "--look", o.get("look") or "", "--", folder, job["prompt"], *job["photos"]],
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
                              cwd=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                              env={**os.environ, "VAULTONE_HOME": self.home, "PYTHONIOENCODING": "utf-8"}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -342,8 +356,15 @@ class Studio:
         job["study"], job["bpm"] = reel.sheet(f), f["bpm"]
         say("Planning ours in that shape")
         if style := reel.MADE.get(f.get("made") or ""):                     # drawn, not filmed: a story for the code-video skill, in that style
+            found = ""
+            if f.get("real") and job["prompt"]:          # the model that writes knows nothing newer than its training
+                say("Looking the facts up on the web")
+                with contextlib.suppress(StudioError, OSError, subprocess.SubprocessError):       # no web is no reason to lose the breakdown
+                    found = job["facts"] = self._agent(folder, reel.RESEARCH.format(idea=job["prompt"]))
+                say("Writing ours in that shape")
             try:
-                job["story"] = {**reel.write(f, self._plan, job["prompt"]), "style": style, "seconds": max(12, min(60, reel.length(f)))}
+                job["story"] = {**reel.write(f, self._plan, job["prompt"], found), "style": style, "seconds": max(12, min(60, reel.length(f))),
+                                "look": " ".join(f"{k}: {f[k]}." for k in ("look", "light", "captions") if f.get(k))}
             except ValueError as e:
                 raise StudioError(f"the breakdown is here, but no story came of it ({e}); send it again") from None
             job["story"]["order"] = reel.order(job["story"])
@@ -361,10 +382,11 @@ class Studio:
                 raise StudioError(f"choose 1 to {MAX_CLIPS} videos")
             if any(not re.fullmatch(r"[0-9a-f]{32}\.mp4", str(n)) or not os.path.isfile(os.path.join(self.home, "studio", "clips", n)) for n in names):
                 raise StudioError("one of the videos did not arrive; choose them again")
-            seconds, voice = form.get("seconds", 25), form.get("voice", "male")
-            if seconds not in (15, 25, 40, 60) or voice not in ("male", "female"):
-                raise StudioError("unknown length or voice")
-            return {"seconds": seconds, "voice": voice}
+            from ..phone_edit import LOOKS
+            seconds, voice, look = form.get("seconds", 25), form.get("voice", "male"), form.get("look") or ""
+            if seconds not in (15, 25, 40, 60) or voice not in ("male", "female") or look not in ("", *LOOKS):
+                raise StudioError("unknown length, voice or look")
+            return {"seconds": seconds, "voice": voice, "look": look}
         if kind == "music":
             try:
                 seconds = int(form.get("seconds") or 30)
@@ -404,7 +426,10 @@ class Studio:
                 seconds = max(8, min(int(form.get("seconds") or 30), 90))
             except (TypeError, ValueError, OverflowError):
                 raise StudioError("invalid length") from None
-            return {"style": style, "seconds": seconds, "tall": form.get("shape") != "wide", "voice": bool(form.get("narrator", True))}
+            like = str(form.get("like") or "")
+            if like and self._job(like).get("kind") != "reel":
+                raise StudioError("that is no reel")
+            return {"style": style, "seconds": seconds, "like": like, "tall": form.get("shape") != "wide", "voice": bool(form.get("narrator", True))}
         try:
             shot = director.picks(kind, form.get("shot"))
         except ValueError as e:
@@ -632,6 +657,17 @@ class Studio:
         self._wake.set()
         return {"brief": b, "notes": crew.check(b)}
 
+    def again(self, form: dict) -> dict:
+        """A failed job once more, with the same words and files. An edit goes on where it stopped: its finished steps are in its folder."""
+        with self._lock:
+            job = self._job(str(form.get("job") or ""))
+            if job["status"] != "error":
+                raise StudioError("only a job that failed can be tried again")
+            job.update(status="queued", error="", stage="")
+            self._save()
+        self._wake.set()
+        return job
+
     def film_step(self, form: dict) -> dict:
         """What comes next for a film whose stills are there: change one still, or film them all."""
         with self._lock:
@@ -661,17 +697,31 @@ class Studio:
         """The coding model draws the whole video in code with the code-video skill, in <workspace>/animations/<job id>."""
         import shutil
 
-        from .. import media
+        from .. import media, paths
         o, ws = job["opts"], self.workspace_of(job["to"])
         d = os.path.join(ws, "animations", job["id"])
         os.makedirs(d, exist_ok=True)
         size = "1080x1920" if o["tall"] else "1920x1080"
+        like = ""
+        if o.get("like"):                                # "in the same style as that one": told only the kind of style, the look of the video that was sent was lost (12-30)
+            shots = sorted(glob.glob(os.path.join(glob.escape(os.path.join(self.home, "studio", o["like"] + "-reel")), "shots", "shot_*_last.jpg")))
+            os.makedirs(os.path.join(d, "reference"), exist_ok=True)
+            for k, p in enumerate(shots[::max(1, -(-len(shots) // 8))], 1):
+                shutil.copyfile(p, os.path.join(d, "reference", f"{k}.jpg"))
+            clip = os.path.join(self.home, "studio", o["like"] + "-reel.mp4")
+            if shots and os.path.isfile(clip):           # stills don't show how one picture turns into the next
+                with contextlib.suppress(OSError, subprocess.SubprocessError):
+                    subprocess.run([paths.find_ffmpeg(media.config(self.home)), "-v", "error", "-y", "-t", "40", "-i", clip, "-vf", "fps=4,scale=240:-2,tile=8x5",
+                                    os.path.join(d, "reference", "motion_%d.jpg")], capture_output=True, timeout=120)
+            like = ("The client wants the LOOK of the video whose pictures are in reference/ (view_image every one before you choose anything): the same colours, contrast, texture, kind and size of letters, "
+                    "way of cutting and moving from picture to picture (motion_*.jpg are its frames in order, four a second: copy how things move and change, never leave a picture standing still). Where the style below and these pictures disagree, the pictures win. All pictures and words in ours are new. ") if shots else ""
         note = self._agent(d, "Load the code-video skill, then its references/styles.md, and follow both. Make a complete animated video, "
                            f"about {o['seconds']} seconds, {size}, 30 fps, saved as out.mp4 in this folder. Everything is drawn in code: no photos, "
-                           "no stock, no video model. " + ("Style: the toy town: read references/formats.md and make it with scripts/toytown.py; scripts/toyroad.example.json shows a whole film with vehicles. Fix every STORY: and VOICE: line it prints. " if o["style"].startswith("toy town")
+                           "no stock, no video model. " + like + ("Style: the toy town: read references/formats.md and make it with scripts/toytown.py; scripts/toyroad.example.json shows a whole film with vehicles. Fix every STORY: and VOICE: line it prints. " if o["style"].startswith("toy town")
                               else "Style: a low-poly host show: read scripts/hostshow.example.json and make it with scripts/toytown.py. " if o["style"].startswith("low-poly host")
+                              else "Style: motion poster: python scripts/scene.py take film-poster, and rewrite its film-poster.data.js. Here photos ARE wanted: make them with generate_image as the style table says. " if o["style"] == "motion poster"
                               else f"Style: {o['style']}. " if o["style"] else "Choose the style that suits the idea best. ")
-                           + ("Record the narration first with generate_voice (find_tools, studio) and hang every scene on its times. " if o["voice"]
+                           + ("Record the narration first with generate_voice (find_tools, studio) and hang every scene on its times; the film ends about 2 seconds after the last word, however long that is. " if o["voice"]
                               else "No narrator; sound effects and music only. ")
                            + "Real sounds with generate_sound, each on its frame. "
                            + "Look at the contact sheet as a stranger would and improve it at least twice before the final render.\n\nThe idea: " + job["prompt"])
@@ -705,7 +755,7 @@ class Studio:
         idea = str(form.get("idea") or "").strip()[:3000]
         if not idea:
             raise StudioError("tell the idea")
-        medium = form.get("medium") or ""
+        medium = str(form.get("medium") or "")
         if medium and medium not in crew.MEDIA:
             raise StudioError("unknown medium")
         try:
@@ -723,7 +773,8 @@ class Studio:
         import sys
         r = subprocess.run([sys.executable, "-m", "harness", "--home", self.home, "--workspace", workspace, "run",
                             "--model", GAME_MODEL, "--yes", "--step-cap", "150", "--json", task],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3 * 3600)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=6 * 3600,
+                           env={**os.environ, "VAULTONE_GPU_SOON": "1"})          # asked for in the app: before the agents on a schedule
         try:
             return json.loads(r.stdout.strip().splitlines()[-1]).get("text", "")
         except (ValueError, IndexError):
@@ -847,7 +898,7 @@ class Studio:
                     job.update(status="running", started=time.time())
                     self._save()
                 try:
-                    if job.get("kind") in QUICK_PROMPTS:
+                    if job.get("kind") in QUICK_PROMPTS or job.get("kind") == "reel":      # a reel went to the ad maker, which looked for a video nobody had fetched (12-24, 12-30)
                         videos = self._make_quick(job)
                     elif job.get("kind") in ("3d", "train"):
                         videos = (self._make_3d if job["kind"] == "3d" else self._make_train)(job)
@@ -858,7 +909,7 @@ class Studio:
                         job.update(status="done", videos=videos, finished=time.time())
                 except Exception as e:             # noqa: BLE001 - a failed ad must not stop the queue
                     with self._lock:
-                        job.update(status="error", error=f"{type(e).__name__}: {e}"[:500], finished=time.time())
+                        job.update(status="error", error=plainly(e)[:500], finished=time.time())
                 with self._lock:
                     self._save()
 

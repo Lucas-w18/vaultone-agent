@@ -22,3 +22,43 @@ def test_an_area_of_a_picture_is_shown_enlarged():
     assert size_and_colour("Bottom-Right")[1] == (255, 0, 0)
     with pytest.raises(ValueError, match="corner"):
         media.crop(buf.getvalue(), "face")
+
+
+def test_a_render_is_stopped_for_the_owner_and_made_again(tmp_path, monkeypatch):
+    """A shot takes minutes; the owner's chat waited for the whole film."""
+    from harness import gpu, media
+    told, waits = [], [True]
+
+    class Http:
+        def post(self, url, json=None, timeout=0):
+            told.append((url.rsplit("/", 1)[-1], (json or {}).get("prompt_id")))
+            return type("R", (), {"status_code": 200, "json": lambda s: {"prompt_id": f"job{sum(t[0] == 'prompt' for t in told)}"}})()
+
+        def get(self, url, timeout=0):
+            pid = url.rsplit("/", 1)[-1]
+            body = ({"job2": {"status": {"completed": True}, "outputs": {"9": {"videos": [{"filename": "a.mp4", "type": "output"}]}}}} if pid == "job2" else {} if pid == "job1"
+                    else {"queue_running": [[0, "job1"]] if ("interrupt", "job1") not in told else []})
+            return type("R", (), {"status_code": 200, "json": lambda s: body})()
+    monkeypatch.setattr(media, "ahead", lambda: waits[0] and any(t[0] == "prompt" for t in told))
+    monkeypatch.setattr(media, "unload_llms", lambda: None)
+
+    def way(clean):
+        if any(t[0] == "interrupt" for t in told) and waits[0]:
+            clean()
+            waits[0] = False
+            return True
+        return False
+    monkeypatch.setattr(media, "give_way", way)
+    monkeypatch.setattr(media.time, "sleep", lambda s: None)
+    c = media.Comfy({"comfy_dir": str(tmp_path)}, Http())
+    monkeypatch.setattr(c, "start", lambda: told.append(("start", None)))
+    assert c.run({"1": {}}) == [{"filename": "a.mp4", "type": "output"}]
+    assert [t[0] for t in told] == ["prompt", "queue", "interrupt", "free", "start", "prompt"] and gpu.ahead() is False
+
+
+def test_a_picture_can_be_made_with_only_the_thing_in_it():
+    from harness import workflows as wf
+    g = wf.cut_out({"9": {"class_type": "SaveImage", "inputs": {"images": ["8", 0], "filename_prefix": "x"}}, "8": {"class_type": "VAEDecode", "inputs": {}}})
+    out = g[g["9"]["inputs"]["images"][0]]
+    assert out["class_type"] == "JoinImageWithAlpha" and out["inputs"]["image"] == ["8", 0] == g["cut_mask"]["inputs"]["image"]
+    assert g[out["inputs"]["alpha"][0]]["class_type"] == "InvertMask"

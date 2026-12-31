@@ -11,6 +11,7 @@ user owns these rules: agents can never write them, the user can change them at 
 from __future__ import annotations
 
 import getpass
+import json
 import os
 import re
 import shutil
@@ -26,13 +27,14 @@ from .init import init_home
 from .instructions import read_text
 
 SECTIONS = ("Do", "Ask", "Never")
+# A new install starts with one rule, the keys file, and everything else asks: each person sets the rest. A preset adds to Do.
+LOOK = ["read_file: **", "view_image: **", "list_dir: **", "glob: **", "grep: **", "load_skill: *", "memory_read: *",
+        "todo_write: *", "repo_map: **", "search_sessions: *", "send: *", "ask_user: *", "board_*: *"]
 PRESETS = {
-    # cautious: the template as shipped. balanced: edits inside the workspace and web reading run on their own.
-    # autonomous: everything not in Never runs without asking (built-in protections still hold).
-    "cautious": {},
-    "balanced": {"write_file": "Do", "edit_file": "Do", "web_search": "Do", "web_fetch": "Do", "browse": "Do",
-                 "todo_write": "Do", "memory_write": "Do", "state_update": "Do"},
-    "autonomous": "*",
+    "cautious": LOOK,                     # reads and looks on its own, asks before it changes anything
+    "balanced": LOOK + ["write_file: **", "edit_file: **", "web_search: *", "web_fetch: *", "browse: *",
+                        "memory_write: *", "state_update: *"],
+    "autonomous": ["*: *", "*: **"],      # all but Never; the built-in protections still hold
 }
 PROVIDERS = {
     "ollama": {"base_url": "http://localhost:11434", "key": None},
@@ -100,13 +102,8 @@ def preset(text: str, name: str) -> str:
     if name not in PRESETS:
         raise SystemExit(f"preset must be one of {', '.join(PRESETS)}")
     lines, rules = parse(text)
-    moves = PRESETS[name]
-    for r in list(rules["Ask"]):
-        tool = r[2:].split(":", 1)[0].strip()
-        to = "Do" if moves == "*" else moves.get(tool) if isinstance(moves, dict) else None
-        if to:
-            rules["Ask"].remove(r)
-            rules[to].append(r)
+    have = {r[2:].replace(" ", "") for r in rules["Do"]}
+    rules["Do"] += [f"- {r}" for r in PRESETS[name] if r.replace(" ", "") not in have]
     return render(lines, rules)
 
 
@@ -309,6 +306,72 @@ def answers(home: str) -> str:
         return text[:200]
 
 
+def phone(home: str, q, say, ask=input) -> None:
+    """Question 4: how to reach it from the phone."""
+    n = _choose(q, say, "\n4. Reach it from your phone?", [
+        "Not now", "The app: everything, private between your own devices (Tailscale, 5 minutes)",
+        "Telegram: chat and approvals in an app you have (2 minutes; your messages pass through Telegram)", "Both"])
+    if n in (1, 3):
+        app_on_phone(q, say, home)
+    if n in (2, 3):
+        telegram(home, q, say, ask)
+
+
+def app_on_phone(q, say, home=None, find=None) -> str | None:
+    """The app over Tailscale: nothing is opened to the internet. The address to open, or None."""
+    if find is None:
+        from .gateway.security import tailscale_info as find
+    while not (here := find())[0]:
+        say("It goes over Tailscale, a free private network between your own devices:\n"
+            "  1. Install Tailscale on this PC and on your phone: https://tailscale.com/download\n"
+            "  2. Sign in on both with the same account.")
+        if q("Press Enter when both are signed in, or s to skip").lower().startswith("s"):
+            say("Later: `vaultone serve` shows the way again.")
+            return None
+    from .gateway.pair import show
+    from .instructions import vaultone_home
+    return show(home or vaultone_home(), say, lambda: here)
+
+
+def telegram(home: str, q, say, ask=input, http: httpx.Client | None = None) -> str | None:
+    """A bot of the user's own that only answers them. Whose chat it is comes from a message they send it, so nobody looks up an id."""
+    say("\n  1. In Telegram, open @BotFather and send /newbot. Give it a name and a username.\n  2. It answers with a token like 123456:ABC...")
+    token = (getpass.getpass if ask is input else ask)("Paste the token (it stays hidden; Enter to skip): ").strip()
+    if not token:
+        return None
+    own, http = http is None, http or httpx.Client(timeout=40)
+
+    def call(what: str, **params):
+        r = http.get(f"https://api.telegram.org/bot{token}/{what}", params=params).json()
+        if not r.get("ok"):
+            raise ValueError(r.get("description") or "no answer")
+        return r["result"]
+    try:
+        bot, offset = call("getMe")["username"], 0
+        say(f"  3. Now open https://t.me/{bot} on your phone and send it any message.")
+        while True:
+            for u in call("getUpdates", timeout=30, offset=offset):
+                offset = u["update_id"] + 1
+                chat = (u.get("message") or {}).get("chat") or {}
+                name = " ".join(x for x in (chat.get("first_name"), chat.get("last_name")) if x) or "no name"
+                if chat.get("type") == "private" and q(f"A message from {name}. Is that you? (y/N)").lower().startswith("y"):
+                    call("getUpdates", timeout=0, offset=offset)           # that message is done: the agent must not answer it later
+                    path = os.path.join(home, "notify.json")
+                    cfg = json.loads(read_text(path)) if os.path.isfile(path) else {}
+                    with open(path, "w", encoding="utf-8") as f:           # no .bak beside it: only this name is shut to agents
+                        json.dump({**cfg, "telegram": {"bot_token": token, "chat_id": str(chat["id"])}}, f, indent=1)
+                    say(f"Connected. While `vaultone serve` runs, write to @{bot}. It answers nobody but you.")
+                    return bot
+            if q("Nothing from you yet. Enter to look again, or s to skip").lower().startswith("s"):
+                return None
+    except (httpx.HTTPError, ValueError, KeyError) as e:       # an address in an httpx error would show the token
+        say(f"Telegram didn't connect: {e if isinstance(e, ValueError) else type(e).__name__}. Run `vaultone setup` to try again.")
+        return None
+    finally:
+        if own:
+            http.close()
+
+
 def _choose(q, say, title: str, options: list[str], default: int = 1) -> int:
     say(title + "\n" + "\n".join(f"  {i}  {o}" for i, o in enumerate(options, 1)))
     a = q("Number", str(default))
@@ -355,11 +418,12 @@ def setup(home: str, opts: dict, ask=input, say=print) -> int:
     _write(path, preset(Path(path).read_text(encoding="utf-8"), level))
     add_context(home, opts.get("about") or q("\n3. What do you do, and what do you want help with? (Enter to skip)"), opts.get("style") or "", opts.get("folder") or "")
     if not yes:
+        phone(home, q, say, ask)
         bring.offer(home, q, say, quiet=True)
         if provider == "llamacpp" and not engine.running(home) and (gb := pick.taken()) > 4:
             say(f"\nOther programs hold {gb:.0f} GB of your graphics card now (another model, a game?). Close them, or this one will be many times slower.")
         say(f"\nTrying {model} ... (the first answer of a local model can take a minute)")
         wrong = answers(home)
         say("It answers. All set." if not wrong else f"Saved, but the model doesn't answer yet: {wrong}\nRun `vaultone setup` again to change it, or `vaultone doctor` for a check.")
-    say(f"\nChat:             vaultone\nIn a project:     vaultone <folder>\nOn your phone:    vaultone serve\nMake things:      vaultone media setup\nMore skills:      vaultone skills add owner/repo\nPlug in more:     vaultone bring\nChange anything:  vaultone setup, or the files in {home}")
+    say(f"\nChat:             vaultone\nIn a project:     vaultone <folder>\nOn your phone:    vaultone serve\nMake things:      vaultone media setup\nMore skills:      vaultone skills add owner/repo\nPlug in more:     vaultone bring\nYour rules:       the app (System, Your rules) or vaultone permissions\nChange anything:  vaultone setup, or the files in {home}")
     return 0

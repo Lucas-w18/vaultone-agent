@@ -1,6 +1,7 @@
 """The phone edit: words on time, nothing hidden, nothing twice, nothing that fits any video."""
 import json
 import os
+import re
 import subprocess
 
 import numpy as np
@@ -24,7 +25,30 @@ def film(n=4):
 
 def plan(n=4):
     return {"idea": "x", "hook": "don't buy this for your grandpa", "shots": [{"n": i + 1, "key": f"bear{i}", "zoom": "hates", "big": "DAY 1" if i == 0 else None,
-                                    "thing": {"at": f"bear{i}", "when": "after", "name": f"thing{i}", "what": "a red thing"}} for i in range(n)], "card": None, "score": None}
+                                    "thing": {"at": f"bear{i}", "when": "after", "name": f"thing{i}", "what": "a red thing"}} for i in range(n)], "look": "marker", "card": None, "score": None}
+
+
+def test_the_look_changes_from_video_to_video_and_every_look_is_drawn_and_described():
+    e, now = film(), lambda look, used, wish="": " ".join(pe.rules(e, {**calm(), "look": look}, used, wish))
+    assert "look" not in now("tape", []) and "look is one of" in now("comic", [])
+    assert "take another one" in now("plain", [{"film": "older, before there were looks"}]) and "take another one" in now("tape", [{"look": "tape"}, {"captions": "film"}])
+    assert "take another one" not in now("tape", [{"look": "tape"}], "like a police file")      # asked for: then twice in a row is right
+    with open(os.path.join(pe.SKILL, "scripts", "edit.html"), encoding="utf-8") as f:
+        page = f.read()
+    with open(os.path.join(os.path.dirname(pe.__file__), "gateway", "static", "app.html"), encoding="utf-8") as f:
+        menu = re.search(r's-cut-look">(.*?)</select>', f.read())[1]
+    assert set(re.findall(r'value="(\w+)"', menu)) == set(pe.LOOKS)
+    for look in pe.LOOKS:                                # one the page doesn't know would fall back without a word
+        assert re.search(rf"\b{look}: {{ ", page) and f"\n- {look}: " in pe.read("looks.md") and (look in ("plain", "karaoke") or f"#hook.{look} " in page) and (look == "plain" or f"#cap.{look} " in page), look
+
+
+def test_somebody_is_named_once_and_never_on_top_of_something_else():
+    ok = {"shot": 2, "at": "bear1", "name": "GERALD", "fact": "won't share his chair"}
+    now = lambda spot, **more: " ".join(x for x in pe.rules(film(), {**calm(), "spot": spot, **more}, []) if "spot" in x)  # noqa: E731
+    clear = calm()["shots"]
+    clear[1]["thing"] = None
+    assert now(ok, shots=clear) == "" and "something else" in now(ok) and "not the first" in now({**ok, "shot": 1}) and "a word of its line" in now({**ok, "at": "never"}, shots=clear)
+    assert "a card and a spot" in now(ok, shots=clear, card={"kind": "notes", "after": 1, "title": "Reasons", "lines": ["a", "b"]})
 
 
 def calm(n=4):
@@ -70,6 +94,23 @@ def test_the_last_videos_things_and_cards_do_not_come_back():
     assert not any("card was" in x for x in pe.rules(film(), p, used + [{"card": "list"}, {"card": None}]))
     p["card"]["after"] = 4
     assert any("not the last" in x for x in pe.rules(film(), p, []))
+
+
+@pytest.mark.parametrize("card, wrong", [
+    ({"kind": "lock", "title": "2:14 AM Tuesday", "lines": ["Mom: you up?", "Mom: I took your seat"]}, ""),
+    ({"kind": "lock", "title": "2:14 AM", "lines": ["you up?", "I took your seat"]}, "Sender: message"),
+    ({"kind": "search", "title": "is it normal", "lines": ["is it normal to lose to a dog", "is it normal to cry"]}, ""),
+    ({"kind": "search", "title": "is it normal", "lines": ["why does my dog sit like a boss", "is it normal"]}, "begins with the title"),
+    ({"kind": "receipt", "title": "Pet store", "lines": ["Treats: $4", "TOTAL: my dignity"]}, ""),
+    ({"kind": "level", "title": "MY PATIENCE", "lines": ["100", "3%", "critically low"]}, ""),
+    ({"kind": "level", "title": "MY PATIENCE", "lines": ["full", "empty"]}, "in percent"),
+    ({"kind": "notes", "title": "Reasons", "lines": ["He took my spot", "On purpose"]}, ""),
+])
+def test_each_new_card_is_checked_for_what_it_needs(card, wrong):
+    p = plan()
+    p["card"] = {**card, "after": 1}
+    said = " ".join(x for x in pe.rules(film(), p, []) if "card" in x or "line" in x or "suggestion" in x)
+    assert (wrong in said) if wrong else "card" not in said, said
 
 
 def test_a_thing_nobody_can_place_is_found():
@@ -232,6 +273,11 @@ def test_the_best_whole_picture_is_taken_and_a_thing_with_none_is_left_out(tmp_p
     monkeypatch.setattr(pe.media, "see", lambda m, q, pics, **k: asked.append(q) or ('{"good": [1, 2]}' if len(pics) == 3 else next(seen)))
     assert ed.choose({"mug": "an egg timer"}) == ["mug"] and "egg timer" not in asked[1] and '"a red egg"' in asked[2]
 
+    def hangs(m, q, pics, **k):
+        raise pe.httpx.ReadTimeout("timed out")
+    monkeypatch.setattr(pe.media, "see", hangs)
+    assert ed.choose({"mug": "a mug"}) == ["mug"]                                      # left out, and the edit goes on
+
 
 def test_a_thing_finds_a_place_on_the_chest_of_somebody_who_fills_the_picture():
     body = np.zeros((192, 108), bool)
@@ -383,3 +429,18 @@ def test_a_caption_that_would_run_out_of_the_picture_is_two():
     caps = pe.timeline(e, lambda c: 99)["data"]["caps"]
     assert [" ".join(w["word"] for w in c) for c in caps] == ["Rating my", "boyfriend's gifts.", "Not for me."]
     assert caps[0][-1]["to"] == caps[1][0]["at"]
+
+
+def test_a_picture_whose_saving_was_cut_off_is_not_taken_for_a_finished_one(tmp_path):
+    from PIL import Image
+
+    class Cut(Image.Image):
+        def save(self, path, *a, **k):
+            with open(path, "wb") as f:
+                f.write(b"half")
+            raise KeyboardInterrupt
+    with pytest.raises(KeyboardInterrupt):
+        pe.whole(Cut(), str(tmp_path / "c001.webp"), 92)
+    assert not (tmp_path / "c001.webp").exists()
+    pe.whole(Image.new("RGBA", (4, 4)), str(tmp_path / "c001.webp"), 92)
+    assert [p.name for p in tmp_path.iterdir() if p.suffix == ".webp"] == ["c001.webp"]

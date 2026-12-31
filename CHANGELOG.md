@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.5.0 (not released yet)
+
+- Use [VaultOne in your editor](docs/mcp.md#vaultone-in-zed) with `vaultone acp`. Follow edits, approve actions and resume chats.
+- Connect a phone with one scan from `vaultone pair`, setup, or **System → Connect another device**. Each code works once for five minutes.
+- **Work until done**: `/goal` and what must be true at the end. It goes on round after round, also after a restart, and is not believed when it says that it is done: a command it named must
+  pass, and a fresh look at the files and results must agree. Write to correct it on the way. It stops when it is done, when you say so, after 25 rounds or 6 hours, or when three checks find no progress.
+- Agents and scheduled jobs can now start when a file arrives or changes, a page changes, or another agent finishes successfully.
+- **The app opens like a messenger.** Your agents are contacts, each with a dial that turns while it works, one chat with each, and approvals written as a
+  sentence. Steps fold into one line; model, mode, bypass, schedule, runs and files are behind the name. VaultOne, the one that does everything, stands on top.
+- **Go back to an earlier message**: tap one of yours, and the chat goes on from before it, with the files as they were then if you want. What was said stays in the chat's file.
+- **"From now on without asking"** on an approval card allows that one command, file or website, as a line in your own rules. System, Your rules lists them and takes them back.
+- A long web page is read in parts, and a part says that it is one. It was cut at 20,000 characters and the rest could not be reached.
+- An agent that makes the same call three times with the same result is told so, instead of going round until its steps are used up.
+- **A message to one chat waits its turn** while another is answered; it was refused before.
+- **Teach it a task**: tap "Teach it a task", do it once on the PC, tap Done. It saw which buttons you pressed and what the fields said in the end, never keys or passwords. You read
+  that before you send it, and it becomes a skill.
+- **It learns after each conversation, not once a day.** Ten minutes after you stop writing it reads what is new, corrects its picture of you
+  (a newer wish replaces the old line, and the last version stays next to it in `USER.md.bak`) and can merge two learned skills that do one job.
+  In a long chat it goes on where it stopped; before, it read the beginning again and never saw the rest.
+- **`vaultone lessons`**: your own chats as training data, for a memory or a judge of your taste that belongs to you. One file on your PC, written
+  only when you ask. What cloud models wrote is left out.
+- **Setup connects Telegram** as the quick way to your phone: paste the bot's token, send it a message, say that it is you.
+- **Bypass permissions**: a switch under the main chat. On, it never asks, works in any folder and runs commands as you. Off when you install. Your agents keep their own rules, and keys and the rule files stay closed.
+- **You go first.** When you write in the app or start a video, whatever the graphics card is doing stops within seconds, an agent's thought or a
+  render, and goes on by itself when you are done. Measured while a model studied pictures: the card was free after 0.2 seconds, the answer there
+  after 3, and the job went on 45 seconds after the last answer. Two homes on one PC share the line with `VAULTONE_CARD`.
+- **The phone editor has ten looks.** Words, first line, colour, stickers and the cut at the story's turn belong together: plain, highlighter,
+  sing-along, one huge word, comic, torn paper, diary, cinema, camcorder, breaking news. The local model picks the one that fits and takes another
+  than last time; name a style in your wish and it takes that. New: the film can stand still to introduce somebody by name, and five more cards
+  (notes, locked phone, search, receipt, a level that runs out).
+- **Copy the style of a reel from the phone.** Send a link or a file and an idea: pace, look and motion are measured, a real topic is looked up on
+  the web by the local model, and the new film is written as one story. It never worked from the phone before.
+- **`vaultone-gate test`**: 167 saved attacks against your own rules, with what gets past. Nothing is run. The starter rules stop more.
+- The app's menu begins with the one that does everything, and says what each agent is for. Choosing it switches to Agent.
+- A failed job can be tried again as it was, says plainly why it failed, and shows what it is doing while it runs. Every video has a cover.
+- Films: a 3D plan that can't be untangled is tried once more with everybody tied to their chair.
+- `generate_image` can give only the thing itself on a transparent ground.
+- A wrong kind of value sent to the app gets an answer instead of a crash.
+
 ## 0.4.1
 
 - Permission gate: rules for `bash` hold for Claude Code's PowerShell too (`git push` went through there). A file that may never be read stays

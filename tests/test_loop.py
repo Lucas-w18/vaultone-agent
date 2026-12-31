@@ -384,6 +384,20 @@ def test_a_request_the_server_finds_too_long_is_shortened_and_sent_again(env):
     assert res.stop_reason == "error" and len(fc.seen) == 1 and estimate_tokens(res.messages) < 10
 
 
+def test_a_chat_too_long_without_tool_output_is_summarized_and_goes_on(env):
+    # long replies, not tool results, filled a phone chat: nothing could be shortened and the owner got the server's 400
+    _, _, d, _ = env
+    said = 'm: HTTP 400: {"error":{"code":400,"message":"request (65573 tokens) exceeds the available context size (65536 tokens)"}}'
+    long = [{"role": "system", "content": "sys"}] + [{"role": r, "content": r[0] * 12_000} for _ in range(10) for r in ("user", "assistant")]
+    fc = FakeClient([Response(error=said), Response(text="They built the bear page."), Response(text="done")])
+    fc.cfg = ModelConfig(name="m", provider="ollama", model="m", base_url="http://x", context_length=65536, max_tokens=8192)
+    seen = []
+    res = run(fc, long + [{"role": "user", "content": "go on"}], d, on_event=lambda k, e: seen.append(k))
+    assert res.text == "done" and "compacted" in seen
+    assert res.messages[0]["content"] == "sys" and "They built the bear page." in fc.seen[2][1]["content"]
+    assert len(fc.seen[1][1]["content"]) <= 2 * 65536 + 200          # what is summarized fits the model too
+
+
 def test_a_run_out_of_steps_still_says_what_it_did(env):
     # 11 of 11 runs at the limit spent their last steps on tools and ended without a word: the user got "stopped after 60 steps"
     from harness.loop import LAST_WORD
@@ -415,3 +429,24 @@ def test_a_long_file_comes_with_an_outline_of_the_rest(tmp_path):
     assert len(read(path="rows.csv")) > 19_000 and "[The rest" not in read(path="rows.csv") + read(path="big.py", offset=2)
     (tmp_path / "fits.py").write_text("def a():\n    pass\n" * 500)
     assert read(path="fits.py").startswith("def a()") and "[The rest" not in read(path="fits.py")
+
+
+def test_the_same_call_with_the_same_result_is_pointed_out(env):
+    ws, _, d, _ = env
+    same, other = Response(tool_calls=[call("list_dir")]), Response(tool_calls=[call("glob", pattern="*.zzz")])
+    fc = FakeClient([same, same, other, same, same, same, Response(text="done")])
+    assert run(fc, [{"role": "user", "content": "go"}], d).stop_reason == "done"
+    assert ["same call 3 times" in seen[-1].get("content", "") for seen in fc.seen] == [False] * 6 + [True]
+
+
+def test_a_long_page_says_what_was_not_read_and_goes_on_from_there(monkeypatch):
+    import httpx
+
+    from harness import web
+    page = "a" * web.MAX_TEXT + "THE END OF IT"
+    monkeypatch.setattr(web, "_get", lambda _c, _u: httpx.Response(200, headers={"content-type": "text/plain"}, content=page.encode()))
+    first = web.fetch("https://example.org/long")
+    assert "THE END" not in first and f"start={web.MAX_TEXT}" in first and f"of {len(page)}" in first
+    rest = web.fetch("https://example.org/long", start=web.MAX_TEXT)
+    assert "THE END OF IT" in rest and "not read" not in rest
+    assert "shorter" in web.fetch("https://example.org/long", start=99_999)

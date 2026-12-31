@@ -244,7 +244,7 @@ def test_a_finished_still_is_thrown_onto_the_set_and_moves_with_it(tmp_path):
     assert 0 < red[1] <= red[0], red
 
 
-@pytest.mark.parametrize("name", ["film-map", "film-moon", "film-water", "film-frame", "film-dolls"])
+@pytest.mark.parametrize("name", ["film-map", "film-moon", "film-water", "film-frame", "film-dolls", "film-poster"])
 def test_a_finished_film_is_taken_whole_and_has_nothing_to_fix(tmp_path, name):
     code, said = _run("code-video", "scene.py", "take", name, tmp_path / "f")
     assert code == 0 and "rewrite it" in said, said

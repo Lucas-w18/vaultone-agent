@@ -39,6 +39,21 @@ How words, pictures and sounds meet:
 - Words on the screen never repeat the voice. One or two that add something help: a label, a verdict, a count.
 - A sound effect is worth more when most moments have none.
 
+Rhythm, the part people feel and cannot name:
+- An edit breathes: quick, quick, quick, hold. Two or three short shots, then one that stays longer than expected, and that is where the joke or the tear is. The same length every time puts people to sleep, however fast it is.
+- Cut on something: a word that lands, a hand that closes, a head that turns, the beat. A cut in the middle of nothing looks like a mistake.
+- Two cuts that belong together are worth more than ten effects: the same shape, the same movement or the same place in the frame before and after. A door closes, a box opens.
+- An effect between two shots says "now it is different". Used once, at the turn, everybody feels it. Used at every cut, it says nothing and looks like a template.
+- The sentence before the punchline is the slowest one. Rush the way there and the joke is over before anybody was ready for it.
+- What went well once does not get repeated but broken: day 1, day 2, day 3 all look alike, and on day 4 the framing changes.
+
+Colour and type:
+- Three colours carry a video: one for the world, one dark, one that is only on what matters. When the thing the story is about has a strong colour, nothing else gets it.
+- Big and small, never medium. One huge word and one tiny label look designed; three middle sizes look like a slide.
+- Words in capitals shout, small italics confide, typewriter letters prove, handwriting admits. Choose who is speaking.
+
+Somebody named on a still picture ("GERALD, will not share his chair") introduces a character as if they were famous. It works for the one who causes the trouble, at the moment they first do it, and the fact is small and exact. WEAK "GRANDPA, very funny". GOOD "GRANDPA, banned from bingo".
+
 Two tests for the whole. Without sound, somebody still gets the story and laughs at the same place. In one sentence, they can tell it to a friend.
 The test for every thing: somebody who sees only the objects, without the video, can say at which line each one belongs. If it could stand anywhere, it goes.
 

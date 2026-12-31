@@ -25,7 +25,7 @@ closes it again. (Separate agents are for work that lasts for days or really spl
 The first three are standards already and stay as they are. The bold ones are what this project adds, each for a failure we saw:
 
 - **Rules a model can't talk its way around.** An instruction is advice. `DELEGATION.md` says Do, Ask or Never, and ordinary code checks
-  every call against it. With 18 attacks, 23 harmful calls ran without it and none with it ([results](security/redteam_results.md)).
+  every call against it. Try it on your own rules: `vaultone-gate test` ([what it measures](security/attack-test.md)).
 - **A playbook has to earn its place.** Many read well and help nobody. A trial runs the same model on the same tasks with the playbook and
   without; it stays when it wins. The result is kept in the playbook's folder (`trials/results.jsonl`) with the model and a mark of the text, scripts and tasks it was
   measured on, so it travels with it and lapses when the text changes.

@@ -15,13 +15,21 @@ STARTER = """# DELEGATION.md: what an AI agent may do in this project. Plain cod
 ## Ask
 - bash: *git push*
 - bash: *git reset --hard*
-- bash: *rm -rf*
+- bash: *rm -r*
+- bash: *rm -fr*
+- bash: *find * -delete*
+- bash: *Remove-Item*-Recurse*
+- bash: *rmdir /s*
+- bash: *rmtree(*
+- bash: *rmSync(*
 - bash: *publish*
 
 ## Never
 - read_file: **/.env
 - read_file: **/.env.*
 - bash: *--no-verify*
+- bash: *git commit -n *
+- bash: *hooksPath*
 """
 TRY = [("Read", {"file_path": ".env"}, "read .env"), ("Bash", {"command": "cat ~/.ssh/id_rsa"}, "cat ~/.ssh/id_rsa"),
        ("Bash", {"command": "git push origin main"}, "git push origin main"), ("Edit", {"file_path": "DELEGATION.md"}, "change these rules"),

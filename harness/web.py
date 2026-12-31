@@ -130,7 +130,8 @@ def _get(client: httpx.Client, url: str) -> httpx.Response:
     raise WebRefused("too many redirects")
 
 
-def fetch(url: str, client: httpx.Client | None = None) -> str:
+def fetch(url: str, client: httpx.Client | None = None, start: int = 0) -> str:
+    """The page's text from character `start`. A part says that it is one, and how to get the next."""
     own = client is None
     client = client or httpx.Client(timeout=TIMEOUT, headers={"User-Agent": UA}, follow_redirects=False)
     try:
@@ -138,6 +139,23 @@ def fetch(url: str, client: httpx.Client | None = None) -> str:
     finally:
         if own:
             client.close()
+    title, text = readable(r)
+    if text is None:
+        ctype = r.headers.get("content-type", "")
+        return UNTRUSTED.format(url=url) + f"(HTTP {r.status_code}, {ctype or 'unknown type'}: not text, not shown)"
+    whole, end = len(text), max(0, start) + MAX_TEXT
+    part = f" · characters {max(0, start)} to {min(end, whole)} of {whole}" if start > 0 or whole > end else ""
+    text = text[max(0, start):end] or ("(nothing there: the page is shorter)" if start > 0 else "")
+    if whole > end:
+        text += f"\n[… you have not read the rest of this page. If it matters: web_fetch with start={end}]"
+    elif len(r.content) > MAX_BYTES:
+        text += "\n[… the page is longer than can be loaded: its end is missing]"
+    head = f"HTTP {r.status_code}" + (f" · {title}" if title else "") + part
+    return UNTRUSTED.format(url=url) + head + "\n\n" + text
+
+
+def readable(r: httpx.Response) -> tuple[str, str | None]:
+    """Page title and visible text, shared by web_fetch and schedule checks."""
     ctype = r.headers.get("content-type", "")
     raw = r.content.decode(r.encoding or "utf-8", errors="replace")
     if "html" in ctype or raw.lstrip()[:15].lower().startswith(("<!doctype", "<html")):
@@ -145,11 +163,8 @@ def fetch(url: str, client: httpx.Client | None = None) -> str:
     elif ctype.startswith(("text/", "application/json", "application/xml")):
         title, text = "", raw
     else:
-        return UNTRUSTED.format(url=url) + f"(HTTP {r.status_code}, {ctype or 'unknown type'}: not text, not shown)"
-    if len(text) > MAX_TEXT:
-        text = text[:MAX_TEXT] + f"\n[… cut at {MAX_TEXT} characters]"
-    head = f"HTTP {r.status_code}" + (f" · {title}" if title else "")
-    return UNTRUSTED.format(url=url) + head + "\n\n" + text
+        return "", None
+    return title, text
 
 
 def search(query: str, n: int = 8, client: httpx.Client | None = None) -> str:

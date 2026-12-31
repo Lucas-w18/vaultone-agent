@@ -51,6 +51,11 @@ class Provider:
     def unload(self) -> None:
         pass
 
+    def hang_up(self) -> None:
+        """End what is being answered, from another thread: the line closes and the server stops."""
+        old, self.http = self.http, httpx.Client(timeout=self.http.timeout)
+        old.close()
+
     def stream(self, messages: list[dict], on_delta, tools: list[dict] | None = None) -> Response:
         """complete(), calling on_delta(text) as text arrives.
         Default (providers without streaming): one chunk when it is done."""
@@ -80,10 +85,10 @@ class Provider:
         return True
 
     def _stream_lines(self, url: str, body: dict, headers: dict | None = None):
-        deadline, tries, begun = time.monotonic() + BUSY_WAIT, 0, False
+        deadline, tries, begun, http = time.monotonic() + BUSY_WAIT, 0, False, self.http
         while True:
             try:
-                with self.http.stream("POST", url, json=body, headers=headers or {}) as r:
+                with http.stream("POST", url, json=body, headers=headers or {}) as r:
                     status = r.status_code
                     if status >= 400:
                         r.read()
@@ -106,10 +111,10 @@ class Provider:
                 raise ModelError(f"{self.cfg.name}: HTTP {status}: {r.text[:500]}{self._advice(status)}")
 
     def _post(self, url: str, body: dict, headers: dict | None = None) -> dict:
-        deadline, tries = time.monotonic() + BUSY_WAIT, 0
+        deadline, tries, http = time.monotonic() + BUSY_WAIT, 0, self.http
         while True:
             try:
-                r = self.http.post(url, json=body, headers=headers or {})
+                r = http.post(url, json=body, headers=headers or {})
             except httpx.HTTPError as e:
                 if self._again(tries, e):
                     tries += 1

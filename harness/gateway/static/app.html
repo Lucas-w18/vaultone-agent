@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="same-origin">
 <meta name="csrf" content="{{CSRF}}">
+<script src="/login.js"></script>
 <meta name="app-version" content="{{VERSION}}">
 <title>VaultOne</title>
 <link rel="manifest" href="/manifest.webmanifest">
@@ -17,47 +18,68 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="stylesheet" href="/app.css">
 <script src="/voice.js" defer></script>
+<script src="/home.js" defer></script>
 <script src="/app.js" defer></script>
 <script src="/gesture.js" defer></script>
 </head>
-<body>
+<body data-tab="chat">
 
-<!-- ── Chat ─────────────────────────────────────────────────────────────── -->
+<svg hidden aria-hidden="true"><defs>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-11 6.6L4 19.5l1.5-4.6A7.5 7.5 0 1 1 20 11.5Z"/></symbol>
+  <symbol id="i-today" viewBox="0 0 24 24"><path d="M4 13h4.5l1.5 3h4l1.5-3H20M4 13l2.6-7.5h10.8L20 13v5.5H4Z"/></symbol>
+  <symbol id="i-media" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="m10.5 9.2 4.3 2.8-4.3 2.8Z"/></symbol>
+  <symbol id="i-pc" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="11" rx="2"/><path d="M9 19.5h6"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="m14.5 5-7 7 7 7"/></symbol>
+  <symbol id="i-new" viewBox="0 0 24 24"><path d="M19 12.5V19H5V5h6.5M10 14l.6-2.8L18 3.8l2.2 2.2-7.4 7.4Z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v2.5"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+</defs></svg>
+
+<!-- ── Chats: who there is, and the chat with one of them ────────────────── -->
 <section id="tab-chat" class="tab">
-  <header class="bar">
-    <div class="row">
-      <select id="session" aria-label="Conversation"></select>
-      <button id="open-chats" class="icon" title="All chats" aria-label="All chats">&#9776;</button>
-      <button id="new" class="icon" title="New conversation" aria-label="New conversation">+</button>
-    </div>
-    <div class="row">
-      <div class="modes" role="group" aria-label="Mode">
-        <button id="mode-chat" data-mode="chat">Chat</button>
-        <button id="mode-agent" data-mode="agent">Agent</button>
-      </div>
-      <select id="model" aria-label="Agent or model"></select>
-    </div>
-    <div id="mode-note" class="mode-note"></div>
-  </header>
-  <main id="log" aria-live="polite"></main>
-  <div class="voice-bar">
-    <span id="voice-state" role="status" aria-atomic="true"></span>
-    <button id="voice" type="button" aria-pressed="false">Hands-free</button>
+  <div id="home">
+    <header class="home-bar">
+      <h1>Chats</h1>
+      <button id="agent-new" class="round" title="New agent" aria-label="New agent"><svg class="i"><use href="#i-plus"/></svg></button>
+    </header>
+    <input id="home-find" type="search" placeholder="Search" aria-label="Search agents and chats" autocomplete="off">
+    <div id="home-list"></div>
+    <p id="agent-warn" class="muted small"></p>
   </div>
-  <form id="composer" class="composer">
-    <label class="attach" for="photo" title="Add photos"><span id="photo-count">📷</span></label>
-    <input type="file" id="photo" accept="image/*" multiple hidden>
-    <button id="mic" type="button" class="mic" aria-label="Speak" aria-pressed="false">🎤</button>
-    <textarea id="text" rows="1" placeholder="Message…" enterkeyhint="send"></textarea>
-    <button id="send" type="submit">Send</button>
-  </form>
+  <div id="talk">
+    <header class="talk-bar">
+      <button id="talk-back" class="round" aria-label="Back"><svg class="i"><use href="#i-back"/></svg></button>
+      <button id="talk-who" title="Settings, runs and files">
+        <span id="talk-face"></span>
+        <span class="person-text"><b id="talk-name"></b><span id="talk-state" role="status"></span></span>
+      </button>
+      <button id="new" class="round" title="New chat" aria-label="New chat"><svg class="i"><use href="#i-new"/></svg></button>
+    </header>
+    <main id="log" aria-live="polite"></main>
+    <span id="voice-state" role="status" aria-atomic="true"></span>
+    <div id="teach" class="teach" role="status" hidden>
+      <p><b>Watching you.</b> Do the task on the PC now, once. It keeps which buttons you press and what you write in fields, never passwords. It stops by itself after 10 minutes.</p>
+      <button id="teach-done" type="button" class="yes">Done</button>
+    </div>
+    <form id="composer" class="composer">
+      <label class="round" for="photo" title="Add photos" aria-label="Add photos"><svg class="i"><use href="#i-plus"/></svg><span id="photo-count"></span></label>
+      <input type="file" id="photo" accept="image/*" multiple hidden>
+      <div class="field-box">
+        <textarea id="text" rows="1" placeholder="Message" aria-label="Message" enterkeyhint="send"></textarea>
+        <button id="mic" type="button" class="mic" aria-label="Speak" aria-pressed="false"><svg class="i"><use href="#i-mic"/></svg></button>
+      </div>
+      <button id="voice" type="button" aria-pressed="false">Hands-free</button>
+      <button id="send" class="round" type="submit" aria-label="Send"><svg class="i"><use href="#i-send"/></svg></button>
+    </form>
+  </div>
 </section>
 
-<!-- ── Agents ───────────────────────────────────────────────────────────── -->
+<!-- ── Today ───────────────────────────────────────────────────────────── -->
 <section id="tab-agents" class="tab" hidden>
   <header class="bar title-bar">
-    <button id="agent-back" class="link" hidden>‹ Agents</button>
-    <h2 id="agents-title">Agents</h2>
+    <span class="link"></span>
+    <h2>Today</h2>
     <button id="agents-refresh" class="link right" title="Refresh">↻</button>
   </header>
   <div id="agents-dash" class="page">
@@ -70,12 +92,8 @@
     <div id="dash-digest"></div>
     <div id="dash-messages"></div>
     <div id="dash-posts"></div>
-    <div id="dash-list"></div>
     <div id="dash-board"></div>
-    <button id="agent-new" class="wide">+ New agent</button>
-    <p id="agent-warn" class="muted small"></p>
   </div>
-  <div id="agent-page" class="page" hidden></div>
 </section>
 
 <!-- ── Media ────────────────────────────────────────────────────────────── -->
@@ -106,6 +124,7 @@
         <p id="s-cut-name" class="muted small" aria-live="polite">Up to 12 videos, 80 MB each.</p>
         <label class="field"><span>Length</span><select id="s-cut-seconds"><option value="15">15 s</option><option value="25" selected>25 s</option><option value="40">40 s</option><option value="60">1 min</option></select></label>
         <label class="field"><span>Narrator</span><select id="s-cut-voice"><option value="male">Male</option><option value="female">Female</option></select></label>
+        <label class="field"><span>Look</span><select id="s-cut-look"><option value="">Pick what fits</option><option value="plain">Clean</option><option value="marker">Highlighter</option><option value="karaoke">Sing-along words</option><option value="punch">One huge word</option><option value="loud">Comic</option><option value="tape">Torn paper</option><option value="diary">Diary</option><option value="film">Cinema</option><option value="camcorder">Old camcorder</option><option value="headline">Breaking news</option></select></label>
       </div>
       <div class="field" data-for="reel">
         <label class="field"><span>Paste the link</span><input id="s-reel-link" type="text" inputmode="url" autocomplete="off" placeholder="TikTok, Instagram, YouTube, Facebook"></label>
@@ -200,10 +219,10 @@
 </section>
 
 <nav id="tabs" class="tabs">
-  <button data-tab="chat" class="on"><span>💬</span>Chat</button>
-  <button data-tab="agents"><span>🤖</span>Agents</button>
-  <button data-tab="media"><span>🎬</span>Media</button>
-  <button data-tab="system"><span>🖥️</span>System</button>
+  <button data-tab="chat" class="on"><svg class="i"><use href="#i-chat"/></svg>Chats</button>
+  <button data-tab="agents"><svg class="i"><use href="#i-today"/></svg>Today</button>
+  <button data-tab="media"><svg class="i"><use href="#i-media"/></svg>Media</button>
+  <button data-tab="system"><svg class="i"><use href="#i-pc"/></svg>System</button>
 </nav>
 
 <button id="g-start" class="g-start" hidden>Tap anywhere to start<small>Gesture controls</small></button>
@@ -216,6 +235,29 @@
     <span class="spacer"></span>
   </div>
   <div id="viewer-body" class="sheet-body"></div>
+</div>
+
+<!-- ── behind a name: how it works, what it did ──────────────────────────── -->
+<div id="profile" class="sheet" hidden>
+  <div class="sheet-bar">
+    <button id="profile-close" class="link">‹ Back</button>
+    <h2 id="profile-title"></h2>
+    <span class="spacer"></span>
+  </div>
+  <div class="sheet-body">
+    <div class="hello"><span id="profile-face"></span><p id="profile-about"></p></div>
+    <button id="bypass" class="wide" type="button" aria-pressed="false">Bypass permissions: off</button>
+    <div id="chat-settings">
+      <div class="modes" role="group" aria-label="Mode">
+        <button id="mode-chat" data-mode="chat">Chat</button>
+        <button id="mode-agent" data-mode="agent">Agent</button>
+      </div>
+      <p id="mode-note" class="muted small"></p>
+      <label class="field"><span>Answered by</span><select id="model"></select></label>
+      <button id="past" class="wide">Past chats</button>
+    </div>
+    <div id="agent-page"></div>
+  </div>
 </div>
 
 <!-- ── chats list and the agent form ────────────────────────────────────── -->
@@ -244,13 +286,18 @@
     <label class="check"><input type="checkbox" id="a-web"><span><b>Can use the web</b><small>Searches and reads public web pages.</small></span></label>
     <label class="check"><input type="checkbox" id="a-media"><span><b>Can make images, video &amp; ads</b><small>Generates them on this PC (ComfyUI).</small></span></label>
     <label class="check"><input type="checkbox" id="a-auto"><span><b>Works on its own</b><small>Never stops to ask you. Hard safety blocks and money limits still apply.</small></span></label>
-    <label class="check"><input type="checkbox" id="a-sched"><span><b>Runs automatically</b><small>On a schedule, even when you're away.</small></span></label>
+    <label class="check"><input type="checkbox" id="a-sched"><span><b>Runs automatically</b><small>By the clock or when something happens, even when you're away.</small></span></label>
     <div id="a-sched-box" class="indent" hidden>
       <select id="a-every">
+        <option value="">Only on events</option>
         <option value="hourly">Every hour</option>
         <option value="daily">Every day</option>
         <option value="weekly">Every week</option>
       </select>
+      <label class="field"><span>When a file lands in</span><textarea id="a-folder" rows="1" placeholder="~/Downloads/*.pdf"></textarea></label>
+      <label class="field"><span>When this page changes</span><textarea id="a-page" rows="1" placeholder="https://example.org/news"></textarea></label>
+      <label class="field"><span>After this agent</span><textarea id="a-after" rows="1" placeholder="Agent name"></textarea></label>
+      <small class="muted">Optional. Put each entry on its own line.</small>
       <label class="field"><span>Each time, it should…</span><textarea id="a-task" rows="3"></textarea></label>
     </div>
 

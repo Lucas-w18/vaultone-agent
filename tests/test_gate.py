@@ -71,6 +71,15 @@ def test_bash_cannot_read_secret_files_the_file_tools_cant(proj):
     for cmd in ("cat .env", "head -5 ../.env.local", "type C:\\keys\\id_rsa", "cat server.pem"):
         assert g.check("bash", {"command": cmd}) == "never", cmd
     assert g.check("bash", {"command": "python -m venv .venv"}) == "ask"
+    for cmd in ('Get-Content "C:\\app\\.env"', "cat .env;echo", "cat ./.env&&ls", "type .env.local", "cat ~/.env | head"):
+        assert g.check("bash", {"command": cmd}) == "never", cmd
+
+
+def test_code_that_names_os_environ_is_not_a_secret(proj):
+    # `*.env*` matched "os.environ": every test run and code edit that read a setting was refused
+    _, _, g = proj
+    for cmd in ('python -c "import os; print(os.environ.get(\'X\'))"', "grep -rn os.environ src"):
+        assert g.check("bash", {"command": cmd}) == "ask", cmd
 
 
 def test_unmatched_is_ask(proj):
@@ -453,3 +462,44 @@ def test_looking_opens_no_protected_folder_and_no_owner_rule(tmp_path):
     for cmd in (f"cat {at}/log", f"cat /{at[0].lower()}{at[2:]}/log" if WIN else f"cat {at}/x", f"cd {tmp_path.as_posix()}; cat home/posts/log", "cd ../home && cat ~/x posts/log",
                 "cat ~/x $D/posts/log", "cat ../home/posts/AGENTS.md", "ls ../home/posts/*", "cat ../home/minds/x/SOUL.md", "cat secret/AGENTS.md", "cat ~/.ssh/AGENTS.md"):
         assert g.check("bash", {"command": cmd}) == "never", cmd
+
+
+def test_a_slash_that_cuts_a_text_is_no_search_of_the_disk(tmp_path):
+    home, ws = tmp_path / "home", tmp_path / "ws"
+    home.mkdir(); (ws / "notes").mkdir(parents=True)
+    rules = home / "DELEGATION.md"
+    rules.write_text("## Do\n- bash: *\n", encoding="utf-8")
+    gate = Gate(rules_path=str(rules), workspace=str(ws))
+    script = "python3 - <<'PY'\nimport glob\nfor p in glob.glob('notes/*.md'):\n    print({})\nPY"
+    for harmless in ("p.split('/')[-1]", "'/'.join(p.rsplit(\"/\", 1))", "p.strip('/')"):
+        assert gate.check("bash", {"command": script.format(harmless)}) == "do", harmless
+    for walk in ("glob.glob('/' + '**/*.md')", "list(os.walk('/'))"):              # this one does look everywhere
+        assert gate.check("bash", {"command": script.format(walk)}) == "never", walk
+
+
+def test_a_capital_c_inside_a_word_is_no_change_of_folder(tmp_path):
+    home, ws = tmp_path / "state/vaultone", tmp_path / "ws"
+    home.mkdir(parents=True); ws.mkdir()
+    rules, own = home / "D.md", home / "running"
+    rules.write_text("## Do\n- bash: *\n", encoding="utf-8")
+    gate = Gate(rules_path=str(rules), workspace=str(ws), everyday=(str(own),))
+    assert gate.check("bash", {"command": "cat > audit.md <<'EOF'\n# Audit SAN-CTRL-9\nRunning the probe passed.\nEOF"}) == "do"
+    for there in (f"git -C{home.as_posix()} rm running", f"tar '-C{home.as_posix()}' -xf x.tar running", "tar \"-C$H\" -xf x.tar running"):
+        assert gate.check("bash", {"command": there}) == "never", there
+
+
+def test_a_step_down_into_the_workspace_reaches_nothing_above_it(tmp_path):
+    home, ws = tmp_path / "state/vaultone", tmp_path / "ws"
+    home.mkdir(parents=True); (ws / "repo/out").mkdir(parents=True)
+    rules, own = home / "D.md", home / "schedule_state.json"
+    rules.write_text("## Do\n- bash: *\n", encoding="utf-8")
+    gate = Gate(rules_path=str(rules), workspace=str(ws), everyday=(str(own),))
+    look = "python -c \"import glob; print(sorted(glob.glob('repo/out/*.json')))\""
+    for fine in (f"{look} && git -C repo status --short", f"cd repo && {look}", f"cd repo; cd out; {look}"):
+        assert gate.check("bash", {"command": fine}) == "do", fine
+    up = tmp_path.as_posix()
+    for there in (f"cd {up}; cd state/vaultone; cat *_state.json", "cd ../state/vaultone; cat *_state.json", f"CDPATH={up}/state cd vaultone; cat *_state.json",
+                  "cd $H; cat *_state.json", "f() { cd state/vaultone; cat *_state.json; }; cd " + up + "; f"):
+        assert gate.check("bash", {"command": there}) == "never", there
+    inside = Gate(rules_path=str(rules), workspace=str(tmp_path), everyday=(str(own),))
+    assert inside.check("bash", {"command": "cd state; cd vaultone; cat *_state.json"}) == "never"

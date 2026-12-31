@@ -498,3 +498,93 @@ def test_the_gateway_loads_every_module_at_start():
     code = ("import sys; from harness.gateway.server import load_everything; assert 'harness.reviews' not in sys.modules; "
             "load_everything(); assert 'harness.reviews' in sys.modules")
     assert subprocess.run([sys.executable, "-c", code]).returncode == 0
+
+
+def test_bypass_is_full_access_in_the_main_chat_alone_and_leaves_every_other_never(project, tmp_path):
+    outside, home = tmp_path / "elsewhere" / "note.txt", Path(project.home)
+    outside.parent.mkdir()
+    (home / "agents").mkdir(exist_ok=True)
+    (home / "agents" / "worker.md").write_text("---\npermissions: auto\n---\nYou work.", encoding="utf-8")
+    gw, _ = make_gw(project, [])
+
+    def run(model=None):
+        live = gw.create(model, "agent")
+        for path in (outside, home / "agents" / "worker.md", home / "full_access.json", "AGENTS.md"):
+            live.dispatcher.execute(ToolCall("write_file", {"path": str(path), "content": "hello"}))
+        return live, [x["decision"] for x in live.dispatcher.log]
+    first, how = run()
+    assert how == ["never"] * 4 and not first.auto
+    gw.set_bypass(first, True)
+    live, how = run()                                    # a new chat begins with it
+    assert outside.read_text() == "hello" and how[1:] == ["never"] * 3 and live.auto and live.dispatcher.sandbox is None
+    outside.unlink()
+    worker, how = run("@worker")                         # an agent keeps its own rules
+    assert not outside.exists() and how == ["never"] * 4
+    gw.set_bypass(worker, False)
+    assert not worker.auto and live.auto
+    gw.set_bypass(live, False)
+    assert not first.auto and not first.dispatcher.gate.everywhere and not run()[0].auto
+
+
+def test_switching_bypass_on_answers_the_question_on_the_screen(project):
+    gw, _ = make_gw(project, [Response(text="", tool_calls=[ToolCall("write_file", {"path": "a.txt", "content": "hi"})]), Response(text="done")])
+    live = gw.create(None, "agent")
+    gw.send(live, "write it")
+    for _ in range(100):
+        if gw._pending:
+            break
+        time.sleep(0.05)
+    gw.set_bypass(live, True)
+    for _ in range(100):
+        if not gw._busy.locked():
+            break
+        time.sleep(0.05)
+    assert Path(project.workspace, "a.txt").read_text() == "hi"
+
+
+def test_a_question_that_waits_for_a_tap_gives_the_card_to_others(project):
+    from harness.gpu import model_turn
+    gw, _ = make_gw(project, [Response(text="", tool_calls=[ToolCall("write_file", {"path": "a.txt", "content": "hi"})]), Response(text="done")])
+    live = gw.create(None, "agent")
+    gw.send(live, "write it")
+    for _ in range(100):
+        if gw._pending:
+            break
+        time.sleep(0.05)
+    with model_turn(project.home, timeout=3, owner=True, who="a video"):
+        pass
+    gw.resolve(next(iter(gw._pending)), True)
+    for _ in range(200):
+        if not gw._busy.locked():
+            break
+        time.sleep(0.05)
+    assert Path(project.workspace, "a.txt").read_text() == "hi" and gw._card is None
+
+
+def test_with_full_access_the_main_chat_may_change_vaultone_itself_but_not_its_gate(project, monkeypatch):
+    from harness import HARNESS_DIR
+    from harness.gateway import core
+    gw, _ = make_gw(project, [])
+    probe = os.path.join(HARNESS_DIR, "gateway", "static", "zz-probe.txt")
+    gate_file = os.path.join(REPO, "delegation", "zz-probe.txt")
+
+    def tries(live):
+        for p in (probe, gate_file):
+            live.dispatcher.execute(ToolCall("write_file", {"path": p, "content": "x"}))
+        return [x["decision"] for x in live.dispatcher.log]
+    try:
+        live = gw.create(None, "agent")
+        assert tries(live) == ["never", "never"] and "restart_vaultone" not in {t["name"] for t in live.dispatcher.specs()}
+        gw.set_bypass(live, True)
+        live = gw.create(None, "agent")
+        assert tries(live) == ["ask-approved", "never"] and os.path.isfile(probe)
+        assert "## Your own code" in live.session.messages[0]["content"]
+        out = []
+        monkeypatch.setattr(core.os, "_exit", out.append)
+        live.dispatcher.execute(ToolCall("restart_vaultone", {}))
+        gw._start_again()
+        assert out == [core.RESTART]
+    finally:
+        for p in (probe, gate_file):
+            if os.path.isfile(p):
+                os.remove(p)

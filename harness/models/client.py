@@ -17,7 +17,7 @@ import time
 import httpx
 import yaml
 
-from ..gpu import give_way
+from ..gpu import StepAside, breakable, chat_waits, give_way, interruptible
 from .parse import parse_prompted_tool_calls, validate_calls
 from .providers import PROVIDER_CLASSES, Provider
 from .types import ConfigError, ModelConfig, ModelError, Response
@@ -80,6 +80,10 @@ class ModelClient:
     def unload(self) -> None:
         self.provider.unload()
 
+    def _make_room(self) -> None:
+        if not chat_waits():
+            self.provider.unload()
+
     def _once(self, messages, tools, on_delta=None) -> Response:
         if tools and not self.cfg.native_tools:
             r = self.provider.complete(_prompted_messages(messages, tools), None)
@@ -105,7 +109,7 @@ class ModelClient:
     def complete(self, messages: list[dict], tools: list[dict] | None = None, on_delta=None) -> Response:
         """One reply. With on_delta its text is also passed on as it arrives (not for prompted tools, whose
         calls are written as text)."""
-        if give_way(self.unload):               # paused between two steps; the owner may have used another model
+        if give_way(self._make_room):               # paused between two steps; the owner may have used another model
             self.activate()
         tools = tools or []
         msgs = list(messages)
@@ -113,7 +117,12 @@ class ModelClient:
         for attempt in range(1, MAX_RETRIES + 2):
             t0 = time.monotonic()
             try:
-                r = self._once(msgs, tools, on_delta)
+                heard = on_delta or ((lambda _: None) if interruptible() else None)
+                r = breakable(lambda m=msgs, h=heard: self._once(m, tools, h), self.provider.hang_up)      # the owner's message doesn't wait for a long thought of an agent
+            except StepAside:
+                give_way(self._make_room)
+                self.activate()
+                return self.complete(messages, tools, on_delta)
             except ModelError as e:
                 if not any(m in str(e) for m in BROKEN_CALL_ERRORS) or attempt > MAX_RETRIES:
                     return Response(error=str(e), attempts=attempt)

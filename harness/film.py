@@ -295,11 +295,19 @@ class Film:
             if p.returncode:
                 raise RuntimeError("the 3D mock-up failed: " + p.stderr.strip()[-300:])
             return json.loads(p.stdout.strip().splitlines()[-1])
-        first = left = crew.apart(self.b, look())
-        for turn in range(8):
+        planned, first, seats = json.dumps(self.b), [], None
+        for way in range(2):                                     # what works stays as it is; where it can't work out, once more with every sitter tied to a chair (12-30)
+            if way:
+                self.b = json.loads(planned)
+                seats = crew.chairs(self.b)
+            left = crew.apart(self.b, look(), seats=seats)
+            first = first or left
+            for turn in range(8):
+                if not left:
+                    break
+                left = crew.apart(self.b, look(), things=turn > 2, seats=seats)
             if not left:
                 break
-            left = crew.apart(self.b, look(), things=turn > 2)
         if first:
             self.begin(self.folder, self.b, self.tall)
             self.say("Moved apart in the plan: " + "; ".join(first))

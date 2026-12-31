@@ -29,7 +29,7 @@ from pathlib import Path
 
 import httpx
 
-from .gpu import give_way, model_turn
+from .gpu import StepAside, ahead, breakable, chat_waits, give_way, model_turn
 from .paths import AI_DIR
 
 DEFAULT_DIR = AI_DIR + (
@@ -230,6 +230,14 @@ class Comfy:
                                + "; ".join(e.get("details") or e.get("message", "") for e in first.get("errors", []))[:400])
         return r.json()["prompt_id"]
 
+    def _stop_job(self, pid: str) -> None:
+        with contextlib.suppress(httpx.HTTPError):
+            self.http.post(self.url + "/queue", json={"delete": [pid]}, timeout=15)
+            self.http.post(self.url + "/interrupt", json={"prompt_id": pid}, timeout=15)
+        end = time.monotonic() + 60                # it stops at its next step
+        while self._known(pid) is True and time.monotonic() < end:
+            time.sleep(0.3)
+
     def run(self, graph: dict, timeout: float = RUN_TIMEOUT) -> list[dict]:
         if give_way(self.free):                    # paused between two renders of a longer job
             unload_llms()
@@ -257,6 +265,9 @@ class Comfy:
                 raise RuntimeError(f"ComfyUI froze on {pid}: nothing logged for {STALL_AFTER}s; restarted it")
             elif _proc is not None and _proc.poll() is not None:
                 raise RuntimeError("ComfyUI stopped while the generation was running (see vaultone-comfy.log)")
+            elif ahead():                          # the owner opened a chat, or their video waits for an agent's: a video shot takes minutes, so it stops here and is drawn again after
+                self._stop_job(pid)
+                return self.run(graph, timeout)
             elif now - seen > LOST_AFTER:
                 raise RuntimeError(f"ComfyUI lost the job: {pid} is in neither its queue nor its history "
                                    f"after {now - seen:.0f}s (it was probably restarted)")
@@ -418,17 +429,27 @@ def see(alias: str, prompt: str, images: list[bytes], side: int = 768, max_token
             body["chat_template_kwargs"] = {"enable_thinking": True, "reasoning_effort": effort}
         if json_mode:
             body["response_format"] = {"type": "json_object"}
-        r = h.post(m["base_url"].removesuffix("/v1") + "/v1/chat/completions", json=body)
-        r.raise_for_status()
-        return r.json()["choices"][0]["message"]["content"]
+        return _asked(h, m["base_url"].removesuffix("/v1") + "/v1/chat/completions", body)["choices"][0]["message"]["content"]
     body = {"model": m["model"], "stream": False, "think": False, "keep_alive": keep,
             "options": {**m["sampling"], "temperature": temperature, "num_ctx": ctx, "num_predict": max_tokens},
             "messages": [*([{"role": "system", "content": system}] if system else []), {"role": "user", "content": prompt, "images": pics}]}
     if json_mode:
         body["format"] = "json"
-    r = h.post(m["base_url"].removesuffix("/v1") + "/api/chat", json=body)
-    r.raise_for_status()
-    return r.json()["message"]["content"]
+    return _asked(h, m["base_url"].removesuffix("/v1") + "/api/chat", body)["message"]["content"]
+
+
+def _asked(h: httpx.Client, url: str, body: dict) -> dict:
+    """The model's reply. The owner's message ends a look at pictures too; it is done again when they are through."""
+    while True:
+        try:
+            r = breakable(lambda c=h: c.post(url, json=body), h.close)
+        except StepAside:
+            give_way(lambda: None if chat_waits() else unload_llms())
+            h = httpx.Client(timeout=h.timeout)
+            unload_llms()                       # the chat may have left another model in the memory
+            continue
+        r.raise_for_status()
+        return r.json()
 
 
 def crop(data: bytes, area: str) -> bytes:

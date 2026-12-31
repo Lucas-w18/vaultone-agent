@@ -8,6 +8,7 @@ In the chat:
     any text          -> a turn in your Telegram session (agent mode)
     /new [model|@agent] -> start a fresh session
     /yes  /no         -> answer the approval the agent is waiting on
+    /goal [task|stop] -> work until checked, show progress, or stop
     /mode, /model, /auto, /undo -> as in the phone app
     /digest           -> the last 24 hours: what waits for you, what failed, what got done
     @agent text       -> a message for that agent's next run
@@ -17,9 +18,11 @@ Telegram's reply on the question to answer in your own words.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import re
 import threading
 import time
+from pathlib import Path
 
 import httpx
 
@@ -39,6 +42,16 @@ class TelegramBridge:
         self.live = None
         self.waiting: list[str] = []            # pending approval ids, oldest first
         self.stop = threading.Event()
+        self.saved = None
+        if hasattr(gw, "project"):
+            key = hashlib.sha256(self.chat.encode()).hexdigest()[:16]
+            self.saved = Path(gw.project.home, f"telegram-{key}.sid")
+            if self.saved.exists():
+                from .core import GatewayError
+                with contextlib.suppress(OSError, GatewayError):
+                    self.live = gw.get(self.saved.read_text(encoding="ascii"))
+                    if self.live.session.goal.active:
+                        self.forward(self.live, 0)
 
     # ── telegram ────────────────────────────────────────────────────────────
     def say(self, text: str) -> None:
@@ -102,6 +115,8 @@ class TelegramBridge:
             return
         if cmd == "/new":
             self.live = self.gw.create(arg.strip() or None, "agent")
+            if self.saved:
+                self.saved.unlink(missing_ok=True)
             self.say(f"new session: {self.live.session.model}")
             return
         if cmd == "/start":
@@ -117,14 +132,19 @@ class TelegramBridge:
         except Exception as e:                       # noqa: BLE001  (busy, bad command)
             self.say(str(e))
             return
+        if self.saved and cmd == "/goal" and started:
+            self.saved.write_text(live.session.id, encoding="ascii")
         if not started:                              # a /command: its answer is already there
             self.say("\n".join(e["data"].get("text", "") for e in live.wait_events(after, 0) if e["kind"] == "info"))
             return
+        self.forward(live, after)
+
+    def forward(self, live, after):
         threading.Thread(target=self.relay, args=(live, after), daemon=True, name="tg-relay").start()
 
     def relay(self, live, after: int) -> None:
         """Forward what matters from one turn: approvals, notices, the answer."""
-        deadline = time.monotonic() + 3600
+        deadline = time.monotonic() + 7 * 3600
         while time.monotonic() < deadline and not self.stop.is_set():
             for e in live.wait_events(after, 30):
                 after = e["id"] + 1
@@ -137,6 +157,8 @@ class TelegramBridge:
                 elif k == "info" and d.get("text", "").startswith("waiting for the model"):
                     self.say(d["text"])
                 elif k == "done":
+                    if d.get("goal"):  # notify.send already delivers the report to this bot
+                        return
                     self.say(d.get("text") or f"(stopped: {d.get('reason') or d.get('stop')})")
                     return
 

@@ -4,6 +4,23 @@ VaultOne speaks the Model Context Protocol both ways, and reads the
 instruction and skill formats other harnesses use, unmodified. No
 configuration is needed beyond the files below.
 
+## VaultOne in Zed
+
+With `vaultone` on your PATH, add this entry to Zed's `settings.json` and choose **VaultOne** in the agent panel.
+
+```json
+{
+  "agent_servers": {
+    "VaultOne": { "type": "custom", "command": "vaultone", "args": ["acp"] }
+  }
+}
+```
+
+VaultOne uses the folder you opened and your usual model and permission rules. Agent mode can use tools.
+Chat mode has no tools. Unanswered requests expire after five minutes. Stop takes effect at the next step.
+[ACP v1](https://agentclientprotocol.com/protocol/v1/overview) (schema 1.39.1) supports text and resource links here.
+Editor MCP servers use stdio or HTTP and stay in the session. Only connect servers you trust.
+
 ## MCP client — use other servers' tools
 
 Put `mcp.json` in your private home (`~/.vaultone/mcp.json`). It is the

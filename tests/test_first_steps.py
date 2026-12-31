@@ -96,7 +96,7 @@ def test_three_answers_and_a_key_are_enough(tmp_path, monkeypatch):
     monkeypatch.setattr(bring, "offer", lambda *a, **k: 0)
     said = []
     home = str(tmp_path / "home")
-    assert su.setup(home, {}, ask=_answers("2", "", "sk-or-x", "2", "I bake bread"), say=lambda s="": said.append(s)) == 0
+    assert su.setup(home, {}, ask=_answers("2", "", "sk-or-x", "2", "I bake bread", ""), say=lambda s="": said.append(s)) == 0
     m = yaml.safe_load(Path(home, "models.yaml").read_text(encoding="utf-8"))["models"]["main"]
     assert (m["provider"], m["base_url"], m["model"], m["api_key_env"]) == ("openai", "https://openrouter.ai/api/v1", "openrouter/auto", "OPENROUTER_API_KEY")
     assert "OPENROUTER_API_KEY=sk-or-x" in Path(home, ".env").read_text() and "sk-or-x" not in " ".join(said)
@@ -118,7 +118,7 @@ def test_a_model_on_this_pc_is_fetched_set_up_and_used(tmp_path, monkeypatch):
     monkeypatch.setattr(pick, "taken", lambda: 14.3)
     said = []
     home = str(tmp_path / "a")
-    su.setup(home, {}, ask=_answers("", "3", "", ""), say=lambda s="": said.append(s))
+    su.setup(home, {}, ask=_answers("", "3", "", "", ""), say=lambda s="": said.append(s))
     m = yaml.safe_load(Path(home, "models.yaml").read_text(encoding="utf-8"))["models"]["main"]
     assert did == ["other", "x/Star-30B-Heretic-GGUF"] and (m["provider"], m["model"], m["base_url"]) == ("llamacpp", "star-30b-heretic", engine.address(home))
     assert any("doesn't answer yet: nothing answers" in s for s in said) and any("hold 14 GB of your graphics card" in s for s in said)

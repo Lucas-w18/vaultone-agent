@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="same-origin">
+<script src="/login.js"></script>
 <title>VaultOne Gateway</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icon-180.png">
@@ -14,14 +15,14 @@
 <meta name="apple-mobile-web-app-title" content="VaultOne">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
 <link rel="stylesheet" href="/app.css">
-<script src="/login.js" defer></script>
 </head>
 <body class="login">
 <!-- username + current-password lets iOS Passwords / any password manager save
      and autofill the token. The server ignores the username. -->
 <form method="post" action="/login" class="login-card">
   <h1>VaultOne</h1>
-  <p class="muted">Enter the gateway token. It is in <code>gateway_token</code> in your VaultOne home,
+  <p class="muted">Run <code>vaultone pair</code> on the PC and scan the QR code, or enter the gateway token.
+     Find it in <code>gateway_token</code> in your VaultOne home,
      or run <code>harness serve --show-token</code>. Save it when your phone offers to.</p>
   <label class="sr-only" for="username">User name</label>
   <input id="username" name="username" type="text" value="vaultone" autocomplete="username"

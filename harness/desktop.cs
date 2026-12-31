@@ -11,7 +11,7 @@ using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using System.Windows.Automation;
 
-public static class Desktop {
+public static partial class Desktop {
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr h, int flag);
     [DllImport("user32")] static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
@@ -237,7 +237,10 @@ public static class Desktop {
         // Recheck the original, including its own process, after the rest of the walk.
         if (Short(target.Check(r.window.Verify()).name) != r.label) return new {error=Stale};
         var e = target.element;
-        if (!target.enabled) return new {error="Control is disabled"};
+        // A busy program answers late, and Windows then calls its controls disabled: a button that was fine was given up (12-31).
+        var usable = target.enabled;
+        for (var i = 0; !usable && i < 10; i++) { System.Threading.Thread.Sleep(100); usable = e.Current.IsEnabled; }
+        if (!usable) return new {error="Control is disabled"};
         object p;
         if (r.action == "type" && e.TryGetCurrentPattern(ValuePattern.Pattern, out p))
             ((ValuePattern)p).SetValue(r.text);

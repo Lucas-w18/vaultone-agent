@@ -63,7 +63,7 @@ def test_json_routes_call_the_expected_gateway_method(server, monkeypatch):
         ("/api/messages/m%201", "answer_message", ("m%201", form)),
         ("/api/board", "board_add", (form,)),
         ("/api/board/T2/", "board_reopen", ("T2", form)),
-        ("/api/approvals/42", "resolve", ("42", False, "")),
+        ("/api/approvals/42", "resolve", ("42", False, "", False)),
         ("/api/sessions/s/delete", "delete_session", ("s",)),
     ]:
         fn = Mock(return_value={"method": method})
@@ -149,3 +149,10 @@ def test_a_crash_or_a_busy_card_is_answered_and_half_an_emoji_is_text(server, mo
     assert server.authed("POST", "/api/board", {"text": "hi \ud83d"}).status == 200 and heard[0].encode("utf-8")
     assert server.authed("POST", "/api/board", {"text": "x"}).status == 500 and "KeyError" in capsys.readouterr().err
     assert server.authed("POST", "/api/board", {"text": "busy"}).status == 503
+
+
+def test_a_wrong_kind_of_value_is_the_senders_mistake(server):
+    # 20,000 calls with nonsense in every field (12-30): these crashed instead of answering
+    for path, form in [("/api/sessions", {"model": ["x"]}), ("/api/sessions", {"mode": {"a": 1}}), ("/api/studio/plan", {"to": 5}), ("/api/studio/brief", {"idea": "a cat", "medium": ["x"]}),
+                       ("/api/studio/reel", {"prompt": "a cat", "url": "https://www.instagram.com/reel/x/", "medium": {"a": 1}}), ("/api/studio/again", {"job": ["x"]})]:
+        assert 400 <= server.authed("POST", path, form).status < 500, path

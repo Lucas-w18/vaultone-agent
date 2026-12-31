@@ -184,6 +184,11 @@ def cmd_doctor(args) -> int:
     return 1 if failed else 0
 
 
+def cmd_pair(args) -> int:
+    from .gateway.pair import show
+    return 0 if show(_home(args)) else 1
+
+
 def cmd_serve(args) -> int:
     from .app import Project
     from .gateway.security import BindRefused, check_bind, load_or_create_token, rotate_token, tailscale_info
@@ -212,8 +217,8 @@ def cmd_serve(args) -> int:
     gi = os.path.join(project.home, ".gitignore")
     if os.path.isdir(os.path.join(project.home, ".git")):
         txt = Path(gi).read_text(encoding="utf-8") if os.path.isfile(gi) else ""
-        if "gateway_token" not in txt:
-            con.print(f"[yellow]warning: your home is a git repo; add `gateway_token` to {gi}[/]")
+        if "gateway_token" not in txt or "gateway_token.pair" not in txt:
+            con.print(f"[yellow]warning: your home is a git repo; add gateway_token and gateway_token.pair/ to {gi}[/]")
     _check_sandbox(project, con)
     sch = _start_scheduled_agents(project, con)
     from .gateway.server import serve
@@ -311,7 +316,8 @@ def cmd_run(args) -> int:
         now = gpu.using(None) or {}
         print(f"The graphics card is busy ({now.get('who') or 'another job'}). This starts by itself when it is free; Ctrl-C stops waiting.", file=sys.stderr, flush=True)
     # one graphics card, one lock, whatever home this run was given; a benchmark that already holds it says so
-    with contextlib.nullcontext() if os.environ.get("VAULTONE_GPU_HELD") else LongTurn(None, on_wait=wait, who="vaultone run", doing=task[:80]) as turn:
+    with contextlib.nullcontext() if os.environ.get("VAULTONE_GPU_HELD") else LongTurn(None, on_wait=wait, who="vaultone run", doing=task[:80],
+                                                                                                           soon=bool(os.environ.get("VAULTONE_GPU_SOON"))) as turn:
         client.activate()
 
         def between_steps(kind, data):
@@ -413,6 +419,13 @@ def cmd_report(args) -> int:
     return report.show(home, models_path(args.models, home))
 
 
+def cmd_lessons(args) -> int:
+    from . import lessons
+    from .app import Project
+    home = _home(args)
+    return lessons.write(Project.at(home, args.workspace, args.models), args.file or os.path.join(home, "lessons.jsonl"))
+
+
 def cmd_bring(args) -> int:
     from . import bring
     return bring.offer(_home(args), lambda text: "" if args.yes else input(text + ": ").strip())
@@ -452,6 +465,11 @@ def _skill_trial(args, home: str) -> int:
     print(f"{model} on {out['tasks']} tasks: {out['with']} with {os.path.basename(folder)}, {out['without']} without, {out['seconds'] / 60:.0f} minutes against {out['seconds_before'] / 60:.0f}. "
           f"{'It earns its place' if out['take'] else 'It has not proved itself yet'} (luck alone: {out['luck']:.0%}).")
     return 0
+
+
+def cmd_acp(args) -> int:
+    from .acp import serve
+    return serve(args)
 
 
 def cmd_mcp(args) -> int:
@@ -523,6 +541,8 @@ def _parser() -> argparse.ArgumentParser:
         st.add_argument(f"--{f}")
     st.add_argument("--yes", action="store_true", help="take every default, ask nothing")
     sub.add_parser("report", help="something is wrong? the facts to paste into an issue, without anything private")
+    le = sub.add_parser("lessons", help="your own chats as training data, for a memory or a judge of your taste: one file, on this PC")
+    le.add_argument("file", nargs="?", help="where to write it (default: <home>/lessons.jsonl)")
     br = sub.add_parser("bring", help="plug in what you already have: connectors, agents, instructions and models of other AI tools")
     br.add_argument("--yes", action="store_true", help="take everything it finds")
     sk = sub.add_parser("skills", help="the skills it has; `skills add owner/repo` gets some from GitHub, `skills trial NAME` measures one against working without it")
@@ -533,6 +553,7 @@ def _parser() -> argparse.ArgumentParser:
     sk.add_argument("--all", action="store_true", help="every skill in the repository")
     pm = sub.add_parser("permissions", help="show or change what agents may do: show | preset NAME | set TOOL GLOB do|ask|never")
     pm.add_argument("rest", nargs="*")
+    sub.add_parser("pair", help="show a QR code to connect a phone")
     g = sub.add_parser("serve", help="phone gateway: web UI on 127.0.0.1 + your Tailscale IP")
     g.add_argument("--port", type=int, default=8765, help="port (default: 8765)")
     g.add_argument("--bind", action="append", help="address to listen on (repeatable; loopback or Tailscale only)")
@@ -558,6 +579,8 @@ def _parser() -> argparse.ArgumentParser:
     w = sub.add_parser("wake", help="persistent agent: run the prompt jobs in <home>/schedule.yaml forever")
     w.add_argument("--schedule", help="schedule file (default: <home>/schedule.yaml)")
     w.add_argument("--once", action="store_true", help="run whatever is due now, then exit")
+    ac = sub.add_parser("acp", help="use VaultOne from a code editor over stdio")
+    ac.add_argument("--home", default=argparse.SUPPRESS, help="private home, whose rules decide")
     mc = sub.add_parser("mcp", help="MCP server: gated file and skill tools over stdio for other MCP clients")
     # also accepted after the command; SUPPRESS keeps `vaultone --home X mcp` working
     mc.add_argument("--home", default=argparse.SUPPRESS, help="private home, whose rules decide")
@@ -567,9 +590,9 @@ def _parser() -> argparse.ArgumentParser:
     return ap
 
 
-COMMANDS = {"init": cmd_init, "setup": cmd_setup, "permissions": cmd_permissions, "skills": cmd_skills, "bring": cmd_bring, "report": cmd_report,
+COMMANDS = {"init": cmd_init, "setup": cmd_setup, "permissions": cmd_permissions, "skills": cmd_skills, "bring": cmd_bring, "lessons": cmd_lessons, "report": cmd_report,
             "models": cmd_models, "doctor": cmd_doctor, "word": cmd_word, "scout": cmd_scout, "eval": cmd_eval, "improve": cmd_improve, "serve": cmd_serve, "wake": cmd_wake,
-            "run": cmd_run, "media": cmd_media, "mcp": cmd_mcp}
+            "run": cmd_run, "media": cmd_media, "mcp": cmd_mcp, "acp": cmd_acp, "pair": cmd_pair}
 MAKERS = {"clip": "clip_edit", "flight": "flight"}       # they read their own arguments. An installed VaultOne has its own Python: `python -m harness.flight` was not found there
 
 

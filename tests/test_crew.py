@@ -379,3 +379,23 @@ def test_a_product_may_lean_on_a_chair_but_not_stand_in_it():
     seen = lambda deep: [{"clips": [{"who": "rose bear", "thing": "chair back", "block": 0, "deep": deep, "push": [0, deep]}]}]  # noqa: E731
     assert crew.apart(b, seen(.04)) == [] and b["set"][1]["z"] == .1
     assert crew.apart(b, seen(.2)) and b["set"][1]["z"] == .3
+
+
+def test_a_chair_belongs_to_whoever_sits_on_it():
+    def room(**mark):
+        return {"set": [{"thing": "chair", "x": 0, "z": 0, "y": 0, "w": .45, "d": .45, "h": .45}, {"thing": "chair back", "x": 0, "z": .17, "y": .45, "w": .45, "d": .1, "h": .45},
+                        {"thing": "desk", "x": 0, "z": -.8, "y": 0, "w": 1.4, "d": .6, "h": .75}],
+                "shots": [{"start": "", "action": "", "marks": [{"who": "ana", "x": 0, "z": -.4, "pose": "sit", "face": 0, **mark}]}]}
+    b = room()
+    seats = crew.chairs(b)
+    assert b["shots"][0]["marks"][0]["z"] == 0 and b["set"][1]["z"] < 0                    # on the seat, its back behind her
+    desk = [{"clips": [{"who": "ana", "thing": "desk", "block": 2, "deep": .2, "push": [0, .2]}]}]
+    crew.apart(b, desk, seats=seats)
+    assert b["shots"][0]["marks"][0]["z"] == b["set"][0]["z"] == .2 and b["set"][2]["z"] == -.8      # she moves with the chair and never sits on air
+    b = room(to={"face": 180})
+    crew.chairs(b)
+    assert [p["thing"] for p in b["set"]] == ["chair", "desk"]                             # she turns round: a stool
+    b = room()
+    b["shots"][0]["start"] = "Ana sits on the floor beside the chair"
+    crew.chairs(b)
+    assert b["shots"][0]["marks"][0]["z"] == -.4

@@ -1,6 +1,7 @@
 """Your DELEGATION.md inside other agents: a PreToolUse hook for Claude Code and Codex.
 
     vaultone-gate on                   plugs it into Claude Code and Codex for this folder (plug.py)
+    vaultone-gate test                 replays saved attacks against your rules and shows what gets past (trial.py)
     vaultone-gate                      reads the call as JSON on stdin, answers as JSON on stdout
 
 What `on` writes to .claude/settings.json and .codex/hooks.json:
@@ -94,8 +95,11 @@ def main() -> int:
     if sys.argv[1:2] == ["on"]:
         from .plug import on
         return on(os.getcwd(), sys.argv[2:])
+    if sys.argv[1:] in (["test"], ["test", "all"]):
+        from .trial import test
+        return test(os.getcwd(), show=len(sys.argv) > 2)
     if sys.argv[1:] or sys.stdin.isatty():
-        print("vaultone-gate on [claude] [codex]: plugs DELEGATION.md into these apps for this folder")
+        print("vaultone-gate on [claude] [codex]: plugs DELEGATION.md into these apps for this folder\nvaultone-gate test: replays saved attacks against your rules")
         return 1
     try:
         said, why = judge(json.loads(sys.stdin.buffer.read().decode("utf-8")))

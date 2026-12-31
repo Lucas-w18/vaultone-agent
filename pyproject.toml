@@ -45,8 +45,9 @@ vaultone-gate = "delegation.hook:main"   # DELEGATION.md as a hook in Claude Cod
 include = ["delegation*", "harness*"]
 
 [tool.setuptools.package-data]
+"delegation" = ["attacks.jsonl"]
 "harness.gateway" = ["static/*", "static/book/*"]
-"harness" = ["desktop.cs", "builtin_skills/*/*.md", "builtin_skills/*/scripts/*", "builtin_skills/*/references/*"]
+"harness" = ["desktop.cs", "teach.cs", "builtin_skills/*/*.md", "builtin_skills/*/scripts/*", "builtin_skills/*/references/*"]
 "harness.evals" = ["tasks/**/*"]
 
 [tool.ruff]

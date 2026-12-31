@@ -91,7 +91,7 @@ def test_auto_agent_runs_asks_without_asking_but_never_still_refuses(home):
                      Response(text="finished")], name)
     gw = Gateway(Project.at(str(home)), client_factory=factory)
     assert gw.models()[0]["name"] == "@worker"
-    live = gw.create("@worker", "chat")                      # the agent's mode wins: agent
+    live = gw.create("@worker", None)
     assert live.session.mode == "agent" and live.auto
     assert "## Your role: worker" in live.session.messages[0]["content"]
     gw.send(live, "go", wait=True)
@@ -359,3 +359,10 @@ def test_a_claude_code_subagent_file_loads_as_is(tmp_path):
     assert a.tools == ("read_file", "grep", "glob", "bash", "web_fetch") and a.model is None
     assert a.description.startswith("Reviews code") and a.role == "You are a senior code reviewer."
     assert not warnings
+
+
+def test_a_menu_says_what_an_agent_does():
+    from harness.agents import Agent
+    assert Agent("coder", role="A coding agent. Read the code first.").about() == "A coding agent"
+    long = Agent("niche", role="You are the researcher of a one-person business that finds what\nother people are paid for right now. You").about()
+    assert long.startswith("Researcher of a one-person") and len(long) <= 47 and Agent("x").about() == ""

@@ -8,6 +8,7 @@ What carries over is the craft. Faces, words, characters, brands and the song st
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -21,13 +22,14 @@ from .paths import AI_DIR
 
 # how a video can be made, and what makes it here: a camera (or a video model), or one of the styles the code-video skill draws
 MADE = {"filmed": "", "simple 3d toy world": "toy town story", "low-poly 3d host at a desk": "low-poly host show", "flat vector drawing": "flat vector explainer",
-        "whiteboard or marker drawing": "whiteboard doodle", "stick figures": "stick figure comedy", "paper or collage": "paper cut-out", "moving words only": "kinetic type",
+        "whiteboard or marker drawing": "whiteboard doodle", "stick figures": "stick figure comedy", "paper or collage": "paper cut-out", "designed posters: cut-out photos or papers with giant words on flat colour": "motion poster", "moving words only": "kinetic type",
         "balls, dominoes, simulated physics": "physics toy", "chart or map": "data race"}
 SHOTS, LONGEST = 8, 180                 # what one film plan holds; seconds of video worth taking apart
 EYES = ("These are {n} pictures of one short video, one per shot, in order; each shows the start, middle and end of its shot. {said}"
         "You are a cinematographer explaining why it works. Describe what is there, not who it is: never name a real person, a brand or a film.\n"
+        "Made as \"filmed\" means a camera recorded a scene; pictures laid out by a designer, with a flat background and words as part of the picture, are not filmed.\n"
         "Answer with JSON only: {{\"hook\": \"what the first two seconds do to make people stay\", \"works\": \"the one idea that makes people send it to a friend\", "
-        "\"made\": \"one of: {made}\", \"story\": {{\"question\": \"what the viewer wants to know after two seconds\", \"build\": \"how it gets worse or bigger, step by step\", "
+        "\"made\": \"one of: {made}\", \"real\": \"yes if it reports real events, news or facts, no if it is a made-up story\", \"story\": {{\"question\": \"what the viewer wants to know after two seconds\", \"build\": \"how it gets worse or bigger, step by step\", "
         "\"turn\": \"the moment everything changes, and at which second\", \"payoff\": \"what the ending gives\"}}, \"captions\": \"how words appear on screen, or none\", "
         "\"look\": \"medium, colours, film stock, in one line\", \"light\": \"main light, side, hard or soft, what stays dark\", "
         "\"shots\": [{{\"n\": 1, \"size\": \"one of: {sizes}\", \"angle\": \"one of: {angles}\", \"move\": \"one of: {moves}\", "
@@ -52,6 +54,10 @@ def take_apart(video: str, folder: str, ffmpeg: str) -> dict:
     exe = program()
     if not exe:
         raise ValueError("the reel reader isn't installed on this PC")
+    done = os.path.join(folder, "breakdown.json")
+    if os.path.isfile(done):                             # tried again: three minutes of measuring are there already
+        with contextlib.suppress(OSError, ValueError, KeyError), open(done, encoding="utf-8") as f:
+            return facts(json.load(f))
     env = {**os.environ, "PATH": os.path.dirname(ffmpeg) + os.pathsep + os.environ.get("PATH", ""), "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     env.pop("GEMINI_API_KEY", None)                      # it would send the video to Google
     p = subprocess.run([exe, "--lang", "en", "decompose", video, "-o", folder, "--lang", "en", "--ocr-lang", "en"], capture_output=True, text=True,
@@ -96,6 +102,7 @@ def look(f: dict, folder: str, ask) -> dict:
     for k in ("hook", "works", "look", "light"):
         f[k] = " ".join(str(seen.get(k) or "").split())[:300]
     f["made"] = crew._pick(seen.get("made"), tuple(MADE), "filmed")
+    f["real"] = str(seen.get("real") or "").strip().lower() in ("yes", "true")
     told = seen.get("story") if isinstance(seen.get("story"), dict) else {}
     f["story"] = {k: " ".join(str(told[k]).split())[:240] for k in ("question", "build", "turn", "payoff") if told.get(k)}
     f["captions"] = " ".join(str(seen.get("captions") or "").split())[:160]
@@ -154,6 +161,33 @@ moral, never what somebody learned. What the picture shows is not said; "see" sa
 Answer with JSON only:
 {{"title": "short", "logline": "one sentence, ending included", "hooks": ["the hook", "a second hook for the same story", "a third"], "stake": "what the viewer sees at risk, and in which line",
  "lines": [{{"say": "the narrator's words, or empty for the silence", "see": "the picture: place, who, what moves, how close"}}], "why": "why somebody sends it to a friend, one sentence"}}"""
+
+
+REPORT = """You write short videos that report real things so that people watch to the end. The client sent a video whose STYLE and SHAPE they want. Measured from it:
+{facts}
+
+The new video is about: {idea}
+
+- Use what the client wrote above, and beyond it only what you are certain of. What is disputed or not confirmed may be in it when the line or a small label says so: "Critics say", "NOT CONFIRMED".
+  No quotation unless the client gave it, and no number you are not sure of.
+- Line 1 is the hook, 9 words at most: the one fact that leaves a question open, with the name everybody knows in it. The last line leads back into it.
+- It is ONE story told to a friend who knows nothing, never a list of headlines. Pick the one contradiction in these facts and leave out everything that does not lead to it: six or seven facts are plenty.
+  Between any two lines fits "but", "so" or "and then". No names of laws, committees or offices when plain words do it: "Congress ordered them to open everything", not "Act II was enacted".
+- 4 to 11 words a line, whole spoken sentences. Short ones hit: "It didn't." The strongest contrast comes after two thirds, with one silent picture before it.
+  This is how one sounds, for the rhythm only, never its content: "This bank lost four million dollars. / And nobody told the police. / Not for eleven months. / Because the thief had a key. / A judge ordered them to say
+  whose. / They sent him four hundred pages. / (silence: every line on them is black) / All but one word. / Sorry."
+- "see" is one strong picture for each line in the style of the reference: things, papers, places, numbers and big words, and what moves or changes in it.
+- {seconds} seconds, about 2.3 words a second in total. New words: no sentence of the reference.
+
+Answer with JSON only:
+{{"title": "short", "logline": "one sentence", "hooks": ["the hook", "a second hook", "a third"], "stake": "the question that keeps people watching",
+ "lines": [{{"say": "the narrator's words, or empty for the silence", "see": "the picture, the big words on it in capitals, what moves"}}], "why": "why somebody sends it on, one sentence"}}"""
+
+
+RESEARCH = """Find out what is known today about this, for a short video that has to be true: {idea}
+Search the web (web_search, then open the pages with web_fetch) and use at least three independent, established sources: newspapers, agencies, courts, official pages. Not one source copied by others.
+Then answer with 10 to 14 facts and nothing else, one a line, the newest state of things first: the fact in a plain sentence with its exact number, name or date | who says it, if it is disputed
+or only claimed | the address it comes from. Take only what you read on a page you opened or saw in two results."""
 
 
 def length(f: dict) -> int:
@@ -228,9 +262,12 @@ def weak(d: dict) -> list[str]:
     return out
 
 
-def write(f: dict, ask, idea: str = "") -> dict:
+def write(f: dict, ask, idea: str = "", facts: str = "") -> dict:
     """The story for the animation; the writer gets one second go for what the editor found, and it counts only when it is better."""
-    q = told(f, idea, premise(f, ask, idea))
+    if f.get("real") and idea.strip():                   # news asked for as "one small human situation, no real people" came out as neither (12-30)
+        q = REPORT.format(facts=sheet({**f, "shots": f["shots"][:SHOTS]}), idea=idea.strip() + (f"\nWhat was found on the web today (the only facts you may use):\n{facts.strip()[:6000]}" if facts.strip() else ""), seconds=max(12, min(45, length(f))))
+    else:
+        q = told(f, idea, premise(f, ask, idea))
     try:
         d = script(ask(q))
     except ValueError:
@@ -246,8 +283,9 @@ def write(f: dict, ask, idea: str = "") -> dict:
 
 def order(d: dict) -> str:
     """The story as the task of the agent that draws it."""
+    look = f"\nThe look to match: {d['look']}" if d.get("look") else ""
     return (f"{d['title']}. {d['logline']}\nThe story is finished: keep these lines word for word and in this order, one picture each. Where \"say\" is empty there is silence: no voice, no music, only the "
-            f"picture and its sound. What the viewer must see in time: {d['stake']}\n" + "\n".join(f"{i}. SAY: {x['say'] or '(silence)'} | SEE: {x['see']}" for i, x in enumerate(d["lines"], 1)))
+            f"picture and its sound. What the viewer must see in time: {d['stake']}\n" + "\n".join(f"{i}. SAY: {x['say'] or '(silence)'} | SEE: {x['see']}" for i, x in enumerate(d["lines"], 1)) + look)
 
 
 SITES = ("tiktok.com", "instagram.com", "facebook.com", "fb.watch", "youtube.com", "youtu.be", "x.com", "twitter.com", "pinterest.com", "pin.it", "vimeo.com", "reddit.com", "threads.net", "threads.com")

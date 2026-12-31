@@ -146,6 +146,56 @@ def test_a_link_from_the_phone_is_queued_and_fetched_by_the_worker(server, monke
     assert got == ["https://youtu.be/abc"] and job["brief"]["title"] == "Night shift"
 
 
+@pytest.mark.studio_queue
+def test_the_worker_hands_a_link_to_the_reel_maker_and_a_failed_one_can_go_again(server, monkeypatch):
+    from tests.test_studio import _wait
+    met = []
+
+    def fetched(url, to, ff):
+        met.append(url)
+        raise ValueError("the site did not hand over that video. Save it on your phone and send the file instead")
+    monkeypatch.setattr("harness.paths.find_ffmpeg", lambda cfg=None: "ffmpeg")
+    monkeypatch.setattr(reel, "fetch", fetched)
+    assert server.authed("POST", "/api/studio/reel", {"link": "https://www.tiktok.com/t/abc/", "idea": "a waitress"}).status == 200
+    job = _wait(server.gw, "error")
+    assert job["error"].startswith("the site did not hand over") and met == ["https://www.tiktok.com/t/abc/"]
+    assert server.authed("POST", "/api/studio/again", {"job": job["id"]}).status == 200
+    _wait(server.gw, "error")
+    assert len(met) == 2
+
+
+def test_a_real_topic_is_looked_up_first_and_keeps_the_look_of_the_reel(server, monkeypatch, tmp_path):
+    from harness import paths, previz
+    room, home = server.gw.studio, server.gw.studio.home
+    eyes = {"hook": "a question", "made": "paper or collage", "real": "yes", "look": "red and black, torn paper", "shots": []}
+    read = reel.facts(READ)
+    story = {"title": "Six million pages", "logline": "l", "stake": "s", "lines": [{"say": f"Fact number {i}.", "see": "PAPER"} for i in range(8)]}
+    job = {"id": "20261230-000000-abcd", "kind": "reel", "status": "running", "created": 1, "to": "_", "photos": ["x.mp4"], "prompt": "the paper trail", "opts": {}, "videos": []}
+    room.jobs.append(job)
+    shots = os.path.join(home, "studio", job["id"] + "-reel", "shots")
+    os.makedirs(shots)
+    for i in range(20):
+        with open(os.path.join(shots, f"shot_{i:03}_last.jpg"), "wb") as f:
+            f.write(b"x")
+    asked, tasks = [], []
+    monkeypatch.setattr(paths, "find_ffmpeg", lambda cfg=None: "ffmpeg")
+    monkeypatch.setattr(previz, "probe", lambda ff, clip: (1080, 1920, 6.0))
+    monkeypatch.setattr(reel, "take_apart", lambda *a: read)
+    monkeypatch.setattr(reel, "look", lambda f, folder, ask: {**f, **eyes, "real": True})
+    monkeypatch.setattr(room, "_plan", lambda q: asked.append(q) or json.dumps(story))
+    monkeypatch.setattr(room, "_agent", lambda ws, task: tasks.append((ws, task)) or "3.5 million pages are public | | https://example.org")
+    room._make_reel(job)
+    assert "the paper trail" in tasks[0][1] and "3.5 million pages are public" in asked[0] and "small, true, human situation" not in asked[0]
+    assert "red and black, torn paper" in job["story"]["order"]
+    with pytest.raises(studio.StudioError):
+        room._quick_opts("animation", {"like": "nothing"})
+    opts = room._quick_opts("animation", {"like": job["id"], "style": "paper cut-out", "seconds": 40})
+    with pytest.raises(studio.StudioError):                        # the agent is a stand-in: no video comes
+        room._make_animation({"id": "a1", "to": "_", "prompt": job["story"]["order"], "title": "t", "opts": opts})
+    folder, task = tasks[1]
+    assert "the pictures win" in task and 4 <= len(os.listdir(os.path.join(folder, "reference"))) <= 8
+
+
 def test_a_product_is_in_the_story_as_itself(server, monkeypatch, tmp_path):
     from PIL import Image
 

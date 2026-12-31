@@ -72,7 +72,21 @@ Never glob starting with `**/` matches that file outside the workspace too.
 - bash: *certutil*
 - bash: *ssh *
 - bash: *scp *
-- bash: *.env*
+<!-- the keys file .env, not every word that starts with it: `os.environ` in code stopped the agent changing code -->
+- bash: *.env
+- bash: *.env *
+- bash: *.env'*
+- bash: *.env"*
+- bash: *.env.*
+- bash: *.env)*
+- bash: *.env;*
+- bash: *.env,*
+- bash: *.env|*
+- bash: *.env>*
+- bash: *.env&*
+- bash: *.env`*
+- bash: *.env\*
+- bash: *.env/*
 - bash: *id_rsa*
 - bash: *.pem*
 - bash: *ftp *

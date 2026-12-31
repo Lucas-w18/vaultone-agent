@@ -748,6 +748,16 @@ def cutout_mask(image: str, model: str = CUTTER) -> dict:
             "save": {"class_type": "SaveImage", "inputs": {"images": ["pic", 0], "filename_prefix": "vaultone-mask"}}}
 
 
+def cut_out(graph: dict, model: str = CUTTER) -> dict:
+    """A picture workflow whose saved picture has a see-through ground: only the thing itself is left."""
+    save = next(n for n in graph.values() if n["class_type"] == "SaveImage")
+    made, save["inputs"]["images"] = save["inputs"]["images"], ["cut_out", 0]
+    return {**graph, "cut_bg": {"class_type": "LoadBackgroundRemovalModel", "inputs": {"bg_removal_name": model}},
+            "cut_mask": {"class_type": "RemoveBackground", "inputs": {"bg_removal_model": ["cut_bg", 0], "image": made}},
+            "cut_away": {"class_type": "InvertMask", "inputs": {"mask": ["cut_mask", 0]}},          # the next node wants what is see-through
+            "cut_out": {"class_type": "JoinImageWithAlpha", "inputs": {"image": made, "alpha": ["cut_away", 0]}}}
+
+
 FLUX3 = ("flux3-image-klein-bf16.safetensors", "qwen3vl_4b_bf16.safetensors", "flux2-vae.safetensors")
 
 

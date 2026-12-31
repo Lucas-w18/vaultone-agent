@@ -129,9 +129,9 @@ def test_dashboard_endpoints_and_run_now(server, tmp_path, monkeypatch):
     sch = Scheduler([Job("@income", 21600, lambda: ran.append(1))], os.path.join(home, "s.json"))
     server.gw.scheduler = sch
 
-    d = json.loads(server.authed("GET", "/api/dashboard").body)
-    inc = next(a for a in d["agents"] if a["name"] == "income")
-    assert inc["last"]["result"].endswith("9 products") and inc["latest_media"]["file"] == "x.png"
+    d = json.loads(server.authed("GET", "/api/contacts").body)
+    inc = next(a for a in d["contacts"] if a["who"] == "@income")
+    assert inc["line"] == inc["run"]["text"] == "wrote 9 products" and inc["run"]["ok"] and inc["next"] is not None
     a = json.loads(server.authed("GET", "/api/agents/income").body)
     assert a["memory"][0]["text"] == "pipeline" and a["runs"][0]["ok"] and a["media"][0]["file"] == "x.png"
     r = server.authed("GET", "/api/agents/income/media/x.png")
@@ -141,10 +141,10 @@ def test_dashboard_endpoints_and_run_now(server, tmp_path, monkeypatch):
     f = server.authed("POST", "/api/agents/income/file", {"path": "income/STATE.md", "text": "edited"})
     assert f.status == 200 and (ws / "income" / "STATE.md").read_text(encoding="utf-8") == "edited"
     assert server.authed("POST", "/api/agents/income/file", {"path": ".env", "text": "x"}).status == 403
-    assert server.req("GET", "/api/dashboard").status == 401                         # login required
+    assert server.req("GET", "/api/contacts").status == 401                         # login required
 
     assert server.authed("POST", "/api/agents/income/run", {}).status == 200
-    assert sch.state["@income"]["last"] == 0.0 and sch.tick() and ran == [1]           # due now, and it runs
+    assert sch.next_run(sch.jobs[0]) == 0.0 and sch.tick() and ran == [1]           # due now, and it runs
     assert server.authed("POST", "/api/agents/nobody/run", {}).status == 404
     s = json.loads(server.authed("GET", "/api/system").body)
     assert "disk" in s and s["jobs"][0]["name"] == "@income"
@@ -188,3 +188,17 @@ def test_the_system_page_names_the_model_llama_cpp_has_loaded(tmp_path, monkeypa
     monkeypatch.setattr(httpx, "get", get)
     s = dashboard.system(str(tmp_path), llama="http://h:8080")
     assert s["engine"] and s["loaded_models"] == [{"name": "muse"}] and not s["comfyui"]
+
+
+def test_a_video_without_a_cover_gets_one_when_it_is_asked_for(tmp_path, monkeypatch):
+    m = tmp_path / "media"
+    m.mkdir()
+    (m / "film.mp4").write_bytes(b"x")
+    (m / "own.mp4").write_bytes(b"x")
+    (m / "own.jpg").write_bytes(b"mine")
+    made = []
+    monkeypatch.setattr(dashboard.subprocess, "run", lambda cmd, **k: (made.append(cmd), Path(cmd[-1]).write_bytes(b"jpg")))
+    assert {i["file"]: i["poster"] for i in dashboard.media_items(str(tmp_path))} == {"film.mp4": "film.jpg", "own.mp4": "own.jpg"}
+    for name in ("film.jpg", "film.jpg", "own.jpg", "../film.jpg", "nothing.jpg"):
+        dashboard.cover(str(tmp_path), name, "ffmpeg")
+    assert len(made) == 1 and (m / "film.jpg").read_bytes() == b"jpg" and (m / "own.jpg").read_bytes() == b"mine" and len(list(m.iterdir())) == 4

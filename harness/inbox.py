@@ -63,7 +63,7 @@ def address(name: str) -> str:
 
 
 def can_receive(agent) -> bool:
-    return not agent.isolated and bool(agent.mode == "agent" or agent.every)
+    return not agent.isolated and bool(agent.mode == "agent" or agent.task)
 
 
 # ── files ────────────────────────────────────────────────────────────────────
@@ -154,7 +154,7 @@ def _receiver(agents: dict, name: str):
 def write(home: str, agents: dict, name: str, text: str, *, wake: bool = False) -> dict:
     """Your message to an agent. One without a schedule starts on it right away."""
     agent = _receiver(agents, address(name))
-    return _deliver(home, agent.name, YOU, text, wake=wake or not agent.every)
+    return _deliver(home, agent.name, YOU, text, wake=wake or not agent.task)
 
 
 def answer(home: str, agents: dict, mid: str, text: str, *, wake: bool = False) -> dict:
@@ -165,7 +165,7 @@ def answer(home: str, agents: dict, mid: str, text: str, *, wake: bool = False) 
         if m is None or mid in read:
             raise MailError("that message is gone or already answered")
         agent = _receiver(agents, m["from"])
-        out = _deliver(home, agent.name, YOU, text, wake=wake or not agent.every, reply_to=mid, quote=m["text"][:QUOTE])
+        out = _deliver(home, agent.name, YOU, text, wake=wake or not agent.task, reply_to=mid, quote=m["text"][:QUOTE])
         _append(home, YOU, {"read": [mid], "ts": time.time()})
     return {**out, "to": agent.name}
 
@@ -221,7 +221,7 @@ class Mailbox:
         if to != YOU:
             if to == self.name:
                 raise MailError("that is you; keep notes for yourself in your files")
-            if not _receiver(self.agents(), to).every:
+            if not _receiver(self.agents(), to).task:
                 raise MailError(f"@{to} has no schedule, so it would not read this; use delegate, or tell the user")
             if before >= MAX_HOPS:
                 raise MailError(f"this chain already has {MAX_HOPS} messages, the most allowed. Finish with what you "

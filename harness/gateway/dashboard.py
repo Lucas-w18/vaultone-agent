@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -45,6 +46,14 @@ def _safe(ws: str, rel: str) -> str:
 
 
 # ── runs ─────────────────────────────────────────────────────────────────────
+def stamp(ts: str | None) -> float:
+    """A log line's local time as seconds; 0 when there is none."""
+    try:
+        return time.mktime(time.strptime(ts or "", "%Y-%m-%dT%H:%M:%S"))
+    except ValueError:
+        return 0.0
+
+
 def runs(home: str, job: str | None = None, n: int = 30) -> list[dict]:
     """Newest-first scheduled runs from schedule_log.jsonl (optionally one job)."""
     p = os.path.join(home, "schedule_log.jsonl")
@@ -116,7 +125,7 @@ def _group_versions(items: list[dict], folder: str, limit: int) -> list[dict]:
             base = os.path.splitext(item["file"])[0]
             with contextlib.suppress(OSError, ValueError):
                 item["meta"] = json.loads(Path(folder, base + ".json").read_text(encoding="utf-8"))
-            if item["kind"] != "image" and os.path.isfile(os.path.join(folder, base + ".jpg")):
+            if item["kind"] == "video" or item["kind"] != "image" and os.path.isfile(os.path.join(folder, base + ".jpg")):      # a video's is made when asked for
                 item["poster"] = base + ".jpg"
         g.sort(key=order)
         main = dict(g[0])
@@ -127,6 +136,23 @@ def _group_versions(items: list[dict], folder: str, limit: int) -> list[dict]:
             main["ts"] = max(v["ts"] for v in g)
         out.append(main)
     return out
+
+
+def cover(ws: str, name: str, ffmpeg: str | None) -> None:
+    """The cover <name>.jpg of a video that has none, from its first seconds: an iPhone shows a black tile until the video is played (12-30)."""
+    root = os.path.join(ws, "media")
+    base, ext = os.path.splitext(os.path.basename(name))
+    video = next((v for x in (".mp4", ".webm") if os.path.isfile(v := os.path.join(root, base + x))), None)
+    if ext != ".jpg" or not video or not ffmpeg or os.path.exists(os.path.join(root, base + ".jpg")):
+        return
+    fd, new = tempfile.mkstemp(suffix=".jpg", dir=root)              # two tiles may ask at once
+    os.close(fd)
+    subprocess.run([ffmpeg, "-loglevel", "error", "-y", "-t", "4", "-i", video, "-vf", "thumbnail=96,scale='min(720,iw)':-2", "-frames:v", "1", "-q:v", "4", new],
+                   capture_output=True, stdin=subprocess.DEVNULL, timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if os.path.getsize(new):
+        os.replace(new, os.path.join(root, base + ".jpg"))
+    else:
+        os.remove(new)
 
 
 def media_path(ws: str, name: str) -> tuple[str, str]:

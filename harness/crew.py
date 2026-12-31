@@ -329,10 +329,43 @@ def _seated(shots: list[dict], things: list[dict]) -> list[dict]:
     return shots
 
 
-def apart(b: dict, seen: list[dict], things: bool = False) -> list[str]:
+def chairs(b: dict) -> list[dict]:
+    """Every chair with its back and whoever sits on it, in all shots, put together: the middle of the seat, the back behind them. A back has no right side for
+    somebody who turns round, so there the chair is a stool. Pushed apart one by one, a man ended up sitting on air beside his chair (12-30)."""
+    found = [{"seat": p, "back": next((q for q in b["set"] if re.search(r"\bback$", q["thing"], re.I) and abs(p["y"] + p["h"] - q["y"]) < .06 and math.hypot(p["x"] - q["x"], p["z"] - q["z"]) < .7), None), "sit": []}
+              for p in b["set"] if re.search(r"chair$|\bstool$", p["thing"], re.I) and not p.get("turn") and not p.get("only") and .3 <= p["y"] + p["h"] <= .6 and max(p["w"], p["d"]) <= .9]
+    for n, s in enumerate(b["shots"], 1):
+        floor = re.search(r"\b(?:floor|ground|carpet|rug)\b", f"{s.get('start')} {s.get('action')}", re.I)      # "sits on the floor beside the chair" was the joke of a shot
+        for m in s["marks"] if not s.get("own") and not floor else ():         # and a plan set by hand stays as it is
+            free = [c for c in found if all(k != n for k, _ in c["sit"])]
+            c = min(free, key=lambda c: math.hypot(c["seat"]["x"] - m["x"], c["seat"]["z"] - m.get("z", 0)), default=None) if m["pose"] == "sit" else None
+            if c and math.hypot(c["seat"]["x"] - m["x"], c["seat"]["z"] - m.get("z", 0)) < .75:
+                c["sit"].append((n, m))
+    for c in found:
+        p, q, faces = c["seat"], c["back"], []
+        for _, m in c["sit"]:
+            to = m.get("to") or {}
+            stays = to.get("pose", "sit") == "sit" and math.hypot(to.get("x", m["x"]) - m["x"], to.get("z", m.get("z", 0)) - m.get("z", 0)) < .75
+            for at in (m, to) if stays else (m,):
+                if at is m or "x" in at or "z" in at:
+                    at["x"], at["z"] = p["x"], p["z"]
+                faces += [math.radians(at["face"])] if at.get("face") is not None else []
+        if q and faces and any(math.cos(f - faces[0]) < -.2 for f in faces):
+            b["set"] = [x for x in b["set"] if x is not q]
+            c["back"] = None
+        elif q and faces:
+            dx, dz, wide, deep = math.sin(faces[0]), math.cos(faces[0]), max(q["w"], q["d"]), min(q["w"], q["d"])
+            side = abs(dx) > abs(dz)
+            q["w"], q["d"] = (deep, wide) if side else (wide, deep)
+            q["x"] = round(p["x"] - (math.copysign(p["w"] / 2 - deep / 2, dx) if side else 0), 3)
+            q["z"] = round(p["z"] - (0 if side else math.copysign(p["d"] / 2 - deep / 2, dz)), 3)
+    return [c for c in found if c["sit"]]
+
+
+def apart(b: dict, seen: list[dict], things: bool = False, seats: list[dict] | None = None) -> list[str]:
     """Moves whoever is inside something out of it by the shortest way the 3D set measured, and says what is still inside what. A chair's back that somebody
     faces was put on the wrong side: it changes sides. Grandpa's legs were 34 cm deep in an armchair in six shots, and the films grew a second man there (12-28).
-    `things`: the furniture gives way, with what stands on it, for somebody caught between two pieces."""
+    `seats` (from chairs()): a chair goes where its sitter goes. `things`: the furniture gives way, with what stands on it, for somebody caught between two pieces."""
     left, moved = [], set()
     for n, (s, x) in enumerate(zip(b["shots"], seen, strict=True), 1):
         for c in x.get("clips") or []:
@@ -342,6 +375,13 @@ def apart(b: dict, seen: list[dict], things: bool = False) -> list[str]:
             left.append(f"shot {n}: {c['who']} is {round(100 * c['deep'])} cm inside the {c['thing']}")
             thing, (dx, dz) = b["set"][c["block"]], c["push"]
             if (n, c["who"]) in moved or c["block"] in moved:
+                continue
+            if own := next((k for k in seats or () if any(m is x for _, x in k["sit"])), None):       # the chair goes with whoever sits on it, in every shot
+                if thing is not own["seat"] and thing is not own["back"] and id(own["seat"]) not in moved:
+                    moved.add(id(own["seat"]))
+                    for p in (own["seat"], own["back"] or {}, *(x for _, m in own["sit"] for x in (m, m.get("to") or {}))):
+                        if "x" in p:
+                            p["x"], p["z"] = round(p["x"] + dx, 3), round(p["z"] + dz, 3)
                 continue
             if m and m["pose"] == "sit" and re.search(r"\bback$", thing["thing"], re.I) and not thing.get("turn"):
                 turn = math.radians(m.get("face") or 0)

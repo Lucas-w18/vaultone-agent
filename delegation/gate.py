@@ -56,6 +56,7 @@ DEFAULT_EXEC = frozenset({"bash", "shell", "powershell", "exec", "run_command"})
 DEFAULT_CONTENT_READERS = {"grep": "read_file"}
 PATH_KEYS = ("path", "file_path", "filepath", "target", "dest", "destination",
              "src", "source", "dir", "directory", "cwd", "output", "to", "from")
+_LISTED, _QUOTED_GIT = re.compile(r"""['"]\s*,\s*\[?\s*['"]"""), re.compile(r"""(['"])(git [^'"]*)\1""")
 COMMAND_KEYS = ("command", "cmd", "script")
 TEXT_KEYS = ("url", "name", "skill", "query")
 # Harness tools whose `to` names an agent, not a file: rules match the name itself (`send: coder`).
@@ -70,7 +71,8 @@ _GLOB_CHARS = "*?["
 _MOVES = re.compile(r"\b(?:cd|chdir|pushd|popd|set-location|sl|push-location|pop-location)\b|\s(?-i:-C)\s", re.I)
 _MOVE = re.compile(r"(?:\b(?:cd|chdir|pushd|set-location|sl|push-location)|\s(?-i:-C))[ \t]+(?!-)(\"[^\"\n]+\"|'[^'\n]+'|[^\s;&|<>()]+)", re.I)
 _CONTEXT = re.compile(r"((?:^|[;&|\n])[ \t]*(?:[ef]?grep|rg|diff)\b[^;&|\n()`$]*?)[ \t]-C[ \t]*\d+(?=[ \t\n;&|]|$)")      # `grep -C2`: lines around a hit, no change of folder (12-28)
-_UPWARD = re.compile(r"\.\.|~|\bparents?\b|pardir|dirname|\bcwd\b|-C\S|--(?:directory|chdir|git-dir|work-tree|prefix)|\bOLDPWD\b|\bln\b|link|\bcd(?=\s*(?:$|[;&|\n)-]))|\\\n")
+# `git -C/x` leaves the folder; the `-C` in the case number SAN-CTRL-9 does not (12-31)
+_UPWARD = re.compile(r"\.\.|~|\bparents?\b|pardir|dirname|\bcwd\b|(?<!\w)-C\S|--(?:directory|chdir|git-dir|work-tree|prefix)|\bOLDPWD\b|\bln\b|link|\bcd(?=\s*(?:$|[;&|\n)-]))|\\\n")
 _REMOVES = re.compile(r"\b(?:rm|rmdir|rmtree|remove-item|move-item|shred)\b([^;&|\n]*)", re.I)
 _REMOVERS = frozenset({"rm", "mv", "rmdir", "shred"})
 _CHANGES = re.compile(r"\b(?:rm|mv|rmdir|shred|unlink|truncate|tee|(?:sed|perl)\s+-\S*i)\b")       # after `find -exec` or `xargs`
@@ -78,6 +80,8 @@ _WRAPPERS = frozenset({"sudo", "doas", "env", "nice", "nohup", "time", "command"
 _ASSIGNED = re.compile(r"\w+=")
 _INTO = re.compile(r"(?:^|\s)(?:-\w*t|--target-directory)\b")
 _NAME_PATTERN = re.compile(r"[*?]+[\w.-]{3,}[*?\w.-]*|[\w.-]{3,}[*?][*?\w.-]*")
+# `name.split('/')` cuts a text and `'/'.join(parts)` puts one together: next to a `glob` the lone `/` was taken for a search of the whole disk (12-31)
+_CUTS = re.compile(r"""\.(?:r?split|r?partition|[lr]?strip|count|startswith|endswith)\(\s*(['"])/\1|(['"])/\2(?=\.join\()""")
 _WALKS = re.compile(r"\b(?:find|fd|fdfind|locate|walk|scandir|listdir|iterdir|r?i?glob|tree|xargs|rsync)\b|\s-\w*[rR]")
 _UNKNOWN = re.compile(r"\$[A-Za-z_{(]|`|%\w+%")
 WILDCARD_SCAN = 20_000          # files looked at before a wildcard is refused unseen
@@ -167,6 +171,7 @@ class Gate:
     private: tuple[str, ...] = ()
     # Those of `protected` whose names are everyday words (`memory`, `sessions`): only a command that could reach them is refused.
     everyday: tuple[str, ...] = ()
+    everywhere: bool = False            # the owner gave this one chat full access: it may write outside the workspace. Every other Never holds
     readonly_tools: frozenset = DEFAULT_READONLY
     exec_tools: frozenset = DEFAULT_EXEC
     content_readers: dict = field(default_factory=lambda: dict(DEFAULT_CONTENT_READERS))
@@ -288,7 +293,7 @@ class Gate:
                 hit = self._is_protected(s.abs_path)
                 if hit:
                     return f"built-in Never: {tool} would modify protected path {hit}"
-                if s.absolute:
+                if s.absolute and not self.everywhere:
                     return f"built-in Never: {tool} {OUTSIDE} ({s.abs_path})"
         if tool in self.exec_tools:
             for k in COMMAND_KEYS:
@@ -305,7 +310,7 @@ class Gate:
         token that resolves into one is Never. Obfuscated commands can evade
         it — which is why exec tools should stay Ask (see DELEGATION_SPEC.md).
         `looks`: the command can only read. Instruction files are then open to it, as to read_file; the protected folders are not."""
-        cmd = _CONTEXT.sub(r"\1", cmd)
+        cmd = _CUTS.sub("", _CONTEXT.sub(r"\1", cmd))
         low = cmd.casefold().replace("\\", "/")
         for name in () if looks else PROTECTED_NAMES:
             if name in low:
@@ -454,12 +459,19 @@ class Gate:
         moves = _MOVE.findall(cmd)
         if len(moves) != len(_MOVES.findall(cmd)) or len(_MOVES.findall(re.sub(r"[\"'\\]", "", cmd))) > len(moves):      # `c\d`, `c''d`
             return True
+        # `git -C repo status` steps down from the workspace, and nothing protected lies below it: refused all the same, beside a `*.json` (12-31)
+        down = not P.is_within(prot, self.workspace) and "cdpath" not in cmd.casefold() and not any(os.path.isabs(_shell_path(m.strip("\"'"))) for m in moves)
         bases = [self.workspace]
         for m in moves:
             to = _shell_path(m.strip("\"'"))
-            if not os.path.isabs(to) or _UNKNOWN.search(to) or any(c in m for c in _GLOB_CHARS + "\\{"):
+            if _UNKNOWN.search(to) or any(c in m for c in _GLOB_CHARS + "\\{"):
                 return True
-            bases.append(P.resolve(to, self.workspace))
+            if os.path.isabs(to):
+                bases.append(P.resolve(to, self.workspace))
+            elif not down or ":" in to or len(bases) > 32:
+                return True
+            else:
+                bases += [P.resolve(to, b) for b in bases]
         walks = _WALKS.search(cmd)                                # `find / -name memory`: from any folder further up
         for r in bases + [P.resolve(_shell_path(t), b) for t in set(tokens) if "\0" not in t for b in bases]:
             if P.is_within(r, prot) or P.key(r) == P.key(above) or walks and P.is_within(prot, r):
@@ -583,8 +595,9 @@ class Gate:
                 for s in self._files_named(tok):
                     if hit := next((r for r in unread if self._glob_matches(r.glob, s, never=True)), None):
                         return hit
-            for words in (w for pipeline in shelltext.commands(cmd) for w in pipeline):
-                plain = shelltext.plain_git(words)
+            started = [m[2].split() for m in _QUOTED_GIT.finditer(_LISTED.sub(" ", cmd))]        # run(['git', 'push']) in a script on the command line
+            for words in [*(w for pipeline in shelltext.commands(cmd) for w in pipeline), *started]:
+                plain = shelltext.plain_git(words) or (" ".join(words) if words in started else "")
                 for r in rules if plain else ():
                     if r.decision != "do" and fnmatch.fnmatchcase("bash", r.tool) and P.text_glob_to_regex(r.glob).match(plain) \
                             and (best is None or SEVERITY[r.decision] > SEVERITY[best.decision]):

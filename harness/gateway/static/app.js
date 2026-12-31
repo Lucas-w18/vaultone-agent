@@ -6,7 +6,7 @@ const CSRF = document.querySelector('meta[name="csrf"]').content;
 const APP_VERSION = (document.querySelector('meta[name="app-version"]') || {}).content || "";
 const $ = (id) => document.getElementById(id);
 const logEl = $("log");
-let sid = null, sidModel = "", es = null, models = [], busy = false, streamEl = null, typingEl = null;
+let goalRound = 0, sid = null, sidModel = "", es = null, models = [], busy = false, streamEl = null, typingEl = null;
 let conversation = null;
 const asks = new Map();   // approval id -> {el, timer, left}
 
@@ -37,6 +37,11 @@ function el(tag, cls, text) {
   if (text !== undefined) e.textContent = text;
   return e;
 }
+function icon(name) {                          // a line drawing from app.html
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), u = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  u.setAttribute("href", "#i-" + name); s.appendChild(u); s.setAttribute("class", "i"); s.setAttribute("aria-hidden", "true");
+  return s;
+}
 function nearBottom() { return logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 120; }
 function add(node) {
   const stick = nearBottom();
@@ -44,6 +49,32 @@ function add(node) {
   if (stick) logEl.scrollTop = logEl.scrollHeight;
   return node;
 }
+function said(text, images) {                  // a message of yours: a tap on it offers the way back to before it
+  const m = el("div", "msg user", text + (images ? `  \u{1F4F7}×${images}` : ""));
+  m.said = text; m.tabIndex = 0;
+  m.setAttribute("aria-label", "You said: " + text + ". Tap to go back to here");
+  return add(m);
+}
+function offerBack(m) {
+  const open = logEl.querySelector(".back-to"), again = open && open.previousSibling === m;
+  open?.remove();
+  if (again || busy) return;
+  const bar = el("div", "back-to"), files = document.body.classList.contains("agent");
+  const go = (withFiles) => async () => {
+    const same = [...logEl.querySelectorAll(".msg.user")].filter((x) => x.said === m.said), here = sid;
+    await api("POST", `/api/sessions/${here}/rewind`, { text: m.said, nth: same.length - same.indexOf(m), files: withFiles });
+    if (sid !== here) return;
+    if (!$("text").value) { $("text").value = m.said; $("text").dispatchEvent(new Event("input")); }
+    toast(withFiles ? "Back to here, files too" : "Back to here");
+  };
+  bar.append(el("span", null, files ? "Go back to before this. Files means the whole folder, also what others changed in it since." : "Go back to before this."),
+    btn(files ? "Chat only" : "Go back", "small-btn", go(false)));
+  if (files) bar.append(btn("Chat and files", "small-btn", go(true)));
+  m.after(bar);
+  bar.scrollIntoView({ block: "nearest" });
+}
+logEl.addEventListener("click", (e) => { const m = e.target.closest(".msg.user"); if (m && !String(getSelection())) offerBack(m); });
+logEl.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.matches(".msg.user")) offerBack(e.target); });
 function info(text) { add(el("div", "info", text)); }
 function notice(text) { add(el("div", "notice", text)); }
 function stats(u) {
@@ -61,17 +92,39 @@ function stats(u) {
 
 function setBusy(b) {
   busy = b;
-  $("send").disabled = b;
-  if (b && !typingEl) { typingEl = el("div", "typing", "…"); logEl.appendChild(typingEl); }
+  if (!b) goalRound = 0;
+  $("send").disabled = b && !goalRound;
+  if (b && !typingEl) { typingEl = el("div", "typing"); typingEl.append(el("i"), el("i"), el("i")); logEl.appendChild(typingEl); }
   if (!b && typingEl) { typingEl.remove(); typingEl = null; }
+  if (!b) foldSteps();
+  drawHead();
 }
+function clearLog() { logEl.textContent = ""; for (const a of asks.values()) clearInterval(a.timer); asks.clear(); streamEl = typingEl = stepsEl = null; }
+
+// what it did on the way to an answer is one line; tap it to see every step
+let stepsEl = null;
+function step(node, bad) {
+  if (!stepsEl) { stepsEl = el("details", "steps"); stepsEl.appendChild(el("summary")); stepsEl.dataset.n = stepsEl.dataset.bad = 0; add(stepsEl); }
+  if (bad !== undefined) { stepsEl.dataset.n++; if (bad) stepsEl.dataset.bad++; }
+  stepsEl.appendChild(node);
+  const n = Number(stepsEl.dataset.n), no = Number(stepsEl.dataset.bad);
+  stepsEl.firstChild.textContent = !n ? "Getting started" : `${n} step${n === 1 ? "" : "s"}` + (no ? ` · ${no} didn't go through` : "");
+  if (nearBottom()) logEl.scrollTop = logEl.scrollHeight;
+}
+function foldSteps() { stepsEl = null; }
 
 function setMode(mode) {
   document.body.classList.toggle("agent", mode === "agent");
   for (const b of document.querySelectorAll(".modes button")) b.classList.toggle("on", b.dataset.mode === mode);
   $("mode-note").textContent = mode === "agent"
-    ? "Agent: can use tools. If it needs your OK, Approve/Deny buttons appear here."
-    : "Chat: talk only. Nothing on your PC can run.";
+    ? "It can use tools. When it needs your OK, it asks in the chat."
+    : "Talk only. Nothing on your PC can run.";
+}
+
+function setBypass(on) {
+  $("bypass").setAttribute("aria-pressed", String(!!on));
+  $("bypass").textContent = on ? "Bypass permissions: on" : "Bypass permissions: off";
+  drawHead();
 }
 
 function toolLine(d) {
@@ -80,7 +133,7 @@ function toolLine(d) {
   const dec = el("b", "d-" + d.decision, d.decision + " ");
   line.appendChild(dec);
   line.appendChild(document.createTextNode(c.name + " " + JSON.stringify(c.arguments).slice(0, 200)));
-  add(line);
+  step(line, d.decision !== "do" && d.decision !== "ask-approved");
   showMedia(d.content);
 }
 
@@ -97,24 +150,41 @@ function showMedia(text) {
   }
 }
 
+// what it wants, as a sentence, and the one thing that matters about it; everything it sent along is one tap away
+const WANTS = { bash: ["run a command", "command"], write_file: ["write a file", "path"], edit_file: ["change a file", "path"], read_file: ["read a file", "path"],
+                web_fetch: ["open a web page", "url"], browse: ["open a web page", "url"], web_search: ["search the web", "query"], send: ["send a message", "text"] };
 function askCard(a) {
   if (asks.has(a.id)) return;
-  const card = el("div", "ask");
-  card.appendChild(el("h3", null, "Approve this action?"));
-  card.appendChild(el("pre", null, a.tool + "\n" + JSON.stringify(a.arguments, null, 2)));
+  const card = el("div", "ask"), args = a.arguments || {}, [wish, key] = WANTS[a.tool] || [`use ${a.tool}`, ""];
+  const main = key && args[key] !== undefined, more = Object.keys(args).length - (main ? 1 : 0);
+  card.appendChild(el("h3", null, `${person(who || "").name} wants to ${wish}`));
+  if (main) card.appendChild(el("pre", null, String(args[key])));
+  if (more) {
+    const all = el("details");
+    all.open = !main;
+    all.append(el("summary", null, main ? "Show everything it sent" : "What it sent"), el("pre", null, a.tool + "\n" + JSON.stringify(args, null, 2)));
+    card.appendChild(all);
+  }
   card.appendChild(el("div", "why", a.reason || ""));
   const timer = el("div", "timer");
   card.appendChild(timer);
   const btns = el("div", "btns");
-  const yes = el("button", "approve", "Approve"), no = el("button", "deny", "Deny");
+  const yes = el("button", "approve", "Allow"), no = el("button", "deny", "Don't");
   const words = el("input", "instead");
   words.placeholder = "Or say what you want instead";
   words.setAttribute("aria-label", "Say what you want instead");
   words.maxLength = 600;
-  words.oninput = () => { no.textContent = words.value.trim() ? "No, do this" : "Deny"; yes.disabled = !!words.value.trim(); };
+  words.oninput = () => { no.textContent = words.value.trim() ? "No, do this" : "Don't"; yes.disabled = !!words.value.trim(); };
   words.onkeydown = (e) => { if (e.key === "Enter" && words.value.trim()) answer(false); };
   btns.append(yes, no);
   card.append(words, btns);
+  let always = null;
+  if (a.always) {
+    const l = el("label", "always");
+    always = el("input"); always.type = "checkbox";
+    l.append(always, el("span", null, "From now on without asking: " + a.always));
+    btns.before(l);
+  }
   const st = { el: card, left: a.expires_in, timer: null };
   const tick = () => {
     timer.textContent = st.left > 0 ? `expires in ${Math.floor(st.left / 60)}:${String(st.left % 60).padStart(2, "0")} (then denied)` : "expired: denied";
@@ -124,13 +194,13 @@ function askCard(a) {
   st.timer = setInterval(tick, 1000);
   const answer = async (ok) => {
     yes.disabled = no.disabled = true;
-    try { await api("POST", "/api/approvals/" + a.id, { approve: ok, words: ok ? "" : words.value.trim() }); }
+    try { await api("POST", "/api/approvals/" + a.id, { approve: ok, words: ok ? "" : words.value.trim(), always: ok && !!always?.checked }); }
     catch (e) { notice(e.message); yes.disabled = no.disabled = false; }
   };
   yes.onclick = () => answer(true);
   no.onclick = () => answer(false);
   asks.set(a.id, st);
-  add(card);
+  add(card); drawHead();
 }
 
 function resolveAsk(d) {
@@ -138,34 +208,47 @@ function resolveAsk(d) {
   if (!st) return;
   clearInterval(st.timer);
   st.el.classList.add("done");
-  st.el.querySelector(".timer").textContent = d.how === "approved" ? "approved" : d.how === "expired" ? "expired: denied" : d.words ? "you said: " + d.words : "denied";
+  st.el.querySelector(".timer").textContent = d.how === "approved" ? "You allowed it" : d.how === "expired" ? "No answer in time, so it was not done" : d.words ? "You said: " + d.words : "You said no";
+  drawHead();
 }
 
 function onEvent(e) {
   const d = e.data || {};
   switch (e.kind) {
-    case "user": add(el("div", "msg user", d.text + (d.images ? `  📷×${d.images}` : ""))); setBusy(true); break;
-    case "thinking": setBusy(true); break;
+    case "user": said(d.text, d.images); setBusy(true); break;
+    case "goal": goalRound = d.round; setBusy(true); break;
+    case "thinking": setBusy(true); drawHead("Thinking"); break;
     case "delta":
-      if (!streamEl) streamEl = add(el("div", "msg assistant", ""));
+      if (!streamEl) { streamEl = add(el("div", "msg assistant", "")); drawHead("Writing"); }
       streamEl.textContent += d.text;
       if (nearBottom()) logEl.scrollTop = logEl.scrollHeight;
       break;
-    case "assistant":
-      if (streamEl) {
-        streamEl.textContent = d.text;
-        streamEl.classList.toggle("dim", !!(d.calls && d.calls.length));
-        streamEl = null;
+    case "assistant": {
+      const calls = d.calls && d.calls.length;
+      if (streamEl && (calls || !d.text)) { streamEl.remove(); streamEl = null; }
+      if (calls) {
+        if (d.text) step(el("p", "aside", d.text));
+        const name = d.calls[d.calls.length - 1].name;
+        drawHead(doing[name] || "Using " + name);
+      } else {
+        foldSteps();
+        if (streamEl) { streamEl.textContent = d.text; streamEl = null; }
+        else if (d.text) add(el("div", "msg assistant", d.text));
+        stats(d.usage);
       }
-      else if (d.text) add(el("div", "msg assistant" + (d.calls && d.calls.length ? " dim" : ""), d.text));
-      stats(d.usage);
       break;
+    }
     case "tool": toolLine(d); break;
     case "notice": notice(d.text); break;
     case "ask": askCard(d); break;
     case "ask_resolved": resolveAsk(d); break;
+    case "rewound": openSession(sid).catch((e) => notice(e.message)); break;
+    case "bypass": setBypass(d.on); break;
     case "mode": setMode(d.mode); info("mode → " + d.mode); break;
-    case "model": $("model").value = sidModel = d.model; info("model → " + d.model); break;
+    case "model": sidModel = d.model; info("model → " + d.model);
+      $("model").value = d.model;
+      if ((d.model.startsWith("@") ? d.model : "") !== who) { closeProfile(); enterTalk(d.model.startsWith("@") ? d.model : ""); }
+      break;
     case "info": info(d.text); break;
     case "error": notice("error: " + d.error); break;
     case "done":
@@ -179,53 +262,58 @@ function onEvent(e) {
 
 function subscribe(after) {
   if (es) es.close();
-  es = new EventSource(`/api/sessions/${sid}/events?after=${after}`);
+  const mine = sid;
+  es = new EventSource(`/api/sessions/${mine}/events?after=${after}`);
   es.onmessage = (m) => { try { onEvent(JSON.parse(m.data)); } catch (err) {} };
+  // a restarted app counts its events from 0 and has forgotten a message that stood in line: the page waited for it for ever (12-30)
+  let lost = false;
+  es.onerror = () => { lost = true; };
+  es.onopen = async () => {
+    if (!lost || sid !== mine) return;
+    const waited = busy, said = [...logEl.querySelectorAll(".msg.user")].pop()?.textContent || "";
+    if (!await openSession(mine).catch(() => false)) return;
+    if (waited && !busy && [...logEl.querySelectorAll(".msg.user")].pop()?.textContent !== said) {
+      if (!$("text").value) $("text").value = said;
+      notice("The app restarted before this was answered. Your message is back in the box: send it again.");
+    }
+  };
 }
 
 async function openSession(id) {
-  const s = await api("GET", "/api/sessions/" + id);
+  const at = ++visit, s = await api("GET", "/api/sessions/" + id);
+  if (at !== visit) return false;                // another chat was opened meanwhile: this answer would take its place
   conversation?.stop();
-  sid = s.id; store("sid", sid);
-  logEl.textContent = ""; asks.clear(); streamEl = null; typingEl = null;
-  for (const t of s.transcript) {
-    if (t.role === "tool") { add(el("div", "line", t.text)); showMedia(t.text); }
-    else add(el("div", "msg " + t.role, t.text));
-  }
+  sid = s.id;
+  clearLog();
+  enterTalk(s.model.startsWith("@") ? s.model : "");
+  s.transcript.forEach((t, i) => {
+    if (t.role === "tool") { step(el("div", "line", t.text), false); showMedia(t.text); }
+    else if (t.role === "assistant" && (s.transcript[i + 1] || {}).role === "tool") step(el("p", "aside", t.text));
+    else { foldSteps(); if (t.role === "user") said(t.text); else add(el("div", "msg " + t.role, t.text)); }
+  });
   for (const p of s.pending) askCard(p);
-  setMode(s.mode); $("model").value = sidModel = s.model; setBusy(s.busy);
-  $("session").value = sid;
+  sidModel = s.model;
+  $("model").value = s.model;
+  goalRound = s.goal_round || 0;
+  setMode(s.mode); setBypass(s.bypass); setBusy(s.busy);
   logEl.scrollTop = logEl.scrollHeight;
   subscribe(s.next_event);
-}
-
-async function newSession() {
-  const mode = document.querySelector(".modes button.on")?.dataset.mode || "chat";
-  const s = await api("POST", "/api/sessions", { model: $("model").value, mode });
-  await refreshSessions();
-  await openSession(s.id);
+  return true;
 }
 
 async function refreshSessions() {
   const st = await api("GET", "/api/state");
-  models = st.models;
+  models = st.models; chatRows = st.sessions;
   const msel = $("model"), keep = msel.value;
   msel.textContent = "";
-  const groups = { agent: el("optgroup"), model: el("optgroup") };
-  groups.agent.label = "Your agents"; groups.model.label = "Models";
+  const groups = { model: el("optgroup"), agent: el("optgroup") };
+  groups.model.label = "Models"; groups.agent.label = "Hand this chat to an agent";
   for (const m of models) {
-    const g = m.provider === "agent" ? groups.agent : groups.model;
-    g.appendChild(el("option", null, m.provider === "agent" ? m.name : brainLabel(m.name))).value = m.name;
+    const agent = m.provider === "agent";
+    groups[agent ? "agent" : "model"].appendChild(el("option", null, agent ? (m.about ? `${m.name}: ${m.about}` : m.name) : brainLabel(m.name) + (m.default ? ", the usual one" : ""))).value = m.name;
   }
-  for (const g of [groups.agent, groups.model]) if (g.children.length) msel.appendChild(g);
+  for (const g of [groups.model, groups.agent]) if (g.children.length) msel.appendChild(g);
   msel.value = keep || (models.find((m) => m.default) || models[0] || {}).name;
-  const ssel = $("session");
-  ssel.textContent = "";
-  for (const s of st.sessions) {
-    const label = `${s.id.slice(4, 8)} ${s.id.slice(9, 13)} · ${s.mode} · ${s.first || "(empty)"}`;
-    ssel.appendChild(el("option", null, label.slice(0, 70))).value = s.id;
-  }
-  if (sid) ssel.value = sid;
   return st;
 }
 
@@ -239,10 +327,11 @@ async function shrink(file, side = 1280) {
   c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
   return c.toDataURL("image/jpeg", 0.85).split(",")[1];
 }
-function showPhotos() { $("photo-count").textContent = photos.length ? `📷 ${photos.length}` : "📷"; }
+function showPhotos() { $("photo-count").textContent = photos.length || ""; $("text").dispatchEvent(new Event("input")); }
 async function pickPhotos(ev) {
   try {
-    for (const f of [...ev.target.files].slice(0, 4 - photos.length)) photos.push(await shrink(f));
+    const mine = photos;                       // they go to the chat they were picked in
+    for (const f of [...ev.target.files].slice(0, 4 - mine.length)) mine.push(await shrink(f));
   } catch (e) { notice("could not read that photo: " + e.message); }
   ev.target.value = "";
   showPhotos();
@@ -274,7 +363,7 @@ async function speak() {
   $("voice").disabled = true;
   let mic;
   try { mic = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { $("voice").disabled = false; notice("no microphone: " + e.message); return; }
-  const parts = [], since = Date.now();
+  const parts = [], since = Date.now(), to = who;
   talk = new MediaRecorder(mic);
   const tick = setInterval(() => {
     const s = Math.floor((Date.now() - since) / 1000);
@@ -287,10 +376,11 @@ async function speak() {
     talk = null; m.setAttribute("aria-pressed", "false"); m.textContent = "…"; m.disabled = true;
     try {
       const said = await transcribe(parts);
-      if (said) { t.value = (t.value.trim() + " " + said).trim(); t.dispatchEvent(new Event("input")); t.focus(); } else notice("I heard nothing.");
+      if (said && to !== who && to !== null) { const d = drafts[to] = drafts[to] || { text: "", photos: [] }; d.text = (d.text.trim() + " " + said).trim(); }
+      else if (said) { t.value = (t.value.trim() + " " + said).trim(); t.dispatchEvent(new Event("input")); t.focus(); } else notice("I heard nothing.");
     } catch (e) { notice(e.message); }
     $("voice").disabled = false;
-    m.disabled = false; m.textContent = "🎤";
+    m.disabled = false; m.replaceChildren(icon("mic"));
   };
   m.setAttribute("aria-pressed", "true"); m.textContent = "■ 0:00";
   talk.start();
@@ -299,48 +389,52 @@ async function speak() {
 async function send(ev) {
   ev.preventDefault();
   const t = $("text"), text = t.value.trim();
-  if ((!text && !photos.length) || busy) return;
+  if ((!text && !photos.length) || (busy && !goalRound)) return;
   conversation?.stop();
   try {
-    await api("POST", `/api/sessions/${sid}/send`, photos.length ? { text, images: photos } : { text });
-    t.value = ""; t.style.height = "";
+    const images = photos, to = who, id = await ensureSession();
+    await api("POST", `/api/sessions/${id}/send`, images.length ? { text, images } : { text });
+    if (to !== who) { delete drafts[to]; return; }
+    t.value = ""; t.dispatchEvent(new Event("input"));
     photos = []; showPhotos();
   } catch (e) { notice(e.message); }
 }
 
 async function init() {
-  const st = await refreshSessions();
-  const last = load("sid");
-  const known = st.sessions.map((s) => s.id);
-  if (last && known.includes(last)) await openSession(last);
-  else if (known.length) await openSession(known[0]);
-  else { setMode("agent"); await newSession(); }
+  initHome();
+  await Promise.all([refreshSessions(), refreshHome()]);
+  const was = history.state && "who" in history.state ? history.state : wide.matches ? { who: "" } : null;
+  if (was) await backTo(was);
 
   $("composer").addEventListener("submit", send);
   $("photo").addEventListener("change", pickPhotos);
   $("mic").onclick = speak;
   window.speechSynthesis?.getVoices();  // Chrome populates the local list asynchronously.
+  $("bypass").onclick = async () => {
+    try { const id = await ensureSession(); setBypass((await api("POST", `/api/sessions/${id}/bypass`, { on: $("bypass").getAttribute("aria-pressed") !== "true" })).bypass); }
+    catch (e) { toast(e.message); }
+  };
   $("voice").onclick = () => {
     if (conversation) conversation.stop();
-    else if (canRecord()) startVoice();
+    else if (canRecord()) ensureSession().then(startVoice).catch((e) => notice(e.message));
   };
   document.addEventListener("visibilitychange", () => { if (document.hidden) conversation?.stop(); });
   window.addEventListener("pagehide", () => conversation?.stop());
   $("text").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(pointer: fine)").matches) send(e);
   });
-  $("text").addEventListener("input", (e) => { e.target.style.height = ""; e.target.style.height = e.target.scrollHeight + "px"; });
-  $("new").onclick = () => newSession().catch((e) => notice(e.message));
-  $("session").onchange = (e) => openSession(e.target.value).catch((err) => notice(err.message));
+  $("text").addEventListener("input", (e) => { e.target.style.height = ""; e.target.style.height = e.target.scrollHeight + "px"; $("composer").classList.toggle("has-text", !!e.target.value.trim() || photos.length > 0); });
   $("model").onchange = (e) => {
+    const to = models.find((m) => m.name === e.target.value) || {}, sealed = (name) => !!(models.find((m) => m.name === name) || {}).isolated;
     // an isolated agent keeps its own conversations: going to or from one starts a new chat
-    const sealed = (name) => !!(models.find((m) => m.name === name) || {}).isolated;
-    const go = sealed(e.target.value) || sealed(sidModel)
-      ? newSession() : api("POST", `/api/sessions/${sid}/model`, { model: e.target.value });
-    go.catch((err) => notice(err.message));
+    if (to.provider === "agent" ? !sid || to.isolated || sealed(sidModel) : sealed(sidModel) || (!sid && who)) { closeProfile(); freshTalk(to.provider === "agent" ? to.name : ""); if (to.provider !== "agent") $("model").value = to.name; return; }
+    if (!sid) return;                         // the next message starts a chat with it
+    api("POST", `/api/sessions/${sid}/model`, { model: e.target.value })
+      .then(() => to.default && api("POST", `/api/sessions/${sid}/mode`, { mode: "agent" }))      // the one that does everything can do nothing in Chat
+      .catch((err) => { e.target.value = sidModel; toast(err.message); });      // refused while an answer runs: the menu went on showing the new name
   };
   for (const b of document.querySelectorAll(".modes button")) {
-    b.onclick = () => api("POST", `/api/sessions/${sid}/mode`, { mode: b.dataset.mode }).catch((err) => notice(err.message));
+    b.onclick = () => sid ? api("POST", `/api/sessions/${sid}/mode`, { mode: b.dataset.mode }).catch((err) => toast(err.message)) : setMode(b.dataset.mode);
   }
 }
 
@@ -369,6 +463,22 @@ function untilText(ts) {
   if (s < 3600) return `in ${Math.round(s / 60)} min`;
   return `in ${(s / 3600).toFixed(1)} h`;
 }
+const eventKinds = ["folder", "page", "after"];
+
+function scheduleText(a) {
+  const parts = [a.at ? "at " + a.at : everyText(a)];
+  for (const entry of a.on || []) {
+    if (entry.folder) {
+      const path = entry.folder.split(/[\\/]/).filter(Boolean);
+      if (/[*?\[]/.test(path.at(-1))) path.pop();
+      parts.push("when a file lands in " + (path.at(-1) || entry.folder));
+    }
+    if (entry.page) parts.push("when " + entry.page + " changes");
+    if (entry.after) parts.push("after " + entry.after);
+  }
+  return parts.filter(Boolean).join(" or ");
+}
+
 function everyText(a) {
   const raw = a.every_raw || "";
   const m = raw.match(/^(\d+)([smhd])$/);
@@ -400,13 +510,13 @@ function toast(text) {
 let currentTab = "chat";
 function showTab(name) {
   if (name !== "chat") conversation?.stop();
-  currentTab = name;
+  currentTab = name; document.body.dataset.tab = name;
   for (const s of document.querySelectorAll(".tab")) s.hidden = s.id !== "tab-" + name;
   for (const b of document.querySelectorAll("#tabs button")) b.classList.toggle("on", b.dataset.tab === name);
   store("tab", name);
   const load = { agents: loadDashboard, media: loadMedia, system: loadSystem }[name];
   if (load) load().catch((e) => toast(e.message));
-  if (name === "chat") logEl.scrollTop = logEl.scrollHeight;
+  if (name === "chat") { logEl.scrollTop = logEl.scrollHeight; refreshHome().catch(() => {}); }
 }
 
 // ── viewer: one video / image / file, full screen ────────────────────────
@@ -563,8 +673,7 @@ function thumb(agent, m, withAgent) {
     if (m.poster) { const i = el("img"); i.src = mediaUrl(agent, m.poster); i.loading = "lazy"; t.appendChild(i); }
     t.appendChild(el("span", "play", "3D"));
   } else if (m.kind === "video") {
-    if (m.poster) { const i = el("img"); i.src = mediaUrl(agent, m.poster); i.loading = "lazy"; t.appendChild(i); }
-    else { const v = el("video"); v.src = mediaUrl(agent, m.file) + "#t=0.5"; v.muted = true; v.preload = "metadata"; v.playsInline = true; t.appendChild(v); }
+    const i = el("img"); i.src = mediaUrl(agent, m.poster); i.loading = "lazy"; t.appendChild(i);
     t.appendChild(el("span", "play", "▶"));
   } else {
     const i = el("img"); i.src = mediaUrl(agent, m.file); i.loading = "lazy"; t.appendChild(i);
@@ -572,30 +681,17 @@ function thumb(agent, m, withAgent) {
   const cap = (m.meta && (m.meta.title || (m.meta.lines && m.meta.lines[0]) || m.meta.prompt)) || m.file;
   if (m.versions && m.versions.length > 1) t.appendChild(el("span", "count", `${m.versions.length} hooks`));
   t.appendChild(el("span", "cap", (withAgent && agent !== "_" ? "@" + agent + " · " : "") + cap));
+  for (const i of t.querySelectorAll("img")) i.onerror = () => i.remove();      // a file that is gone: its name, not a question mark
   t.onclick = () => openMedia(agent, m);
   return t;
 }
 
-// ── Agents tab: dashboard → one agent's page ─────────────────────────────
+// ── Today tab: what waits for you, and one agent's page behind its name ─────────────────────────────
 let agentData = { agents: [], models: [] }, editing = null, openAgent = null;
 
 async function loadDashboard() {
-  if (openAgent) return showAgent(openAgent);
-  const [d, a] = await Promise.all([api("GET", "/api/dashboard"), api("GET", "/api/agents")]);
-  agentData = a;
-  const list = $("dash-list");
-  list.textContent = "";
-  $("agent-page").hidden = true; $("agents-dash").hidden = false; $("agent-back").hidden = true;
-  $("agents-title").textContent = "Agents";
-  if (!d.agents.length) list.appendChild(el("p", "muted", "No agents yet. Make one: describe it in a few sentences and tap ✨."));
-  for (const ag of d.agents) list.appendChild(agentCard(ag, d.scheduler));
-  loadDigest().catch(() => {});
-  loadMessages().catch(() => {});
-  loadBoard().catch(() => {});
-  clearTimeout(dashTimer);
-  if (d.agents.some((a) => a.running))
-    dashTimer = setTimeout(() => { if (currentTab === "agents" && !openAgent) loadDashboard().catch(() => {}); }, 10000);
-  $("agent-warn").textContent = d.warnings.length ? "Skipped: " + d.warnings.join("; ") : "";
+  await Promise.all([loadDigest(), loadMessages(),
+    loadBoard()]);
 }
 
 // a text box with Send, for a new message to an agent or an answer to one
@@ -637,22 +733,23 @@ async function loadMessages() {
   if (box.contains(document.activeElement) && document.activeElement.value) return;      // don't wipe a half-written answer
   box.textContent = "";
   const again = () => loadMessages().catch(() => {});
-  for (const m of messages) {
-    const c = el("div", "card post"), path = `/api/messages/${encodeURIComponent(m.id)}`;
-    const agent = agentData.agents.some((a) => a.name === m.from);
-    c.appendChild(el("div", "muted small", `${m.question ? "Question" : "Message"} from ${agent ? "@" : ""}${m.from} · ${when(m.ts)}`));
-    if (m.quote) c.appendChild(el("p", "muted small", "You wrote: " + m.quote));
-    c.appendChild(el("p", "post-text", m.text));
-    const act = (body) => async () => { try { toast((await api("POST", path, body)).text); } finally { again(); } };
-    if (m.options) {
-      const row = el("div", "options");
-      m.options.forEach((o, i) => row.appendChild(btn(o, "primary", act({ option: i }))));
-      c.appendChild(row);
-    }
-    if (agent) c.appendChild(messageBox(path, m.options ? "Or answer in your own words" : "Reply", again));
-    c.appendChild(btn("Dismiss", "link", act({ dismiss: true })));
-    box.appendChild(c);
+  for (const m of messages) box.appendChild(messageCard(m, again));
+}
+function messageCard(m, again) {
+  const c = el("div", "card post"), path = `/api/messages/${encodeURIComponent(m.id)}`;
+  const agent = people.some((p) => p.who === "@" + m.from);
+  c.appendChild(el("div", "muted small", `${m.question ? "Question" : "Message"} from ${agent ? person("@" + m.from).name : m.from} · ${when(m.ts)}`));
+  if (m.quote) c.appendChild(el("p", "muted small", "You wrote: " + m.quote));
+  c.appendChild(el("p", "post-text", m.text));
+  const act = (body) => async () => { try { toast((await api("POST", path, body)).text); } finally { again(); } };
+  if (m.options) {
+    const row = el("div", "options");
+    m.options.forEach((o, i) => row.appendChild(btn(o, "primary", act({ option: i }))));
+    c.appendChild(row);
   }
+  if (agent) c.appendChild(messageBox(path, m.options ? "Or answer in your own words" : "Reply", again));
+  c.appendChild(btn("Dismiss", "link", act({ dismiss: true })));
+  return c;
 }
 
 // the tasks agents and you share; reopening one takes it from whoever has it
@@ -691,7 +788,7 @@ async function loadBoard() {
 }
 
 
-let dashTimer = null, liveTimer = null;
+let liveTimer = null;
 function hms(ts) { return new Date(ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }); }
 function liveLine(e) {
   const row = el("div", "live-row " + e.kind);
@@ -722,78 +819,42 @@ async function loadLive(name, box) {
   for (const e of d.events.slice(-80)) { const r = liveLine(e); if (r) list.appendChild(r); }
   box.appendChild(list);
   clearTimeout(liveTimer);
-  if (d.running) liveTimer = setTimeout(() => { if (openAgent === name && currentTab === "agents") loadLive(name, box).catch(() => {}); }, 5000);
-}
-
-function statusLine(ag) {
-  if (ag.running) return ["● " + (ag.now || "running now…"), "run"];
-  if (!ag.last) return [ag.every_raw ? "never ran yet" : "on demand", ""];
-  const r = ag.last, res = String(r.result || r.error || "").replace(/^done:\s*/, "").replace(/HEARTBEAT_OK/, "nothing to report");
-  return [`${r.ok ? "✓" : "✗"} ${whenIso(r.ts)} · ${Math.round(r.seconds)} s · ${res.slice(0, 140)}`, r.ok ? "ok" : "fail"];
-}
-
-function agentCard(ag, sched) {
-  const card = el("div", "card agent-card");
-  card.onclick = () => showAgent(ag.name).catch((e) => toast(e.message));
-  const top = el("div", "card-top");
-  if (ag.latest_media) {
-    const m = ag.latest_media, src = m.kind === "video" ? (m.poster ? mediaUrl(ag.name, m.poster) : "") : mediaUrl(ag.name, m.file);
-    if (src) { const i = el("img", "mini"); i.src = src; i.loading = "lazy"; top.appendChild(i); }
-  }
-  const head = el("div", "grow");
-  head.appendChild(el("h3", null, "@" + ag.name + (ag.isolated ? "  🔒" : "")));
-  head.appendChild(el("p", null, ag.description || ag.role.split("\n")[0].slice(0, 110)));
-  top.appendChild(head);
-  card.appendChild(top);
-  const [st, cls] = statusLine(ag);
-  card.appendChild(el("div", "status " + cls, st));
-  const badges = el("div", "badges");
-  badges.appendChild(el("span", "badge", ag.model ? brainLabel(ag.model) : "Default brain"));
-  if (ag.every_raw) badges.appendChild(el("span", "badge hot", everyText(ag) + (ag.next && !ag.running ? " · next " + untilText(ag.next) : "")));
-  if (ag.auto) badges.appendChild(el("span", "badge", "works on its own"));
-  card.appendChild(badges);
-  const btns = el("div", "btns");
-  btns.appendChild(btn("Chat", "primary", () => chatWith(ag.name)));
-  if (ag.every_raw && sched) btns.appendChild(btn(ag.running ? "Running…" : "Run now", null, (b) => runNow(ag.name, b)));
-  card.appendChild(btns);
-  return card;
+  if (d.running) liveTimer = setTimeout(() => { if (openAgent === name) loadLive(name, box).catch(() => {}); }, 5000);
 }
 
 async function runNow(name, b) {
   if (b) { b.disabled = true; b.textContent = "Starting…"; }
   const r = await api("POST", `/api/agents/${encodeURIComponent(name)}/run`);
   toast(r.running && r.running !== "@" + name ? `Queued: starts after ${r.running} finishes` : `@${name} starts within a minute`);
-  setTimeout(() => (currentTab === "agents" ? loadDashboard() : null), 5000);
+  setTimeout(() => refreshHome().catch(() => {}), 5000);
 }
 
 async function showAgent(name) {
   openAgent = name;
-  const a = await api("GET", "/api/agents/" + encodeURIComponent(name));
+  const [a, st] = await Promise.all([api("GET", "/api/agents/" + encodeURIComponent(name)), api("GET", "/api/state")]);
+  if (openAgent !== name) return;              // another name was tapped meanwhile
   const page = $("agent-page");
   page.textContent = "";
-  $("agents-dash").hidden = true; page.hidden = false; $("agent-back").hidden = false;
-  $("agents-title").textContent = "@" + a.name;
 
   const head = el("div", "card");
-  head.appendChild(el("p", null, a.description || ""));
   const badges = el("div", "badges");
   badges.appendChild(el("span", "badge", a.model ? brainLabel(a.model) : "Default brain"));
-  if (a.every_raw) badges.appendChild(el("span", "badge hot", everyText(a) + (a.next && !a.running ? " · next " + untilText(a.next) : "")));
+  const schedule = scheduleText(a);
+  if (schedule) badges.appendChild(el("span", "badge hot", schedule + (a.next && !a.running ? " · next " + untilText(a.next) : "")));
   if (a.running) badges.appendChild(el("span", "badge run", "running now"));
   if (a.isolated) badges.appendChild(el("span", "badge", "🔒 sealed: own files only"));
   if (a.auto) badges.appendChild(el("span", "badge", "works on its own"));
   head.appendChild(badges);
   const btns = el("div", "btns");
-  btns.appendChild(btn("Chat", "primary", () => chatWith(a.name)));
-  if (a.every_raw) btns.appendChild(btn(a.running ? "Running…" : "Run now", null, (b) => runNow(a.name, b)));
-  btns.appendChild(btn("Edit", null, () => openForm(agentData.agents.find((x) => x.name === a.name) || a)));
+  if (schedule) btns.appendChild(btn(a.running ? "Running…" : "Run now", "primary", (b) => runNow(a.name, b)));
+  btns.appendChild(btn("Edit", null, () => openForm(a)));
   head.appendChild(btns);
   head.appendChild(el("p", "muted small", "Folder: " + a.workspace_path));
   page.appendChild(head);
 
-  if (!a.isolated && (a.can_act || a.every_raw)) {
+  if (!a.isolated && (a.can_act || schedule)) {
     const write = section(page, "Leave a message", false);
-    write.appendChild(el("p", "muted small", a.every_raw ? "It reads this when its next run starts." : "It starts on this as soon as the model is free."));
+    write.appendChild(el("p", "muted small", schedule ? "It reads this when its next run starts." : "It starts on this as soon as the model is free."));
     write.appendChild(messageBox(`/api/agents/${encodeURIComponent(a.name)}/message`, `Message for @${a.name}`, () => {}));
   }
 
@@ -824,7 +885,7 @@ async function showAgent(name) {
   prompt.appendChild(el("h4", null, "Instructions"));
   prompt.appendChild(el("p", "pre", a.role));
   if (a.tools) { prompt.appendChild(el("h4", null, "Tools")); prompt.appendChild(el("p", "pre", a.tools.join(", "))); }
-  prompt.appendChild(btn("Edit prompt & settings", "wide", () => openForm(agentData.agents.find((x) => x.name === a.name) || a)));
+  prompt.appendChild(btn("Edit prompt & settings", "wide", () => openForm(a)));
 
   if (a.memory.length) {
     const mem = section(page, "Memory", false);
@@ -832,12 +893,11 @@ async function showAgent(name) {
   }
 
   const chats = section(page, "Conversations", false);
-  const st = await api("GET", "/api/state");
   const mine = st.sessions.filter((s) => s.model === "@" + a.name);
   if (!mine.length) chats.appendChild(el("p", "muted", "None yet."));
   for (const s of mine.slice(0, 30)) {
     const row = el("button", "row-btn", `${when(s.updated)} · ${s.first || "(scheduled run)"}`);
-    row.onclick = () => { showTab("chat"); openSession(s.id).catch((e) => notice(e.message)); };
+    row.onclick = () => { closeProfile(); openSession(s.id).catch((e) => notice(e.message)); };
     chats.appendChild(row);
   }
 
@@ -870,14 +930,6 @@ async function openFile(agent, path) {
     if (f.truncated) body.appendChild(el("pre", "file", f.text));
     else body.appendChild(fileEditor(agent, f));
   });
-}
-
-async function chatWith(name) {
-  $("sheet").hidden = true;
-  showTab("chat");
-  const s = await api("POST", "/api/sessions", { model: "@" + name, mode: "agent" });
-  await refreshSessions();
-  await openSession(s.id);
 }
 
 // ── Media tab ────────────────────────────────────────────────────────────
@@ -988,7 +1040,7 @@ const KINDS = {
          "Describe the game", "tap to jump between lanes and dodge falling rose petals; score goes up each second", "🎮 Make game",
          "Queued. The coding agent is on it; it shows below when it's playable."],
 };
-let studioRef = "", studioReel = null, studioClips = [];
+let studioRef = "", studioReel = null, studioClips = [], studioLike = null;
 const fileBase64 = (file) => new Promise((ok, no) => {
   const r = new FileReader();
   r.onload = () => ok(r.result.slice(r.result.indexOf(",") + 1)); r.onerror = () => no(new Error("The video could not be read."));
@@ -1025,7 +1077,7 @@ function useReelPlan(j) {                // its plan opens in the Film room, whe
 }
 function useReelStory(j) {               // the story opens in the Animation room: every line can be changed before it is drawn
   setKind("animation");
-  $("s-prompt").value = j.story.order;
+  $("s-prompt").value = j.story.order; studioLike = { id: j.id, title: j.story.title };
   $("s-code-style").value = j.story.style;
   const lengths = [...$("s-anim-seconds").options].map((o) => +o.value);
   $("s-anim-seconds").value = lengths.reduce((a, b) => Math.abs(b - j.story.seconds) < Math.abs(a - j.story.seconds) ? b : a);
@@ -1212,11 +1264,11 @@ async function studioQuick(b) {
     if (kind === "cut") {
       if (!studioClips.length) throw new Error("Choose your videos first.");
       if (!payload.prompt) throw new Error("Say in a sentence what it should be.");
-      Object.assign(payload, { clips: await sendClips(b), seconds: +$("s-cut-seconds").value, voice: $("s-cut-voice").value });
+      Object.assign(payload, { clips: await sendClips(b), seconds: +$("s-cut-seconds").value, voice: $("s-cut-voice").value, look: $("s-cut-look").value });
     }
     if (kind === "voice") payload.speaker = $("s-speaker").value;
     if (kind === "film") Object.assign(payload, { brief: filmBrief, shape: $("s-film-shape").value, music: $("s-film-music").value, bpm: +$("s-bpm").value || 0, prompt: (filmBrief && filmBrief.title) || payload.prompt });
-    if (kind === "animation") Object.assign(payload, { style: $("s-code-style").value, seconds: +$("s-anim-seconds").value, narrator: $("s-narrator").checked, shape: $("s-film-shape").value });
+    if (kind === "animation") Object.assign(payload, { like: studioLike && payload.prompt.startsWith(studioLike.title) ? studioLike.id : "", style: $("s-code-style").value, seconds: +$("s-anim-seconds").value, narrator: $("s-narrator").checked, shape: $("s-film-shape").value });
     if (kind === "photo" || kind === "clip") {
       if (!studioRef) throw new Error("Choose one photo.");
       payload.images = [studioRef];
@@ -1257,7 +1309,7 @@ function videoKit(job, v, text) {
   const box = el("div", "kit");
   const src = mediaUrl(job.to, v.file);
   const th = el("button", "thumb");
-  const im = el("img"); im.src = mediaUrl(job.to, v.poster); im.loading = "lazy"; th.appendChild(im);
+  const im = el("img"); im.src = mediaUrl(job.to, v.poster || v.file.replace(/\.\w+$/, ".jpg")); im.loading = "lazy"; im.onerror = () => im.remove(); th.appendChild(im);
   th.appendChild(el("span", "play", "▶")); th.appendChild(el("span", "cap", v.hook));
   th.onclick = () => openMedia(job.to, { file: v.file, poster: v.poster, kind: "video", ts: job.finished, size: 0,
                                          meta: { title: job.title, lines: job.lines } });
@@ -1378,6 +1430,8 @@ async function loadStudio() {
     head.appendChild(el("span", "badge" + (j.status === "running" ? " hot" : ""), label));
     c.appendChild(head);
     if (j.status === "error") c.appendChild(el("p", "bad small", j.error));
+    if (j.status === "error" && j.kind !== "film")
+      c.appendChild(btn("Try again", "wide", () => api("POST", "/api/studio/again", { job: j.id }).then(() => { toast("Queued again, with the same words and files."); return loadStudio(); }).catch((e) => toast(e.message))));
     if (j.status === "error" && j.kind === "film") {      // what is finished stays, so this goes on where it stopped
       const step = ["shoot", "plan"].includes(j.opts && j.opts.step) ? j.opts.step : "stills";
       c.appendChild(btn("Go on from here", "wide", () => filmStep(j, { step }).catch((e) => toast(e.message))));
@@ -1509,7 +1563,7 @@ function gpuCard(s) {
       ? `Pausing. ${s.using.who} finishes its current step first.`
       : `Paused ${agoText(s.paused)}. Agents wait where they stopped; your chats still work.`));
     if (s.using && !(s.paused && !s.using.owner)) {
-      g.appendChild(el("p", "live-now", `${s.using.who} is using it (${agoText(s.using.since)})`));
+      g.appendChild(el("p", "live-now", `${s.using.who} is using it` + (s.using.since ? ` (${agoText(s.using.since)})` : "")));
       if (s.using.doing) g.appendChild(el("p", "small", "• " + s.using.doing));
     } else if (s.using === null && !s.paused) g.appendChild(el("p", "muted small", s.gpu.util_pct > 25
       ? "Busy with something outside VaultOne, such as a game or another app."
@@ -1560,6 +1614,13 @@ function showRules(card, r) {
     row.append(el("span", null, t.label + (t.state === "mixed" ? " (some of each)" : "")), pick);
     box.append(row);
   }
+  if (r.allowed.length) box.append(el("p", "muted small", "Allowed without asking:"));
+  for (const rule of r.allowed) {
+    const row = el("div", "gate allowed"), i = rule.indexOf(":");
+    row.append(el("span", null, (WANTS[rule.slice(0, i)] || [rule.slice(0, i)])[0] + ": " + rule.slice(i + 1).trim()),
+      btn("Ask again", "small-btn", async () => showRules(card, await api("POST", "/api/rules", { forget: rule }))));
+    box.append(row);
+  }
   box.append(el("p", "muted small", "Agents set to “auto” work while you are away, so they take “Ask me” as yes. "
     + `“Never” stops everyone. ${r.never} more things are always blocked, such as reading your keys and changing these rules.`));
   card.replaceChildren(box);
@@ -1596,8 +1657,8 @@ async function loadSystem() {
   if (!s.jobs.length) j.appendChild(el("p", "muted", "The scheduler is not running in this gateway."));
   for (const job of s.jobs) {
     const row = el("div", "job");
-    row.appendChild(el("span", "grow", `${job.name} · every ${job.every >= 86400 ? job.every / 86400 + " d" : job.every / 3600 + " h"}`));
-    row.appendChild(el("span", "muted small", s.running === job.name ? (s.paused ? "paused" : "running now") : s.paused && job.gpu ? "after you resume" : "next " + untilText(job.next)));
+    row.appendChild(el("span", "grow", job.name + " \u00b7 " + scheduleText(job)));
+    row.appendChild(el("span", "muted small", s.running === job.name ? (s.paused ? "paused" : "running now") : s.paused && job.gpu ? "after you resume" : job.next == null ? "waiting for event" : "next " + untilText(job.next)));
     const name = job.name.replace(/^@/, "");
     row.appendChild(btn("Run", "small-btn", (b) => runNow(name, b)));
     j.appendChild(row);
@@ -1628,6 +1689,27 @@ async function loadSystem() {
   }
 
 
+  const pairing = el("div");
+  page.append(btn("Connect another device", "wide", async (button) => {
+    button.disabled = true;
+    pairing.replaceChildren();
+    try {
+      const { rows } = await api("POST", "/api/pair");
+      const canvas = el("canvas", "pair-code");
+      canvas.width = canvas.height = (rows.length + 8) * 6;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "white";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "black";
+      rows.forEach((row, y) => row.forEach((dark, x) => {
+        if (dark) ctx.fillRect((x + 4) * 6, (y + 4) * 6, 6, 6);
+      }));
+      pairing.append(el("p", null, "Scan once within five minutes. Keep this code private."), canvas);
+      pairing.scrollIntoView({ block: "nearest" });
+      setTimeout(() => { if (canvas.isConnected) pairing.replaceChildren(); }, 300000);
+    } catch (e) { pairing.textContent = e.message; }
+    finally { button.disabled = false; }
+  }), pairing);
   const out = btn("Log out of this device", "logout wide", async () => {
     if (!confirm("Log out of the gateway on this device?")) return;
     try { await api("POST", "/logout"); } catch (e) { /* 401 = already logged out */ }
@@ -1642,28 +1724,28 @@ function showSheet(view) {
   $("sheet").hidden = false;
   $("agent-form").hidden = view !== "form";
   $("chats-view").hidden = view !== "chats";
-  $("sheet-title").textContent = view === "chats" ? "Chats" : (editing ? "Edit @" + editing : "New agent");
+  $("sheet-title").textContent = view === "chats" ? "Past chats" : (editing ? "Edit @" + editing : "New agent");
 }
 
 let chatRows = [];
 function renderChats() {
   const q = $("chat-filter").value.trim().toLowerCase(), list = $("chat-list");
   list.textContent = "";
-  const rows = chatRows.filter((s) => !q || (s.first + " " + s.model).toLowerCase().includes(q));
+  const rows = chatRows.filter((s) => (s.model.startsWith("@") ? s.model : "") === (who || "")).filter((s) => !q || (s.first + " " + s.model).toLowerCase().includes(q));
   if (!rows.length) list.appendChild(el("p", "muted", q ? "No chats match." : "No chats yet."));
   for (const s of rows) {
     const card = el("div", "card chat" + (s.id === sid ? " current" : ""));
     card.appendChild(el("h3", null, s.first || "(empty)"));
     card.appendChild(el("p", null, `${when(s.updated)} · ${s.model.startsWith("@") ? s.model : brainLabel(s.model)} · ${s.mode} · ${s.messages} msgs`));
     const btns = el("div", "btns"), open = el("button", null, "Open"), del = el("button", "danger", "Delete");
-    open.onclick = () => { $("sheet").hidden = true; openSession(s.id).catch((e) => notice(e.message)); };
+    open.onclick = () => { $("sheet").hidden = true; closeProfile(); openSession(s.id).catch((e) => notice(e.message)); };
     del.onclick = () => deleteChat(s).catch((e) => notice(e.message));
     btns.append(open, del); card.appendChild(btns);
     list.appendChild(card);
   }
 }
 async function openChats() {
-  chatRows = (await refreshSessions()).sessions;
+  await refreshSessions();
   $("chat-filter").value = "";
   showSheet("chats"); renderChats();
 }
@@ -1672,8 +1754,7 @@ async function deleteChat(s) {
   await api("POST", `/api/sessions/${s.id}/delete`);
   chatRows = chatRows.filter((x) => x.id !== s.id);
   if (s.id === sid) {
-    sid = null;
-    if (chatRows.length) await openSession(chatRows[0].id); else await newSession();
+    freshTalk(who || "");
   }
   await refreshSessions(); renderChats();
 }
@@ -1690,11 +1771,15 @@ function fillForm(a) {
   $("a-web").checked = !!a.web;
   $("a-media").checked = !!a.media;
   $("a-auto").checked = !!a.auto;
-  $("a-sched").checked = !!a.every;
+  $("a-sched").checked = !!(a.every || a.at || a.on?.length);
+  for (const kind of eventKinds) {
+    $("a-" + kind).value = (a.on || []).map(e => e[kind]).filter(Boolean).join("\n");
+  }
   const every = $("a-every");
-  for (const o of [...every.options]) if (o.value === "custom") o.remove();
+  for (const o of [...every.options]) if (["custom", "at"].includes(o.value)) o.remove();
   if (a.every === "custom") every.appendChild(el("option", null, everyText(a) + " (as set)")).value = "custom";
-  every.value = a.every || "daily";
+  if (a.at) every.appendChild(el("option", null, "At " + a.at)).value = "at";
+  every.value = a.at ? "at" : a.every || (a.on?.length ? "" : "daily");
   $("a-task").value = a.task || "";
   $("a-role").value = a.role || "";
   $("a-ws").value = a.workspace || "";
@@ -1738,18 +1823,21 @@ async function autoFill() {
 
 async function saveAgent(ev) {
   ev.preventDefault();
+  const scheduled = $("a-sched").checked;
+  const every = scheduled ? $("a-every").value : "";
   const body = {
     original: editing, name: $("a-name").value, description: $("a-desc").value, role: $("a-role").value,
     model: $("a-model").value, can_act: $("a-act").checked, commands: $("a-cmd").checked, web: $("a-web").checked, media: $("a-media").checked, auto: $("a-auto").checked,
-    every: $("a-sched").checked ? $("a-every").value : "", task: $("a-task").value, workspace: $("a-ws").value,
+    scheduled, every: every === "at" ? "" : every, at: every === "at",
+    on: scheduled ? eventKinds.flatMap(k => $("a-" + k).value.split("\n").map(v => v.trim()).filter(Boolean).map(v => ({[k]: v}))) : [],
+    task: $("a-task").value, workspace: $("a-ws").value,
   };
   $("a-save").disabled = true; $("a-msg").textContent = "";
   try {
     const saved = await api("POST", "/api/agents", body);
     $("sheet").hidden = true;
-    await refreshSessions();
-    openAgent = saved.name;
-    showTab("agents");
+    await Promise.all([refreshSessions(), refreshHome()]);
+    closeProfile(); await openPerson("@" + saved.name);
   } catch (e) { $("a-msg").textContent = e.message; }
   finally { $("a-save").disabled = false; }
 }
@@ -1758,18 +1846,16 @@ async function deleteAgent() {
   if (!editing || !confirm(`Delete the agent "${editing}"? Its past conversations and files stay.`)) return;
   try {
     await api("POST", `/api/agents/${encodeURIComponent(editing)}/delete`);
-    $("sheet").hidden = true; openAgent = null;
-    await refreshSessions(); showTab("agents");
+    $("sheet").hidden = true; closeProfile(); leaveTalk();
+    await refreshSessions();
   } catch (e) { $("a-msg").textContent = e.message; }
 }
 
 function initTabs() {
   for (const b of document.querySelectorAll("#tabs button")) b.onclick = () => showTab(b.dataset.tab);
-  $("open-chats").onclick = () => openChats().catch((e) => notice(e.message));
   $("chat-filter").addEventListener("input", renderChats);
   $("sheet-back").onclick = () => { $("sheet").hidden = true; };
   $("viewer-close").onclick = closeViewer;
-  $("agent-back").onclick = () => { openAgent = null; loadDashboard().catch((e) => toast(e.message)); };
   $("agents-refresh").onclick = () => loadDashboard().catch((e) => toast(e.message));
   $("media-refresh").onclick = () => loadMedia().catch((e) => toast(e.message));
   $("system-refresh").onclick = () => loadSystem().catch((e) => toast(e.message));

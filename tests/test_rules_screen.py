@@ -78,3 +78,45 @@ def test_a_hugging_face_token_is_saved_only_when_it_works(tmp_path, monkeypatch)
     assert not (tmp_path / ".env").exists()
     assert Gateway.connect_huggingface(gw, good) == {"connected": "me"}
     assert "HF_TOKEN=hf_" in (tmp_path / ".env").read_text(encoding="utf-8")
+
+
+NARROW = """## Do
+
+## Ask
+- edit_file: **
+
+## Never
+- bash: *.env*
+"""
+
+
+def _gate(tmp_path, text=NARROW):
+    (tmp_path / "DELEGATION.md").write_text(text, encoding="utf-8")
+    (tmp_path / "ws").mkdir(exist_ok=True)
+    return Gate(rules_path=str(tmp_path / "DELEGATION.md"), workspace=str(tmp_path / "ws"))
+
+
+def test_always_lets_through_what_was_seen_and_nothing_else(tmp_path):
+    gate = _gate(tmp_path)
+    for tool, seen, other in [("bash", {"command": "npm  test"}, {"command": "npm test && rm x"}), ("write_file", {"path": "a/b.md", "content": "1"}, {"path": "a/c.md", "content": "1"}),
+                              ("web_fetch", {"url": "https://example.org/news"}, {"url": "https://example.org.evil.net/news"})]:
+        assert gate.check(tool, seen) == "ask"
+        rules.allow(gate.rules_path, *rules.always(gate, tool, seen))
+        assert gate.check(tool, seen) == "do" and gate.check(tool, other) == "ask", tool
+    v = rules.view(str(tmp_path))
+    assert v["allowed"] == ["bash: npm test", "write_file: a/b.md", "web_fetch: https://example.org/*"]
+    assert rules.forget(str(tmp_path), "bash: npm test")["allowed"] == v["allowed"][1:] and gate.check("bash", {"command": "npm test"}) == "ask"
+    with pytest.raises(ValueError):
+        rules.forget(str(tmp_path), "bash: *.env*")                 # a refusal is not taken back here
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("bash", {"command": "rm *.tmp"}),                              # in a rule the star would mean anything
+    ("bash", {"command": "echo a\nrm b"}),
+    ("bash", {"command": "cat .env.txt"}),                           # a Never holds
+    ("edit_file", {"path": "a.md"}),                                # the owner's own Ask is stricter
+    ("web_fetch", {"url": "file:///c:/x"}),
+    ("generate_image", {"prompt": "a bear"}),                       # nothing narrow to name
+])
+def test_always_is_not_offered_where_it_would_not_hold_or_would_mean_more(tmp_path, tool, args):
+    assert rules.always(_gate(tmp_path), tool, args) is None

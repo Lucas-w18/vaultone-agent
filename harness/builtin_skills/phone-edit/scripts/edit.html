@@ -2,14 +2,35 @@
 <!-- A phone-style edit: clips under a camera that moves on a word, big words behind the subject, captions as they are said, a scoreboard, a cut-out freeze-frame. edit.py writes edit.data.js. -->
 <style>
   @font-face { font-family:Archivo; src:url(archivo.woff2); font-weight:100 900; font-stretch:62% 125% }
+  @font-face { font-family:Newsreader; src:url(newsreader.woff2); font-weight:200 800 }
   html,body { margin:0; background:#000; overflow:hidden } #f { position:relative; width:1080px; height:1920px; overflow:hidden; font-family:Archivo,sans-serif; color:#fff }
   #v { position:absolute; inset:0 }
   #shade { position:absolute; left:0; right:0; top:1080px; height:620px; background:radial-gradient(60% 50% at 50% 50%,#0007,#0000) }
   #cap { position:absolute; left:0; right:0; top:1300px; text-align:center; white-space:nowrap; font-weight:800; font-size:106px; line-height:1.1; letter-spacing:-.03em; text-shadow:0 4px 26px #000b,0 2px 5px #0009 } #cap b { font-weight:inherit; display:inline-block; margin:0 .115em } #cap .key { font-weight:900; color:var(--key) }
+  /* one look of the spoken words per video, all inside the same band, so what was kept free for them stays free */
+  #cap.marker { font-size:94px } #cap.marker b { padding:0 .1em; margin:0 .02em } #cap.marker .key { color:#111; text-shadow:none; background:linear-gradient(var(--key),var(--key)) 0 60%/calc(var(--k)*100%) 86% no-repeat; border-radius:.12em }
+  #cap.tape { font:700 74px "Courier New",monospace; line-height:1.55; letter-spacing:-.04em; text-shadow:none } #cap.tape b { color:#17150f; background:#f6f1e2; padding:0 .22em; margin:0 .07em; box-shadow:0 8px 20px #0007; clip-path:polygon(0 4%,3% 0,98% 3%,100% 30%,98.5% 60%,100% 97%,60% 100%,2% 97%,1.5% 55%) } #cap.tape .key { background:var(--key); color:#17150f }
+  #cap.punch { font-size:190px; line-height:.95; margin-top:-34px; font-weight:900; font-stretch:62%; letter-spacing:-.02em; text-transform:uppercase }
+  #cap.loud { font-size:82px; line-height:1.4; text-transform:uppercase; font-weight:900; letter-spacing:0; text-shadow:0 7px 0 #000 } #cap.loud b { -webkit-text-stroke:16px #000; paint-order:stroke fill } #cap.loud .key { font-weight:900 }
+  #cap.film { font:italic 500 88px Newsreader,serif; line-height:1.3; letter-spacing:-.01em; text-shadow:0 2px 18px #000c,0 1px 4px #000a } #cap.film .key { font-weight:500; color:#fff }
+  #cap.headline { font-size:78px; font-weight:820; line-height:1.36; text-shadow:none } #cap.headline b { background:#fff; color:#111; margin:0; padding:0 .13em } #cap.headline .key { background:#d3121d; color:#fff }
+  #cap.camcorder { font:700 78px Consolas,"Courier New",monospace; text-transform:uppercase; letter-spacing:-.02em; text-shadow:4px 0 0 #f0365acc,-4px 0 0 #18d5e8cc,0 3px 12px #000c }
+  #cap.karaoke { font-size:98px; font-weight:900; letter-spacing:-.02em } #cap.karaoke b { color:transparent; -webkit-text-stroke:0; background:linear-gradient(90deg,var(--key) 50%,#fff 50%) calc(100% - var(--k)*100%) 0/200% 100%; -webkit-background-clip:text; background-clip:text; text-shadow:none; filter:drop-shadow(0 4px 10px #000c) }
+  #cap.diary { font:700 80px "Segoe Print","Bradley Hand",cursive; line-height:1.45; letter-spacing:-.03em; text-shadow:0 2px 16px #000d,0 1px 4px #000a } #cap.diary .key { font-weight:700; color:#fff; background:linear-gradient(var(--key),var(--key)) 0 92%/calc(var(--k)*100%) 9px no-repeat }
   #bug { position:absolute; left:50%; top:170px; height:112px; display:flex; align-items:center; border-radius:56px; background:#101114e8; box-shadow:0 14px 44px #0006; font-weight:720; font-size:42px; padding:0 10px; gap:20px; white-space:nowrap }
   #bug canvas { width:92px; height:92px; border-radius:50% } .n { position:relative; height:76px; width:88px; overflow:hidden; font-weight:860; font-size:72px; line-height:76px; text-align:center } .n div { position:absolute; inset:0 } #bug u { width:3px; height:52px; background:#fff3 }
   #stamp { position:absolute; left:64px; top:180px; font-weight:720; font-size:58px; letter-spacing:-.01em; font-variant-numeric:tabular-nums; text-shadow:0 2px 14px #000c,0 1px 4px #000a; opacity:0 } #stamp i { display:inline-block; width:26px; height:26px; border-radius:50%; background:#ff3b30; margin-right:20px; vertical-align:6px }
   #hook { position:absolute; left:70px; right:70px; text-align:center; text-wrap:balance; font-weight:760; font-size:68px; line-height:1.42; letter-spacing:-.02em; color:#fff; opacity:0; white-space:pre-line } #hook b { font-weight:inherit; -webkit-text-stroke:11px #000; paint-order:stroke fill; filter:drop-shadow(0 3px 5px #0006) }
+  /* the first line in the same look; each fills no more room than the plain one, whose place was measured */
+  #hook.marker b,#hook.headline b,#hook.loud b,#hook.tape b,#hook.camcorder b,#hook.film b,#hook.diary b { -webkit-text-stroke:0; filter:none } #hook.marker b,#hook.tape b,#hook.headline b,#hook.loud b { -webkit-box-decoration-break:clone; box-decoration-break:clone }
+  #hook.marker { font-size:60px; line-height:1.6 } #hook.marker b { background:#fff; color:#111; padding:.12em .3em; border-radius:.2em }
+  #hook.headline { font-size:62px; line-height:1.54; font-weight:850 } #hook.headline b { background:#d3121d; padding:.14em .28em }
+  #hook.loud { font-size:62px; line-height:1.52; font-weight:900; text-transform:uppercase } #hook.loud b { background:var(--key); color:#111; padding:.1em .26em }
+  #hook.punch { font-stretch:62%; font-size:90px; line-height:1.06; font-weight:900; text-transform:uppercase; letter-spacing:-.01em }
+  #hook.tape { font:700 54px "Courier New",monospace; line-height:1.76; letter-spacing:-.04em } #hook.tape b { background:#f6f1e2; color:#17150f; padding:.14em .3em }
+  #hook.camcorder { font:700 58px Consolas,"Courier New",monospace; line-height:1.5 } #hook.camcorder b { text-shadow:4px 0 0 #f0365acc,-4px 0 0 #18d5e8cc,0 2px 14px #000 }
+  #hook.film { font:italic 500 78px Newsreader,serif; line-height:1.2; letter-spacing:-.01em } #hook.film b,#hook.diary b { text-shadow:0 2px 22px #000,0 1px 6px #000c }
+  #hook.diary { font:700 58px "Segoe Print","Bradley Hand",cursive; line-height:1.55; letter-spacing:-.03em }
   #card { position:absolute; left:80px; right:80px; top:1290px; text-align:left } #card h1 { margin:0; font-size:190px; font-weight:900; line-height:.9; letter-spacing:-.045em } #card p { margin:26px 0 0 8px; font-size:54px; font-weight:620; letter-spacing:-.015em }
 </style>
 <div id="f"><canvas id="v" width="1080" height="1920"></canvas><div id="shade"></div><div id="card"><h1></h1><p></p></div>
@@ -23,22 +44,55 @@ const got = new Map(), pic = f => { let p = got.get(f); got.delete(f); p ||= new
   got.set(f, p); if (got.size > 24) got.delete(got.keys().next().value); return p; };              // all of them kept filled the graphics card (12-27)
 const nr = (s, t) => String(Math.max(1, Math.min(s.frames, Math.floor((s.freeze ?? s.from + (t - s.at)) * 24 + 1e-4) + 1))).padStart(3, "0");
 const view = (s, t) => { let v = [1, .5, .5]; for (const [at, z, x, y, slow] of s.view) { const k = (slow ? cl : io)((t - at) / (slow || .3)); v = [z, x, y].map((q, i) => mix(v[i], q, k)); } v[0] *= 1 + .012 * (t - s.at); return v; };
-const G = $("#v").getContext("2d"), part = Object.assign(document.createElement("canvas"), { width: W, height: H }), P = part.getContext("2d"); G.imageSmoothingQuality = P.imageSmoothingQuality = "high";
+// A look is one taste for everything at once: the colour of the film, the edge of what pops up, how one shot goes over into the next. The words have theirs in the style sheet.
+const LOOKS = { plain: { cut: "slide", edge: "sticker" }, marker: { cut: "slide", edge: "sticker" }, tape: { big: '700 $px "Courier New",monospace', grade: "sepia(.22) saturate(.82) contrast(1.06)", cut: "tear", edge: "scissors", step: 10, grain: .1 }, punch: { tall: true, grade: "contrast(1.14) saturate(1.12)", cut: "zoom", edge: "sticker" },
+  loud: { grade: "saturate(1.22) contrast(1.04)", cut: "zoom", edge: "ink", burst: true }, film: { big: "italic 500 $px Newsreader", grade: "saturate(.86) sepia(.1) contrast(1.05) brightness(.97)", cut: "fade", edge: "none", grain: .12, dark: .5 },
+  camcorder: { big: '700 $px Consolas,"Courier New",monospace', grade: "saturate(.8) contrast(.94) brightness(1.06)", cut: "glitch", edge: "none", grain: .16, tape: true, dark: .35 }, headline: { grade: "contrast(1.06)", cut: "push", edge: "sticker" }, karaoke: { grade: "saturate(1.1)", cut: "zoom", edge: "sticker" }, diary: { big: '700 $px "Segoe Print","Bradley Hand",cursive', grade: "saturate(.92) brightness(1.03) sepia(.06)", cut: "tear", edge: "scribble", step: 8, grain: .06 } };
+const NAME = LOOKS[E.look] ? E.look : "plain", L = LOOKS[NAME];
+const sheetOf = (w = W, h = H) => { const c = Object.assign(document.createElement("canvas"), { width: w, height: h }); return [c, c.getContext("2d")]; };
+let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, rough = Array.from({ length: 64 }, () => rnd() - .5);
+const noise = L.grain && (() => { const [c, g] = sheetOf(512, 512), d = g.createImageData(512, 512); for (let i = 0; i < d.data.length; i += 4) { d.data[i] = d.data[i + 1] = d.data[i + 2] = 255 * rnd(); d.data[i + 3] = 255; } g.putImageData(d, 0, 0); return c; })();
+const G = $("#v").getContext("2d"), part = Object.assign(document.createElement("canvas"), { width: W, height: H }), P = part.getContext("2d"), [last, Q] = sheetOf(); G.imageSmoothingQuality = P.imageSmoothingQuality = "high";
 const stick = {};                                    // the cut-out with an even white edge, like a sticker
 const sticker = (im, key) => stick[key] ||= (() => { const c = Object.assign(document.createElement("canvas"), { width: im.width + 80, height: im.height + 80 }), g = c.getContext("2d");
   const s = Object.assign(document.createElement("canvas"), { width: c.width, height: c.height }), q = s.getContext("2d"); q.drawImage(im, 40, 40); q.globalCompositeOperation = "source-in"; q.fillStyle = "#fff"; q.fillRect(0, 0, s.width, s.height);
-  const e = Math.max(im.width, im.height) * .011; for (let a = 0; a < 48; a++) g.drawImage(s, Math.cos(a * Math.PI / 24) * e, Math.sin(a * Math.PI / 24) * e); g.drawImage(im, 40, 40); return c; })();
+  const e = Math.max(im.width, im.height) * .011, dye = (c_, col) => { q.globalCompositeOperation = "source-in"; q.fillStyle = col; q.fillRect(0, 0, s.width, s.height); }, ring = (r, n = 48, off = 0) => { for (let a = 0; a < n; a++) g.drawImage(s, Math.cos((a + off) * 2 * Math.PI / n) * r, Math.sin((a + off) * 2 * Math.PI / n) * r); };
+  const wide = Math.min(38, e * 2.6), edge = L.edge;
+  if (edge === "sticker") ring(e); else if (edge === "scissors") { dye(s, "#f6f1e2"); ring(wide, 7, .3); }                                 // seven steps: cut out with straight snips, not along the line
+  else if (edge === "ink") { dye(s, "#111"); ring(Math.min(38, e * 2.2)); dye(s, "#fff"); ring(e * 1.2); } else if (edge === "scribble") { ring(wide, 48); g.globalCompositeOperation = "destination-out"; ring(wide * .72, 11, .4); g.globalCompositeOperation = "source-over"; }
+  g.drawImage(im, 40, 40); return c; })();
 const scene = async (g, s, t) => {
   const im = await pic(`${s.clip}/${nr(s, t)}.jpg`), [z, x, y] = view(s, t), k = Math.max(W / im.width, H / im.height) * z, l = Math.min(im.width - W / k, Math.max(0, x * im.width - W / k / 2)), o = Math.min(im.height - H / k, Math.max(0, y * im.height - H / k / 2));
-  const lay = i => g.drawImage(i, l, o, W / k, H / k, 0, 0, W, H); lay(im);
+  const lay = i => g.drawImage(i, l, o, W / k, H / k, 0, 0, W, H); if (L.grade) g.filter = L.grade; lay(im); g.filter = "none";
   const b = s.behind.find(b => t >= b.at - .001 && t < b.to); if (!b) return;
   const a = t - b.at, end = cl((b.to - t) / .16), up = out(a / .42); g.save(); g.setTransform(z, 0, 0, z, -l * k, -o * k); g.beginPath(); g.rect(0, b.y - b.size * .98, W, b.size * 1.3); g.clip();
-  g.globalAlpha = end; g.fillStyle = b.colour || "#fff"; g.textAlign = "center"; g.font = `900 ${b.size}px Archivo`; g.letterSpacing = `${-.04 * b.size}px`; g.fillText(b.text, (b.x || .5) * W, b.y + (1 - up) * b.size * 1.2); g.restore(); lay(await pic(`${s.clip}/c${nr(s, t)}.webp`));
+  g.globalAlpha = end; g.fillStyle = b.colour || "#fff"; g.textAlign = "center"; g.font = L.big ? L.big.replace("$", b.size) : `900 ${L.tall ? "extra-condensed " : ""}${b.size}px Archivo`; g.letterSpacing = L.big || L.tall ? "0px" : `${-.04 * b.size}px`;
+  const put = (dx, col) => { g.fillStyle = col; g.fillText(b.text, (b.x || .5) * W + dx, b.y + (1 - up) * b.size * 1.2); }; if (L.tape) { put(9, "#f0365acc"); put(-9, "#18d5e8cc"); } put(0, b.colour || "#fff"); g.restore(); g.filter = L.grade || "none"; lay(await pic(`${s.clip}/c${nr(s, t)}.webp`)); g.filter = "none";
 };
+// one shot goes over into the next: `was` is the picture before, `now` the new one, k from 0 to 1. Only where the story turns; everywhere else a cut is a cut.
+const LONG = { fade: .5, slide: .3, push: .3, zoom: .28, tear: .42, glitch: .24 };
+const over = { fade: (g, was, now, k) => { g.globalAlpha = 1 - io(k); g.drawImage(was, 0, 0); g.globalAlpha = 1; },
+  slide: (g, was, now, k) => { for (let i = 0; i < 8; i++) { const x = io(k + i * .012) * W; g.globalAlpha = 1 / (i + 1); g.drawImage(was, -x, 0); g.drawImage(now, W - x, 0); } g.globalAlpha = 1; },
+  push: (g, was, now, k) => { const y = out(k) * H; g.drawImage(was, 0, -y); g.drawImage(now, 0, H - y); g.fillStyle = "#d3121d"; g.fillRect(0, H - y - 9, W, k < 1 ? 18 : 0); },
+  zoom: (g, was, now, k) => { const big = (im, z, a) => { g.globalAlpha = a; g.drawImage(im, W / 2 - W * z / 2, H * .42 - H * z * .42, W * z, H * z); }; for (let i = 0; i < 6; i++) big(now, 1 + .5 * (1 - out(k)) * (1 + i * .02), 1 / (i + 1)); if (k < .4) for (let i = 0; i < 6; i++) big(was, 1 + (k / .4) ** 2 * (1.1 + i * .06), (1 - k / .4) * .4); g.globalAlpha = 1; },
+  tear: (g, was, now, k) => { const x = io(k) * W * .75; for (const side of [-1, 1]) { g.save(); g.translate(side * x, x * .12); g.rotate(side * k * .09); const edge = d => { g.beginPath(); g.moveTo(side < 0 ? -60 : W + 60, -60); for (let i = 0; i <= 40; i++) g.lineTo(W / 2 + rough[i] * 46 + Math.sin(i * .5) * 40 + side * d, -60 + i * (H + 120) / 40); g.lineTo(side < 0 ? -60 : W + 60, H + 60); g.closePath(); };
+    g.shadowColor = "#000a"; g.shadowBlur = 40; edge(side < 0 ? 16 : 0); g.fillStyle = "#f6f1e2"; g.fill(); g.shadowColor = "transparent"; edge(side < 0 ? 0 : 16); g.clip(); g.drawImage(was, 0, 0); g.restore(); } },
+  glitch: (g, was, now, k) => { const f = Math.floor(k * 6), src = f < 3 ? was : now; for (let i = 0; i < 16; i++) { const q = rough[(i * 7 + f * 13) % 64], y = i * H / 16; g.drawImage(src, 0, y, W, H / 16 + 1, q * 340 * (1 - k), y, W, H / 16 + 1); } g.globalCompositeOperation = "screen"; g.globalAlpha = .5 * (1 - k); g.fillStyle = f % 2 ? "#0ff" : "#f04"; g.fillRect(0, (rough[f] + .5) * H, W, 150); g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; } };
+// what lies over the finished picture: the grain of a film, dark corners, the lines and the clock of a camcorder
+const coat = (g, t) => { if (L.dark) { const d = g.createRadialGradient(W / 2, H * .46, H * .3, W / 2, H * .46, H * .68); d.addColorStop(0, "#0000"); d.addColorStop(1, `rgba(0,0,0,${L.dark})`); g.fillStyle = d; g.fillRect(0, 0, W, H); }
+  if (noise) { const f = Math.floor(t * 12); g.globalCompositeOperation = "overlay"; g.globalAlpha = L.grain * 2; const x = -((rough[f % 64] + .5) * 500), y = -((rough[(f * 5) % 64] + .5) * 500); for (let i = 0; i < 4; i++) for (let j = 0; j < 5; j++) g.drawImage(noise, x + i * 512, y + j * 512); g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; }
+  if (L.tape) { g.fillStyle = "#0002"; for (let y = 0; y < H; y += 6) g.fillRect(0, y, W, 2); const y = (t * 210) % (H + 300) - 150; g.fillStyle = "#ffffff12"; g.fillRect(0, y, W, 90); g.fillStyle = "#fff"; g.font = '700 44px Consolas,"Courier New",monospace'; g.textAlign = "left"; g.shadowColor = "#000"; g.shadowBlur = 10; const two = n => String(Math.floor(n)).padStart(2, "0"); g.fillText(`PLAY ▶  0:00:${two(t)}:${two(t * 24 % 24)}`, 64, 128); g.shadowColor = "transparent"; } };
+// the film stands still for a second, somebody is cut out of it and named
+const spot = async (g, s, t) => { const p = s.spot, a = t - p.at, k = out(a / .22), [z, x, y] = view(s, p.at), im = await pic(`${s.clip}/${nr(s, p.at)}.jpg`), cut = sticker(await pic(`${s.clip}/c${nr(s, p.at)}.webp`), s.clip + nr(s, p.at)), f = Math.max(W / im.width, H / im.height) * z, l = Math.min(im.width - W / f, Math.max(0, x * im.width - W / f / 2)), o = Math.min(im.height - H / f, Math.max(0, y * im.height - H / f / 2));
+  g.filter = `grayscale(${k}) contrast(1.15) brightness(${1 - .3 * k})`; g.drawImage(im, l, o, W / f, H / f, 0, 0, W, H); g.filter = "none"; g.globalCompositeOperation = "multiply"; g.globalAlpha = k; g.fillStyle = E.accent; g.fillRect(0, 0, W, H); g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
+  const q = 1 + .05 * k + .012 * a; g.save(); g.translate(W / 2, H * .6); g.scale(q, q); g.translate(-W / 2, -H * .6); g.shadowColor = "#0009"; g.shadowBlur = 40; g.shadowOffsetY = 16; g.drawImage(cut, (-l - 40) * f, (-o - 40) * f, cut.width * f, cut.height * f); g.restore();
+  g.save(); g.translate(W / 2, p.y + 95); g.rotate(-.035); g.scale(mix(1.5, 1, k), mix(1.5, 1, k)); g.globalAlpha = cl(a / .08); g.textAlign = "center"; const row = (text, y_, most, ground, ink) => { g.font = "900 100px Archivo"; const size = Math.min(most, 100 * 800 / g.measureText(text).width); g.font = `900 ${size}px Archivo`; const w = g.measureText(text).width; g.fillStyle = ground; g.fillRect(-w / 2 - 28, y_ - size * .86, w + 56, size * 1.12); g.fillStyle = ink; g.fillText(text, 0, y_); return size; };
+  row(p.name, 0, 150, "#fff", "#111"); if (a > .28) { g.globalAlpha = cl((a - .28) / .08); row(p.fact, 92, 62, "#111", "#fff"); } g.restore(); };
 const drop = (g, i, x, y, w, turn, k, a) => { g.save(); g.translate(x, y); g.rotate((turn + (1 - k) * -14 + Math.sin(a * 2.2) * 1.1) * Math.PI / 180); g.scale(k, k); g.shadowColor = "#0008"; g.shadowBlur = 34; g.shadowOffsetY = 18; g.drawImage(i, -w / 2, -w * i.height / i.width / 2, w, w * i.height / i.width); g.restore(); };
 const land = a => a <= 0 ? 0 : a >= .42 ? 1 : 1 - Math.exp(-11 * a) * Math.cos(15 * a) * (1 - a / .42);          // arrives fast, goes a little past, sits
-const pops = async (g, s, t) => { for (const p of s.pops) if (t >= p.at && t < p.to) { const im = await pic(`prop-${p.prop}.webp`), a = t - p.at, k = land(a) * (1 - cl((t - p.to + .12) / .12) ** 2); let { x, y, w } = p; if (p.fit) w *= Math.min(1, .9 * im.width / im.height);
+const pops = async (g, s, t) => { for (const p of s.pops) if (t >= p.at && t < p.to) { const im = await pic(`prop-${p.prop}.webp`), a = L.step ? Math.floor((t - p.at) * L.step + 1e-4) / L.step + .06 : t - p.at, k = land(a) * (1 - cl((t - p.to + .12) / .12) ** 2); let { x, y, w } = p; if (p.fit) w *= Math.min(1, .9 * im.width / im.height);
   if (p.on) { const [z, vx, vy] = view(s, t), l = Math.min(1 - 1 / z, Math.max(0, vx - .5 / z)), o = Math.min(1 - 1 / z, Math.max(0, vy - .5 / z)); x = (x / W - l) * z * W; y = (y / H - o) * z * H; w *= z; }
+  if (L.burst && k > .01) { g.save(); g.translate(x, y); g.rotate(a * .5); g.fillStyle = E.key; g.strokeStyle = "#111"; g.lineWidth = 12; g.beginPath(); const r = w * .74 * k; for (let i = 0; i < 28; i++) g.lineTo(Math.cos(i * Math.PI / 14) * r * (i % 2 ? .74 : 1 + rough[i] * .16), Math.sin(i * Math.PI / 14) * r * (i % 2 ? .74 : 1 + rough[i] * .16)); g.closePath(); g.stroke(); g.fill(); g.restore(); }
   if (k > .01) drop(g, p.bare ? im : sticker(im, p.prop), x, y, w, p.turn || 0, k, a); } };
 const poster = async (g, s, t) => { const a = t - s.at, c = s.poster, paper = await pic("prop-paper.webp"), im = await pic(`${s.clip}/${nr(s, t)}.jpg`), face = im;
   const near = 1.05 + .02 * a; g.filter = "blur(22px) brightness(.5)"; g.drawImage(im, -W * (near - 1) / 2, -H * (near - 1) / 2, W * near, H * near); g.filter = "none";
@@ -70,9 +124,61 @@ const chat = async (g, s, t, im) => { const a = t - s.at, near = 1.05 + .02 * a,
   g.fillStyle = "#111"; g.textAlign = "center"; g.font = `600 44px "Segoe UI", system-ui, "Segoe UI Emoji"`; g.fillText(c.title, W / 2, y0 + 238); g.fillStyle = "#0001"; g.fillRect(x0, y0 + 268, w, 3); let y = y0 + 314; g.textAlign = "left"; g.font = font(58);
   rows.forEach((r, i) => { const m = land(a - .2 - i * .6), wide = Math.max(...r.text.map(x => g.measureText(x).width)) + 76, x = r.mine ? x0 + w - 40 - wide : x0 + 40; if (m > 0) { g.save(); g.translate(r.mine ? x + wide : x, y + r.h); g.scale(m, m); g.translate(r.mine ? -wide : 0, -r.h); g.fillStyle = r.mine ? "#2f7cf6" : "#e8e8ed"; g.beginPath(); g.roundRect(0, 0, wide, r.h, 44); g.fill();
     g.fillStyle = r.mine ? "#fff" : "#111"; r.text.forEach((l, j) => g.fillText(l, 38, 76 + j * 72)); g.restore(); } y += r.h + 26; }); g.restore(); };
-const cards = { list, form, badge, chat };
+// five more kinds, all drawn here and unbranded: a note typed on a phone, notifications on a locked phone, a search as it is typed, a receipt that prints, a level that runs out
+const UI = z => `${z}px "Segoe UI", system-ui, "Segoe UI Emoji"`, back = (g, im, a, dim = .55) => { const near = 1.05 + .02 * a; g.filter = `blur(22px) brightness(${dim})`; g.drawImage(im, -W * (near - 1) / 2, -H * (near - 1) / 2, W * near, H * near); g.filter = "none"; };
+const wrap = (g, text, wide) => { const rows = [""]; for (const x of String(text).split(" ")) { const n = (rows.at(-1) + " " + x).trim(); if (g.measureText(n).width > wide && rows.at(-1)) rows.push(x); else rows[rows.length - 1] = n; } return rows; };
+const typed = (text, a, from, speed = 22) => String(text).slice(0, Math.max(0, Math.floor((a - from) * speed)));
+const notes = async (g, s, t, im) => { const a = t - s.at, c = s.poster, k = out(a / .25), w = 940, x0 = (W - w) / 2; back(g, im, a);
+  g.font = `700 ${UI(66)}`; const title = wrap(g, c.title, w - 140); g.font = UI(62); const rows = c.lines.map(l => wrap(g, l, w - 190)); const h = 240 + title.length * 80 + rows.reduce((n, r) => n + r.length * 80 + 34, 0) + 50, y0 = (H - h) / 2 - 40 + (1 - k) * 240;
+  g.save(); g.globalAlpha = cl(a / .1); g.shadowColor = "#000a"; g.shadowBlur = 60; g.shadowOffsetY = 30; g.fillStyle = "#fffdf6"; g.beginPath(); g.roundRect(x0, y0, w, h, 56); g.fill(); g.shadowColor = "transparent";
+  g.fillStyle = "#d9a400"; g.font = `600 ${UI(44)}`; g.textAlign = "left"; g.fillText("‹ Notes", x0 + 44, y0 + 84); g.textAlign = "right"; g.fillText("Done", x0 + w - 44, y0 + 84); g.textAlign = "left";
+  g.fillStyle = "#1a1a1a"; g.font = `700 ${UI(66)}`; title.forEach((r, i) => g.fillText(r, x0 + 70, y0 + 200 + i * 80)); let y = y0 + 200 + title.length * 80 + 30, at = .3, last = [x0 + 70, y], speed = Math.max(32, c.lines.join("").length / 1.3);     // done typing by 1.9 s, so the last line can be read
+  g.font = UI(62); for (const r of rows) { for (const line of r) { const shown = typed(line, a, at, speed); if (shown) { g.fillText("•", x0 + 70, y + 46); g.fillText(shown, x0 + 120, y + 46); last = [x0 + 120 + g.measureText(shown).width + 6, y]; } at += line.length / speed + .04; y += 80; } y += 34; at += .12; }
+  if (a % .8 < .45) { g.fillStyle = "#d9a400"; g.fillRect(last[0], last[1] - 2, 5, 66); } g.restore(); };
+const lock = async (g, s, t, im) => { const a = t - s.at, c = s.poster, m_ = /^(\d{1,2}:\d\d)(?:\s*[AP]M)?\s*(.*)$/i.exec(c.title), clock = m_ ? m_[1] : "9:41", day = m_ ? m_[2] || "Tuesday" : c.title;
+  back(g, im, a, .7); g.fillStyle = "#0004"; g.fillRect(0, 0, W, H); g.fillStyle = "#fff"; g.textAlign = "center"; g.font = `300 ${UI(250)}`; g.fillText(clock, W / 2, 470); g.font = `600 ${UI(46)}`; g.fillText(day, W / 2, 230);
+  const tint = ["#34c759", "#0a84ff", "#ff9f0a", "#ff375f"]; c.lines.forEach((l, i) => { const m = land(a - .25 - i * .55); if (m <= 0) return; const [who, ...rest] = l.split(":"), msg = rest.join(":").trim() || who, y = 640 + i * 250;
+    g.save(); g.translate(W / 2, y + 100); g.scale(m, m); g.translate(-W / 2, -(y + 100)); g.fillStyle = "#f2f2f7e8"; g.shadowColor = "#0006"; g.shadowBlur = 30; g.beginPath(); g.roundRect(60, y, W - 120, 210, 46); g.fill(); g.shadowColor = "transparent";
+    g.fillStyle = tint[[...new Set(c.lines.map(x => x.split(":")[0].trim()))].indexOf(who.trim()) % 4]; g.beginPath(); g.roundRect(96, y + 44, 104, 104, 26); g.fill(); g.fillStyle = "#fff"; g.font = `700 ${UI(56)}`; g.fillText((who.trim()[0] || "•").toUpperCase(), 148, y + 116);
+    g.textAlign = "left"; g.fillStyle = "#111"; g.font = `700 ${UI(46)}`; g.fillText(rest.length ? who.trim() : "Messages", 232, y + 88); g.fillStyle = "#8a8a8e"; g.font = UI(38); g.textAlign = "right"; g.fillText(i === c.lines.length - 1 ? "now" : `${(c.lines.length - 1 - i) * 3}m ago`, W - 100, y + 88);
+    g.textAlign = "left"; g.fillStyle = "#222"; g.font = UI(52); g.fillText(wrap(g, msg, W - 360)[0], 232, y + 156); g.textAlign = "center"; g.restore(); }); };
+const search = async (g, s, t, im) => { const a = t - s.at, c = s.poster, k = out(a / .25), w = 960, x0 = (W - w) / 2, y0 = 600 + (1 - k) * 200, q = typed(c.title, a, .2, 18), done = .2 + c.title.length / 18;
+  back(g, im, a); g.save(); g.globalAlpha = cl(a / .1); g.shadowColor = "#0009"; g.shadowBlur = 50; g.shadowOffsetY = 24; const open = cl((a - done - .15) / .25), box = 150 + open * (c.lines.length * 120 + 30);
+  g.fillStyle = "#fff"; g.beginPath(); g.roundRect(x0, y0, w, box, 75); g.fill(); g.shadowColor = "transparent"; const glass = (x, y, r, col) => { g.strokeStyle = col; g.lineWidth = r * .28; g.beginPath(); g.arc(x, y, r, 0, 7); g.stroke(); g.beginPath(); g.moveTo(x + r * .72, y + r * .72); g.lineTo(x + r * 1.5, y + r * 1.5); g.stroke(); };
+  glass(x0 + 80, y0 + 68, 22, "#777"); g.fillStyle = "#111"; g.font = UI(56); g.textAlign = "left"; g.fillText(q, x0 + 140, y0 + 94); if (a < done + .3 && a % .7 < .4) { g.fillStyle = "#1a73e8"; g.fillRect(x0 + 146 + g.measureText(q).width, y0 + 42, 5, 66); }
+  if (open > 0) { g.fillStyle = "#0001"; g.fillRect(x0 + 40, y0 + 150, w - 80, 3); c.lines.forEach((l, i) => { const m = cl((a - done - .2 - i * .18) / .15), y = y0 + 150 + 30 + i * 120; if (!m) return; g.globalAlpha = m; glass(x0 + 80, y + 50, 17, "#9a9a9a");
+    const head = l.toLowerCase().startsWith(c.title.toLowerCase()) ? l.slice(0, c.title.length) : ""; g.font = UI(52); g.fillStyle = "#555"; g.fillText(head, x0 + 140, y + 68); const hw = g.measureText(head).width; g.font = `700 ${UI(52)}`; g.fillStyle = "#111"; let rest = l.slice(head.length); const room = w - 200 - hw; if (g.measureText(rest).width > room) { while (rest && g.measureText(rest + "…").width > room) rest = rest.slice(0, -1); rest = rest.trimEnd() + "…"; } g.fillText(rest, x0 + 140 + hw, y + 68); g.font = UI(52); }); }
+  g.restore(); };
+const receipt = async (g, s, t, im) => { const a = t - s.at, c = s.poster, w = 760, x0 = (W - w) / 2, mono = z => `700 ${z}px Consolas, "Courier New", monospace`, rows = c.lines.map(l => { const [item, ...p] = l.split(":"); return [item.trim().toUpperCase(), p.join(":").trim()]; });
+  const h = 330 + rows.length * 92 + 150, top = 260, shown = Math.min(h, h * out((a - .1) / (1.2 + rows.length * .12))); back(g, im, a); g.fillStyle = "#1b1b1f"; g.beginPath(); g.roundRect(x0 - 70, top - 70, w + 140, 110, 30); g.fill(); g.fillStyle = "#000"; g.fillRect(x0 - 20, top - 20, w + 40, 18);
+  g.save(); g.beginPath(); g.rect(x0 - 40, top, w + 80, shown + 30); g.clip(); g.translate(0, shown - h); g.shadowColor = "#0008"; g.shadowBlur = 40; g.shadowOffsetY = 20; g.fillStyle = "#fbfaf4"; g.beginPath(); g.moveTo(x0, top); g.lineTo(x0 + w, top);
+  for (let i = 0; i <= 20; i++) g.lineTo(x0 + w - i * w / 20, top + h + (i % 2 ? 0 : 22)); g.closePath(); g.fill(); g.shadowColor = "transparent"; g.fillStyle = "#222"; g.textAlign = "center"; g.font = mono(64); g.fillText(c.title.toUpperCase(), W / 2, top + 120); g.font = mono(34); g.fillText("THANK YOU FOR YOUR VISIT", W / 2, top + 175);
+  const dash = y => { g.font = mono(40); g.fillText("-".repeat(30), W / 2, y); }; dash(top + 240); g.textAlign = "left"; rows.forEach(([item, price], i) => { const y = top + 320 + i * 92, last = i === rows.length - 1; if (last) { g.textAlign = "center"; dash(y - 50); g.textAlign = "left"; }
+    g.font = mono(last ? 58 : 46); g.fillText(item, x0 + 50, y + (last ? 30 : 0)); g.textAlign = "right"; g.fillText(price, x0 + w - 50, y + (last ? 30 : 0)); g.textAlign = "left"; }); g.restore(); };
+const level = async (g, s, t, im) => { const a = t - s.at, c = s.poster, k = out(a / .25), from = parseFloat(c.lines[0]) || 100, to = parseFloat(c.lines[1]) || 0, run = io((a - .45) / 1.3), now = Math.round(mix(from, to, run)), low = now <= 20, w = 900, x0 = (W - w) / 2, y0 = 640 + (1 - k) * 220;
+  const shake = low && run >= 1 ? Math.sin(a * 60) * 8 * Math.exp(-3 * (a - 1.75)) : 0; back(g, im, a); g.save(); g.translate(shake, 0); g.globalAlpha = cl(a / .1); g.shadowColor = "#000a"; g.shadowBlur = 60; g.shadowOffsetY = 30; g.fillStyle = "#16171c"; g.beginPath(); g.roundRect(x0, y0, w, c.lines[2] ? 760 : 620, 60); g.fill(); g.shadowColor = "transparent";
+  g.fillStyle = "#fff"; g.textAlign = "center"; g.font = "900 100px Archivo"; const z = Math.min(96, 100 * (w - 120) / g.measureText(c.title).width); g.font = `900 ${z}px Archivo`; g.fillText(c.title, W / 2, y0 + 150);
+  const bx = x0 + 90, by = y0 + 230, bw = w - 220, bh = 170, col = now > 50 ? "#34c759" : now > 20 ? "#ffcc00" : "#ff3b30"; g.strokeStyle = "#fff"; g.lineWidth = 12; g.beginPath(); g.roundRect(bx, by, bw, bh, 34); g.stroke(); g.fillStyle = "#fff"; g.beginPath(); g.roundRect(bx + bw + 14, by + 50, 30, 70, 10); g.fill();
+  g.fillStyle = col; g.beginPath(); g.roundRect(bx + 18, by + 18, Math.max(8, (bw - 36) * now / 100), bh - 36, 20); g.fill(); g.fillStyle = low ? col : "#fff"; g.font = "900 120px Archivo"; g.fillText(`${now}%`, W / 2, y0 + 545);
+  if (c.lines[2] && run >= 1) { g.globalAlpha = cl((a - 1.8) / .2); g.fillStyle = "#ff3b30"; g.font = "800 54px Archivo"; g.fillText(String(c.lines[2]).toUpperCase(), W / 2, y0 + 670); } g.restore(); };
+const cards = { list, form, badge, chat, notes, lock, search, receipt, level };
+
+// the spoken words in the look of this video: some come row by row, some each on its own beat
+const spoken = (box, c, t) => { const look = NAME, now = c.findLast(w => t >= w.at) || c[0], put = (w, css) => `<b class="${w.key ? "key" : ""}" style="${css}">${w.word}</b>`; box.className = look;
+  if (look === "punch") { const k = out((t - now.at) / .12); box.innerHTML = put(now, `transform:scale(${mix(.72, 1, k)})`); const w = box.firstChild.offsetWidth; box.style.fontSize = ""; if (w > 960) { box.style.fontSize = 190 * 960 / w + "px"; } return; }
+  box.innerHTML = c.map((w, i) => { const own = out((t - w.at) / .14), row = out((t - c[0].at - i * .05) / .16);
+    if (look === "tape") return put(w, `opacity:${t >= w.at ? 1 : 0};transform:translateY(${(1 - own) * -22}px) rotate(${[-2.2, 1.4, -.8][i % 3]}deg) scale(${mix(1.15, 1, own)})`);
+    if (look === "loud") return put(w, `opacity:${t >= w.at ? 1 : 0};transform:scale(${mix(.5, 1, own) + .14 * Math.sin(Math.PI * own)}) rotate(${w.key ? -3 : 0}deg)`);
+    if (look === "headline") return put(w, `clip-path:inset(0 ${(1 - row) * 100}% 0 0)`);
+    if (look === "poster") return put(w, `opacity:${t >= w.at ? 1 : 0};transform:scale(${mix(1.35, 1, own)})`);
+    if (look === "camcorder") return put(w, `opacity:${t >= w.at ? 1 : 0}`);
+    if (look === "karaoke") return put(w, `opacity:${row};transform:scale(${now === w ? 1 + .07 * Math.sin(Math.PI * cl((t - w.at) / .25)) : 1});--k:${cl((t - w.at) / Math.max(.12, ((c[i + 1] || {}).at || w.to || w.at + .3) - w.at))}`);
+    if (look === "diary") return put(w, `opacity:${cl((t - w.at) / .1)};transform:rotate(${[-1.6, 1, -.5][i % 3]}deg);--k:${out((t - w.at) / .3)}`);
+    if (look === "film") return put(w, `opacity:${cl((t - c[0].at) / .3)}`);
+    return put(w, `opacity:${row};transform:translateY(${(1 - row) * 26}px);--k:${out((t - w.at) / .2)}${look === "marker" && t < w.at + .05 ? ";color:#fff" : ""}`); }).join(""); const wide = Math.max(box.scrollWidth, [...box.children].reduce((n, x) => n + x.offsetWidth, 0)); if (wide > 1010) box.innerHTML = `<span style="display:inline-block;zoom:${1000 / wide}">${box.innerHTML}</span>`; };
+
 window.seek = async t => {
-  await document.fonts.load("900 100px Archivo"); const s = E.shots.findLast(s => t >= s.at - 1e-4) || E.shots[0], show = (q, k) => { $(q).style.opacity = k; };
+  await Promise.all(["900 100px Archivo", ...(L.tall ? ["900 extra-condensed 100px Archivo"] : []), ...(NAME === "film" ? ["500 88px Newsreader"] : [])].map(f => document.fonts.load(f))); const s = E.shots.findLast(s => t >= s.at - 1e-4) || E.shots[0], show = (q, k) => { $(q).style.opacity = k; };
   if (s.poster) { show("#card", 0); G.globalAlpha = 1; const kind = cards[s.poster.kind]; await (kind ? kind(G, s, t, await pic(`${s.clip}/${nr(s, t)}.jpg`)) : poster(G, s, t)); }
   else if (s.card) {
     const im = await pic(`${s.clip}/c${nr(s, t)}.webp`), a = t - s.at, st = sticker(im, s.clip), k = out(a / .35), [cx, cy, zoom] = s.card.at; G.fillStyle = E.accent; G.fillRect(0, 0, W, H);
@@ -81,14 +187,17 @@ window.seek = async t => {
     $("#card h1").textContent = s.card.title; $("#card p").textContent = s.card.text; const w = out((a - .1) / .35); $("#card").style.transform = `translateY(${(1 - w) * 60}px)`; show("#card", w);
   } else {
     show("#card", 0); const n = Math.abs(view(s, t)[0] - view(s, t + .02)[0]) > .006 ? 8 : 1;               // a real shutter while the camera moves in
-    for (let i = 0; i < n; i++) { await scene(P, s, t + i / n * .021); G.globalAlpha = 1 / (i + 1); G.drawImage(part, 0, 0); } G.globalAlpha = 1; await pops(G, s, t);
+    if (s.spot && t >= s.spot.at && t < s.spot.to) await spot(G, s, t); else {
+    for (let i = 0; i < n; i++) { await scene(P, s, t + i / n * .021); G.globalAlpha = 1 / (i + 1); G.drawImage(part, 0, 0); } G.globalAlpha = 1; await pops(G, s, t); }
+    const was = E.shots[E.shots.indexOf(s) - 1], long = LONG[L.cut], k = (t - s.at) / long; if (s.turn && was && !was.poster && k < 1) { Q.drawImage(G.canvas, 0, 0); await scene(P, was, t); over[L.cut](G, part, last, k); }
   }
+  coat(G, t);
   const c = E.caps.findLast(c => t >= c[0].at), on = c && t < c.at(-1).to; show("#cap", on ? 1 : 0); show("#shade", on ? 1 : 0);
-  if (on) $("#cap").innerHTML = c.map((w, i) => { const k = out((t - c[0].at - i * .05) / .16); return `<b class="${w.key ? "key" : ""}" style="opacity:${k};transform:translateY(${(1 - k) * 26}px)">${w.word}</b>`; }).join("");
+  if (on) spoken($("#cap"), c, t);
   // the day, or the clock of a phone that was left filming: its seconds run and its light blinks
   const clock = /^(\d+:\d\d)(.*)$/.exec(s.stamp || ""), sec = String(Math.floor(t) % 60).padStart(2, "0"); hook = s.hook && t < s.at + s.hook.to ? s.hook : null; show("#stamp", s.stamp && !s.poster && !hook ? 1 : 0);
   // typed over the first seconds like people do it in the app; there from the first frame, it is what stops the thumb
-  show("#hook", hook ? cl((s.at + s.hook.to - t) / .15) : 0); if (hook) { $("#hook").style.top = hook.y + "px"; $("#hook b").textContent = hook.text; }
+  show("#hook", hook ? cl((s.at + s.hook.to - t) / .15) : 0); if (hook) { $("#hook").className = NAME; $("#hook").style.top = hook.y + "px"; $("#hook b").textContent = hook.text; }
   if (s.stamp) $("#stamp").innerHTML = clock ? `<i style="opacity:${t % 1 < .6 ? 1 : .15}"></i>${clock[1]}:${sec}${clock[2]}` : s.stamp;
   const p = E.score.findLast(p => t >= p.at), first = E.score[0]; show("#bug", p && !s.card && !s.poster ? 1 : 0);
   if (p) { const was = E.score[E.score.indexOf(p) - 1] || { a: 0, b: 0 }, k = out((t - p.at - .12) / .45), enter = out((t - first.at) / .4), roll = (a, b) => a === b ? `<div>${b}</div>` : `<div style="transform:translateY(${-k * 100}%)">${a}</div><div style="transform:translateY(${(1 - k) * 100}%);color:${E.key}">${b}</div>`;

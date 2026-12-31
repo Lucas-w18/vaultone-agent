@@ -1,6 +1,6 @@
-"""Wake-up loop: run jobs on a schedule, forever, one at a time.
+"""Wake-up loop: run jobs by time or event, one at a time.
 
-A job is a name, an interval and a function. Last-run times persist in a JSON
+Last-run times, observations and pending events persist in a JSON
 file, so a restart neither re-runs everything at once nor forgets a job. A job
 that raises is logged and retried with backoff; it never kills the loop. One
 scheduler per state file (an OS file lock), so two copies cannot double-run.
@@ -14,7 +14,7 @@ scheduler per state file (an OS file lock), so two copies cannot double-run.
         model: build_model             # optional, default model otherwise
         push: now                      # optional: its answer skips the daily digest
 
-Agents with `every:` and `task:` (<home>/agents/*.md) are jobs too, named
+Agents with a schedule and `task:` (<home>/agents/*.md) are jobs too, named
 @agent. Jobs run unattended through the normal gate. Nobody is there to
 answer an Ask, so every Ask is denied and lands in HANDOFF.md as refused,
 unless the agent has `permissions: auto` (every Ask approved; Nevers still refuse).
@@ -31,7 +31,8 @@ import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from . import inbox, notify
+from . import events, inbox, notify
+from .agents import after_cycle, clock_time, triggers
 
 _EVERY = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([smhd]?)\s*$")
 DAY = 86400.0
@@ -58,13 +59,17 @@ def next_at(hhmm: str, after: float) -> float:
 @dataclass
 class Job:
     name: str
-    every: float                       # seconds between successful runs
+    every: float                       # seconds between successful runs, zero for events alone
     fn: Callable[[], object]           # its return value is logged (str() of it, clipped)
     backoff: float = 300.0             # first retry after a failure; doubles, capped at `every`
     woken: Callable[[float], bool] | None = None   # (last start) -> was an early run asked for since then?
     at: str = ""                       # HH:MM: after a success, run at that local time instead of after `every`
     gpu: bool = False                  # needs the GPU: not started while the owner has paused it
     eases: bool = False                # comes less often while it finds nothing to do
+    on: tuple = ()
+    dispatcher: Callable | None = None
+    details: str = ""
+    isolated: bool = False
 
 
 QUIET = "HEARTBEAT_OK"
@@ -117,7 +122,7 @@ class Scheduler:
         """Make a job due now ("Run now" on the phone); the loop wakes for it."""
         if name not in {j.name for j in self.jobs}:
             raise KeyError(name)
-        self.state[name] = {**self.state.get(name, {}), "last": 0.0, "ok": True, "failures": 0}
+        self.state[name] = {**self.state.get(name, {}), "manual": True, "ok": True, "failures": 0}
         self._save()
         self._wake.set()
 
@@ -143,33 +148,71 @@ class Scheduler:
     def _save(self) -> None:
         tmp = self.state_path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(self.state, f, indent=1)
+            f.write(json.dumps(self.state, separators=(",", ":")))
         os.replace(tmp, self.state_path)
 
-    def next_run(self, job: Job) -> float:
-        s = self.state.get(job.name)
-        if not s or not s["last"]:
-            return 0.0                                    # never ran, or run_soon: due now
-        if job.woken and job.woken(s["last"]):
+    def next_run(self, job: Job) -> float | None:
+        s = self.state.get(job.name, {})
+        last = s.get("last", 0)
+        if s.get("manual") or job.woken and job.woken(last):    # somebody asked for it: that does not wait out a failure
             return 0.0
-        if s.get("ok", True):
-            idle = s.get("quiet", 0) - QUIET_RUNS + 1 if job.eases else 0
-            wait = max(job.every, min(job.every * 2 ** min(idle, 9), QUIET_MOST)) if idle > 0 else job.every
-            return next_at(job.at, s["last"]) if job.at else s["last"] + wait
-        return s["last"] + min(job.backoff * 2 ** (s.get("failures", 1) - 1), job.every)
+        pending = events.details(job, s.get("sources", {}))
+        if s.get("retry_events") and not pending and not job.every:
+            return None
+        if not s.get("ok", True):
+            return last + min(job.backoff * 2 ** min(s.get("failures", 1) - 1, 20), job.every or DAY)
+        if pending:
+            return 0.0
+        if not job.every and not job.at:
+            return None
+        if "last" not in s:
+            return 0.0
+        idle = s.get("quiet", 0) - QUIET_RUNS + 1 if job.eases else 0
+        wait = max(job.every, min(job.every * 2 ** min(idle, 9), QUIET_MOST)) if idle > 0 else job.every
+        return next_at(job.at, last) if job.at else last + wait
+
+    def _log(self, rec):
+        if self.log_path:
+            with open(self.log_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+    def _finished(self, job, result):
+        # Record delivery in the same atomic save as the producer's success.
+        if not job.name.startswith("@") or job.isolated or result.startswith(("blocked:", "step_cap:", "error:")):
+            return
+        name = job.name[1:]
+        for other in self.jobs:
+            if ("after", name) in other.on and not other.isolated:
+                sources = self.state.setdefault(other.name, {}).setdefault("sources", {})
+                sources["after:" + name] = {"pending": [f"{job.name} finished: {result[:500]}"]}
 
     def tick(self) -> list[dict]:
-        """Run every due job once, in order. Returns one log record per run."""
+        """Look before starting any work so changes during a long job survive."""
         out = []
+        pages = events.Pages()
         for job in self.jobs:
-            if self.clock() < self.next_run(job) or job.gpu and self.paused():
+            if job.on:
+                sources = self.state.setdefault(job.name, {}).setdefault("sources", {})
+
+                def warn(message, name=job.name):
+                    self._log({"job": name, "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(self.clock())),
+                               "ok": False, "error": message})
+
+                if events.poll(job, sources, self.clock(), warn, pages):
+                    self._save()
+        for job in self.jobs:
+            due = self.next_run(job)
+            if due is None or self.clock() < due or job.gpu and self.paused():
                 continue
             t0 = self.clock()
             prev = self.state.get(job.name, {})
             # recorded before it runs: a run cut short (gateway restart) waits for its next
             # slot instead of starting over on every restart
-            self.state[job.name] = {**prev, "last": t0, "ok": prev.get("ok", True)}
+            self.state[job.name] = {**prev, "manual": False, "last": t0, "ok": prev.get("ok", True)}
             self._save()
+            sources = prev.get("sources", {})
+            job.details = events.details(job, sources)
+            has_events = bool(job.details)
             self.running = job.name
             try:
                 result, ok = job.fn(), True
@@ -179,15 +222,22 @@ class Scheduler:
                 rec = {"error": f"{type(e).__name__}: {e}", "trace": traceback.format_exc()[-1500:]}
             finally:
                 self.running = None
+                job.details = ""
+            if ok:
+                for kind, value in job.on:
+                    source = sources.get(kind + ":" + value, {})
+                    if not source.get("blocked"):
+                        source.pop("pending", None)
+                self._finished(job, rec["result"])
             quiet = ok and rec["result"].partition(": ")[2].upper().startswith(QUIET)
             self.state[job.name] = {"last": t0, "ok": ok, "failures": 0 if ok else prev.get("failures", 0) + 1,
+                                    **({"retry_events": True} if has_events and not ok else {}),
+                                    **({"sources": sources} if job.on else {}),
                                     **({"quiet": prev.get("quiet", 0) + 1} if quiet else {})}
             self._save()
             rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t0)), "job": job.name,
                    "ok": ok, "seconds": round(self.clock() - t0, 1), **rec}
-            if self.log_path:
-                with open(self.log_path, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            self._log(rec)
             out.append(rec)
         return out
 
@@ -202,7 +252,7 @@ class Scheduler:
                     if on_run:
                         with contextlib.suppress(Exception):  # showing a result must never stop the schedule
                             on_run(rec)
-                wait = min((self.next_run(j) for j in self.jobs), default=self.clock() + max_sleep)
+                wait = min((t for j in self.jobs if (t := self.next_run(j)) is not None), default=self.clock() + max_sleep)
                 self._nap(max(1.0, min(max_sleep, wait - self.clock())))
 
 
@@ -242,7 +292,8 @@ class _Open:
             os.remove(self.path)
 
 
-def prompt_job(project, name: str, every, prompt, model: str | None = None, agent=None, urgent: bool = False) -> Job:
+def prompt_job(project, name: str, every, prompt, model: str | None = None, agent=None, urgent: bool = False,
+               *, on=(), at="") -> Job:
     """A job that runs one unattended agent turn in a fresh session. Its final
     answer (unless it is HEARTBEAT_OK) or its failure goes into the daily digest,
     or to the phone at once if urgent. prompt may be a function (read at run time)."""
@@ -297,14 +348,14 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
             if kind == "thinking" and data.get("step", 1) > 1:
                 turn.next_step(client)                   # a phone message waits for one step, not for the shift
         try:
-            res = s.run_turn(client, d, task + SCHEDULED_NOTE, step_cap=SCHEDULED_STEPS,
+            res = s.run_turn(client, d, task + job.details + SCHEDULED_NOTE, step_cap=SCHEDULED_STEPS,
                              handoff_path=proj.handoff_path, on_event=on_event)
         except Exception as e:
             rec.end("error", f"{type(e).__name__}: {e}")
             raise
         rec.end(res.stop_reason, res.text or res.reason or "")
         s.close(proj.state_path, res)
-        if res.stop_reason == "error":
+        if res.stop_reason == "error" or job.details and res.stop_reason != "done":
             raise RuntimeError(res.reason or "model error")
         if mail:
             mail.done()                                  # a failed run leaves its messages for the retry
@@ -316,17 +367,27 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
 
     def woken(last):
         return bool(going.cut_off()) or bool(agent and inbox.wake_asked(project.home, agent.name, last))
-    return Job(name, parse_every(every), fn, woken=woken, gpu=True, eases=bool(agent))
+
+    def dispatcher():
+        if agent and agent.mode == "chat":
+            raise PermissionError("chat has no tools")
+        proj = project.for_agent(agent)
+        return proj.dispatcher(None, agent=agent, checks_only=True)
+
+    interval = parse_every(every) if every else (DAY if at else 0)
+    job = Job(name, interval, fn, woken=woken, gpu=True,
+              eases=bool(agent), on=on, at=at, dispatcher=dispatcher, isolated=bool(agent and agent.isolated))
+    return job
 
 
 def mail_jobs(project, agents) -> list[Job]:
     """One run for each agent without a schedule that has a message from you."""
     return [prompt_job(project, "@" + a.name, MAIL_RETRY, MAIL_TASK, agent=a) for a in agents.values()
-            if not a.every and inbox.can_receive(a) and inbox.unread(project.home, a.name)]
+            if not a.task and inbox.can_receive(a) and inbox.unread(project.home, a.name)]
 
 
 def load_prompt_jobs(project, path: str | None = None) -> list[Job]:
-    """schedule.yaml jobs (if the file exists) + every agent with every/task."""
+    """schedule.yaml jobs (if the file exists) + every scheduled agent."""
     import yaml
     path = path or os.path.join(project.home, "schedule.yaml")
     data = {}
@@ -335,14 +396,22 @@ def load_prompt_jobs(project, path: str | None = None) -> list[Job]:
             data = yaml.safe_load(f) or {}
     agents, _ = project.agents()
     from .learn import recap_prompt
-    jobs = [prompt_job(project, "@" + a.name, a.every, recap_prompt(project.for_agent(a) if a.isolated else project, a) if a.memory else a.task, agent=a)
-            for a in agents.values() if a.every] + mail_jobs(project, agents)
+    jobs = [prompt_job(project, "@" + a.name, a.every, recap_prompt(project.for_agent(a) if a.isolated else project, a) if a.memory else a.task,
+                       agent=a, on=a.on, at=a.at)
+            for a in agents.values() if a.task] + mail_jobs(project, agents)
     for j in data.get("jobs") or []:
-        if not isinstance(j, dict) or not j.get("name") or not j.get("prompt") or not j.get("every"):
-            raise ValueError(f"{path}: each job needs name, every and prompt: {j!r}")
+        if not isinstance(j, dict) or not isinstance(j.get("name"), str) or not j["name"] or not j.get("prompt"):
+            raise ValueError(f"{path}: each job needs a name and prompt")
+        on, at = triggers(j), clock_time(j)
+        if not (j.get("every") or on or at):
+            raise ValueError(f"{path}: {j['name']} needs every, at or on")
         if j.get("push", "digest") not in ("now", "digest"):
             raise ValueError(f"{path}: push is now or digest: {j!r}")
-        jobs.append(prompt_job(project, j["name"], j["every"], j["prompt"], j.get("model"), urgent=j.get("push") == "now"))
+        jobs.append(prompt_job(project, j["name"], j.get("every"), j["prompt"], j.get("model"),
+                               urgent=j.get("push") == "now", on=on, at=at))
+    graph = {job.name.removeprefix("@"): [v for k, v in job.on if k == "after"] for job in jobs}
+    if cycle := after_cycle(graph):
+        raise ValueError(f"{path}: after cycle: " + " -> ".join(cycle))
     hb = heartbeat_job(project)
     if data.get("learn", True) is not False:
         from .learn import learn_job

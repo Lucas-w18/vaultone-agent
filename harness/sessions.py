@@ -14,6 +14,7 @@ built system prompt in slot 0.
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import secrets
@@ -21,6 +22,8 @@ from datetime import UTC, datetime
 
 from .loop import MODES, RunResult, mend, run, run_chat, spec_tokens
 from .models.client import ModelClient
+from .scheduler import SCHEDULED_NOTE
+from .shell import middle_out
 from .tools import WANTS, Dispatcher
 
 COMPACT_AT = 0.75          # fraction of context_length
@@ -77,8 +80,9 @@ def compact(client: ModelClient, messages: list[dict], keep_tail: int = KEEP_TAI
     head, old, tail = messages[:1], messages[1:cut], messages[cut:]
     if not old:
         return messages, "nothing to compact"
+    text = _render(old)       # what is summarized must itself fit the model, or the summary fails and all of it is lost
     r = client.complete([{"role": "system", "content": SUMMARY_PROMPT},
-                         {"role": "user", "content": _render(old)}])
+                         {"role": "user", "content": middle_out(text, client.cfg.context_length * 2)}])
     if r.error or not r.text.strip():
         summary = (f"[{len(old)} earlier messages were dropped to fit the context window; "
                    f"summarization failed: {r.error or 'empty summary'}]")
@@ -93,6 +97,32 @@ def compact(client: ModelClient, messages: list[dict], keep_tail: int = KEEP_TAI
     return head + [note] + tail, reason
 
 
+@functools.lru_cache(maxsize=1024)
+def _row(path: str, _changed: int, _size: int) -> dict:
+    """What a list of chats says about one. The app asks every few seconds and nearly all are as they were."""
+    first_user, last, model, mode, n, scheduled = "", "", "", "agent", 0, False
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if ev.get("type") in ("meta", "mode", "model"):
+                model = ev.get("model", model)
+                mode = ev.get("mode") if ev.get("mode") in MODES else mode
+            elif ev.get("type") == "message":
+                n += 1
+                role, text = ev["message"].get("role"), ev["message"].get("display", ev["message"].get("content"))
+                if role == "user" and not first_user:
+                    first_user = (text or "")[:80]
+                    scheduled = SCHEDULED_NOTE in (text or "")
+                if role in ("user", "assistant") and isinstance(text, str) and text.strip():
+                    last = text
+            elif ev.get("type") == "snapshot" and "points" in ev:            # rewound: what came after is not what this chat says last
+                last = next((m["content"] for m in reversed(ev["messages"]) if m.get("role") in ("user", "assistant") and m.get("content")), "")
+    return {"id": os.path.basename(path)[:-6], "model": model, "mode": mode, "messages": n, "first": first_user, "last": " ".join(last[:400].split()), "scheduled": scheduled}
+
+
 class Session:
     def __init__(self, sessions_dir: str, model: str, sid: str | None = None, mode: str = "agent"):
         if mode not in MODES:
@@ -103,8 +133,12 @@ class Session:
         self.path = os.path.join(sessions_dir, f"{self.id}.jsonl")
         self.model = model
         self.messages: list[dict] = []
+        from .goals import Goal
+        self.goal = Goal(self)
         self.turns = 0
         self.compactions = 0
+        self.points: list[tuple[str, str]] = []       # the person's messages, each with the files as they were before it
+        self.scale = 1.0      # real tokens per estimated one, as the server last counted: code packs ~1.3x more than 4 chars a token
 
     # ── persistence ──────────────────────────────────────────────────────────
     def _write(self, obj: dict) -> None:
@@ -122,13 +156,14 @@ class Session:
         return s
 
     @classmethod
-    def resume(cls, sessions_dir: str, sid: str, system_prompt: str) -> Session:
+    def resume(cls, sessions_dir: str, sid: str, system_prompt: str, *, history: list | None = None) -> Session:
+        """For editor replay, keep the full conversation across compactions. A rewind still discards its tail."""
         path = os.path.join(sessions_dir, f"{sid}.jsonl")
         if not os.path.isfile(path):
             raise FileNotFoundError(f"no session {sid!r} in {sessions_dir}")
         s = cls(sessions_dir, "", sid)
         msgs: list[dict] = []
-        line = "\n"
+        line, files = "\n", None
         with open(path, encoding="utf-8") as f:
             for line in f:
                 try:
@@ -142,17 +177,34 @@ class Session:
                     s.mode = ev["mode"]
                 elif ev.get("type") == "model" and ev.get("model"):
                     s.model = ev["model"]
+                elif ev.get("type") == "files":
+                    files = ev.get("sha") or ""
                 elif ev.get("type") == "message":
-                    msgs.append(ev["message"])
+                    msg = ev["message"]
+                    if "prompt" in ev:
+                        msg = dict(msg, display=msg["content"], content=ev["prompt"])
+                    msgs.append(msg)
+                    if history is not None:
+                        history.append(msg)
                     s.turns += ev["message"].get("role") == "user"
+                    if files is not None and ev["message"].get("role") == "user":
+                        s.points.append((ev["message"].get("content") or "", files))
+                        files = None
                 elif ev.get("type") == "snapshot":
                     msgs = list(ev["messages"])
-                    s.compactions += 1
+                    if "points" in ev:
+                        if history is not None:
+                            history[:] = msgs
+                        s.points = [tuple(p) for p in ev["points"]]
+                    else:
+                        s.compactions += 1
         if not line.endswith("\n"):                # the next line written must not join the torn one
             with open(path, "a", encoding="utf-8") as f:
                 f.write("\n")
         s.messages = [{"role": "system", "content": system_prompt}] + [m for m in msgs if m.get("role") != "system"]
         mend(s.messages)
+        if history is not None:
+            mend(history)
         return s
 
     @staticmethod
@@ -173,28 +225,14 @@ class Session:
             return []
         out = []
         with os.scandir(sessions_dir) as entries:
-            files = [(e.name, int(e.stat().st_mtime)) for e in entries if e.name.endswith(".jsonl")]
+            sizes = {e.name: ((st := e.stat()).st_mtime_ns, st.st_size) for e in entries if e.name.endswith(".jsonl")}
+        files = [(n, ns // 10**9) for n, (ns, _) in sizes.items()]
         # The phone sorts by whole seconds, keeping reverse filename order on ties.
         files.sort(reverse=True)
         if newest is not None:
             files.sort(key=lambda f: f[1], reverse=True)
         for name, updated in files[:newest]:
-            first_user, model, mode, n = "", "", "agent", 0
-            with open(os.path.join(sessions_dir, name), encoding="utf-8") as f:
-                for line in f:
-                    try:
-                        ev = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if ev.get("type") in ("meta", "mode", "model"):
-                        model = ev.get("model", model)
-                        mode = ev.get("mode") if ev.get("mode") in MODES else mode
-                    elif ev.get("type") == "message":
-                        n += 1
-                        if not first_user and ev["message"].get("role") == "user":
-                            first_user = ev["message"].get("content", "")[:80]
-            out.append({"id": name[:-6], "model": model, "mode": mode, "messages": n, "first": first_user,
-                        "updated": updated})
+            out.append(dict(_row(os.path.join(sessions_dir, name), *sizes[name]), updated=updated))
         return out
 
     def set_model(self, model: str) -> None:
@@ -214,17 +252,34 @@ class Session:
     def maybe_compact(self, client: ModelClient, overhead: int = 0, *, force: bool = False) -> str | None:
         """Summarize the older messages once the context is nearly full. `overhead`: tokens of the tool list."""
         limit = int(client.cfg.context_length * COMPACT_AT)
-        if not force and estimate_tokens(self.messages) + overhead < limit:
+        if not force and (estimate_tokens(self.messages) + overhead) * self.scale < limit:
             return None
         self.messages, reason = compact(client, self.messages)
         self.compactions += 1
         self._write({"type": "snapshot", "messages": self.messages[1:], "reason": reason, "ts": now()})
         return reason
 
+    def moment(self, text: str, nth: int = 1) -> tuple[int, str]:
+        """Where the person said this (the nth time, counted from the end) and the files as they were before it, "" if not kept."""
+        said = [i for i, m in enumerate(self.messages) if m.get("role") == "user" and (m.get("display", m.get("content")) or "") == text]
+        kept = [i for i, (t, _) in enumerate(self.points) if t == text]
+        if not 1 <= nth <= len(said):
+            raise LookupError("that message is not in this chat any more: older ones were summarized")
+        return said[-nth], self.points[kept[-nth]][1] if nth <= len(kept) else ""
+
+    def rewind(self, text: str, nth: int = 1) -> None:
+        """Forget that message and everything after it. The file only grows: what was said stays in it."""
+        at, _ = self.moment(text, nth)
+        kept = [i for i, (t, _) in enumerate(self.points) if t == text]
+        self.points = self.points[:kept[-nth]] if nth <= len(kept) else []
+        self.messages = self.messages[:at]
+        self._write({"type": "snapshot", "messages": self.messages[1:], "points": self.points, "reason": "rewound", "ts": now()})
+
     def run_turn(self, client: ModelClient, dispatcher: Dispatcher | None, user_text: str, *,
                  images: list | None = None,
                  step_cap: int = 25, on_event=None, handoff_path: str | None = None, review=None,
-                 stream: bool = False) -> RunResult:
+                 stream: bool = False, files: str = "", goal_input: str | None = None) -> RunResult:
+        """`files`: the workspace as it was before this turn, from checkpoint(). `goal_input`: what the person wrote, where `user_text` is a goal's prompt."""
         agent = self.mode != "chat"
         if agent and dispatcher is None:
             raise ValueError("agent mode needs a dispatcher (the gate)")
@@ -234,15 +289,35 @@ class Session:
         def save() -> None:
             nonlocal saved
             for m in self.messages[saved:]:
-                self._write({"type": "message", "message": m})
+                # The owner did not write the checker feedback. Keep it out of learning and the phone transcript.
+                if goal_input is not None and m["role"] == "user":
+                    m["display"] = goal_input if m is request else ""
+                    self._write({"type": "message", "message": dict(m, content=m["display"]), "prompt": m["content"]})
+                else:
+                    if goal_input is not None and m["role"] == "assistant" and not m.get("tool_calls"):
+                        m["display"] = ""
+                    self._write({"type": "message", "message": m})
             saved = len(self.messages)
 
+        overhead = spec_tokens(dispatcher.specs()) if agent else 0
+
         def on(kind: str, data: dict) -> None:
+            nonlocal saved
+            if kind == "assistant" and (used := (data.get("usage") or {}).get("input_tokens")):
+                self.scale = max(1.0, used / max(1, estimate_tokens(self.messages[:-1]) + overhead))
+            if kind == "compacted":              # the loop summarized in the middle of a turn: what was written no longer matches
+                self.compactions += 1
+                self._write({"type": "snapshot", "messages": self.messages[1:], "reason": data.get("reason", ""), "ts": now()})
+                saved = len(self.messages)
             if kind in ("thinking", "assistant"):    # before a call runs, not only after: whoever goes on must know that it may have been sent
                 save()
             if on_event:
                 on_event(kind, data)
-        self.messages.append({"role": "user", "content": user_text, **({"images": images} if images else {})})
+        if goal_input != "":                     # the later rounds of a goal are nobody's message
+            self.points.append((goal_input or user_text, files))
+            self._write({"type": "files", "sha": files})
+        request = {"role": "user", "content": user_text, **({"images": images} if images else {})}
+        self.messages.append(request)
         calls = []
         try:
             if not agent:                        # no dispatcher is even passed down

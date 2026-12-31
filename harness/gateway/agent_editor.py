@@ -18,7 +18,7 @@ from pathlib import Path
 
 import yaml
 
-from ..agents import NAME_RE, Agent, parse
+from ..agents import NAME_RE, Agent, after_cycle, parse, triggers
 
 FILE_TOOLS = ("read_file", "view_image", "write_file", "edit_file", "list_dir", "glob", "grep", "load_skill", "memory_read",
               "search_sessions", "todo_write", "repo_map", "send", "ask_user",
@@ -59,7 +59,7 @@ def slug(text: str) -> str:
 
 def view(a: Agent) -> dict:
     every = next((k for k, v in EVERY.items() if v == a.every), "custom" if a.every else "")
-    return {"name": a.name, "description": str(a.extra.get("description") or ""), "role": a.role,
+    return {"on": [{k: v} for k, v in a.on], "at": a.at, "name": a.name, "description": str(a.extra.get("description") or ""), "role": a.role,
             "model": a.model or "", "can_act": a.mode == "agent",
             "commands": a.mode == "agent" and (a.tools is None or "bash" in a.tools),
             "web": a.mode == "agent" and (a.tools is None or "web_fetch" in a.tools),
@@ -111,6 +111,11 @@ def save(project, registry, form: dict) -> Agent:
     _apply_tools(front, form, old, old_path)
     _keep_hidden(front, old)
     _apply_schedule(front, form, old, task)
+    if "on" in front:
+        graph = {n: [v for k, v in a.on if k == "after"] for n, a in project.agents()[0].items() if n != original}
+        graph[name] = [v for k, v in triggers(front) if k == "after"]
+        if cycle := after_cycle(graph):
+            raise FormError("after cycle: " + " -> ".join(cycle))
     agent = _write(path, front, role, keep=name == original)
     if original and original != name:
         renamed = os.path.join(d, original + ".md")
@@ -161,20 +166,32 @@ def _keep_hidden(front: dict, old: dict) -> None:
 
 def _apply_schedule(front: dict, form: dict, old: dict, task: str) -> None:
     every = str(form.get("every") or "")
+    try:
+        on = triggers(form if "on" in form else old)
+    except ValueError as e:
+        raise FormError(str(e)) from None
+    if on:
+        front["on"] = [{k: v} for k, v in on]
+    if form.get("at") and "at" in old:
+        front["at"] = old["at"]
     if every == "custom" and old.get("every"):   # e.g. 6h: not one of the form's choices, kept as written
         if not task:
             raise FormError("say what it should do each time it runs")
         front["every"], front["task"] = old["every"], task
         return
-    if not every:
+    if not every and not on and "at" not in front:
+        if form.get("scheduled"):
+            raise FormError("choose a time or enter an event")
         return
-    if every not in EVERY:
+    if every and every not in EVERY:
         raise FormError("schedule must be hourly, daily or weekly")
     if not task:
         raise FormError("say what it should do each time it runs")
     if front["mode"] != "agent":
         raise FormError("a scheduled agent needs 'Can do things' on, or its work goes nowhere")
-    front["every"], front["task"] = EVERY[every], task
+    front["task"] = task
+    if every:
+        front["every"] = EVERY[every]
 
 
 def _write(path: str, front: dict, role: str, keep: bool) -> Agent:

@@ -21,9 +21,11 @@ import uuid
 from contextlib import contextmanager
 
 WAITING_FRESH = 3.0                             # seconds since a waiter last said it is waiting
-# How long each kind of work lets newer work go first. The owner is always next; an agent that has waited an hour stands
-# level with what was asked for just now, so nobody waits for ever; self-tests fill the time that nobody else wants.
-BEHIND = {"soon": 0.0, "agent": 3600.0, "spare": 12 * 3600.0}
+# How long each kind of work lets newer work go first. The owner is always next, then what they asked for in the app, then the
+# agents; one that has waited half a day stands level with a new video. Self-tests fill the time that nobody else wants.
+BEHIND = {"soon": 0.0, "agent": 12 * 3600.0, "spare": 24 * 3600.0}
+AHEAD = {"owner": (), "soon": ("owner",), "agent": ("owner", "soon"), "spare": ("owner", "soon")}      # whom work of each kind stops for
+LINGER = 45.0                                   # seconds after the owner's last answer before a stopped job takes the card back: they are reading it, or typing the next
 QUIET = 180.0                                   # seconds without the owner's work before a self-test may start: a film pauses between two steps
 SAMPLE = 20.0                                   # seconds between two looks at how busy the card is
 LOG_BYTES = 4_000_000
@@ -58,7 +60,7 @@ def _unlock(f) -> None:
 
 def lock_path(home: str | None = None) -> str:
     from .instructions import vaultone_home
-    home = home or vaultone_home()
+    home = os.environ.get("VAULTONE_CARD") or home or vaultone_home()      # a second home on this PC stands in the first one's line: in one of its own it never saw the owner wait (12-30)
     os.makedirs(home, exist_ok=True)
     return os.path.join(home, "model.lock")
 
@@ -71,7 +73,7 @@ class _Place:
         self.folder = path + ".line"
         os.makedirs(self.folder, exist_ok=True)
         when = 0.0 if kind == "owner" else since + BEHIND[kind]
-        self.name = f"{when:017.3f}-{since:017.3f}-{uuid.uuid4().hex[:8]}"
+        self.name = f"{when:017.3f}-{since:017.3f}-{uuid.uuid4().hex[:8]}-{kind}"
         self.stay()
 
     def stay(self) -> None:
@@ -92,6 +94,21 @@ class _Place:
     def leave(self) -> None:
         with contextlib.suppress(OSError):
             os.remove(os.path.join(self.folder, self.name))
+
+
+def ahead(turn: dict | None = None) -> bool:
+    """Does somebody wait whom this process's turn (or `turn`) stops for? A chat of the owner stops everything; a video they asked for stops the agents."""
+    mine = turn or _held
+    if mine is None:
+        return False
+    stops = AHEAD[mine["kind"]]
+    folder = lock_path(mine["home"]) + ".line"
+    with contextlib.suppress(OSError):
+        for name in os.listdir(folder) if stops else ():
+            with contextlib.suppress(OSError):
+                if name.rsplit("-", 1)[-1] in stops and time.time() - os.path.getmtime(os.path.join(folder, name)) < WAITING_FRESH:
+                    return True
+    return False
 
 
 # ── what the time went to ────────────────────────────────────────────────────
@@ -165,6 +182,8 @@ def pause(on: bool, home: str | None = None) -> None:
         with open(path, "w", encoding="utf-8") as f:
             f.write(str(time.time()))
     elif not on:
+        with contextlib.suppress(OSError):       # "go on" means now
+            os.remove(lock_path(home) + ".owner")
         for left in range(200, -1, -1):          # Windows refuses while an agent is just reading it; ignored, the pause never ended
             try:
                 os.remove(path)
@@ -187,22 +206,78 @@ def paused(home: str | None = None) -> float | None:
 
 
 def give_way(clean=None) -> bool:
-    """Called between two pieces of work. If the GPU is paused, `clean` frees its memory, the lock goes to whoever
-    the owner wants, and this returns True once the pause is over and the lock is back."""
+    """Called between two pieces of work, or after stopping one. If the GPU is paused or the owner waits for it, `clean` frees its
+    memory, the lock goes to them, and this returns True once they are done and the lock is back."""
     global _held
     mine = _held
-    if mine is None or mine["owner"] or not paused(mine["home"]):
+    if mine is None or mine["owner"] or not (paused(mine["home"]) or ahead(mine)):
         return False
     if clean:
         clean()
     _note(mine, on=False)
     _held = None
     _unlock(mine["file"])
-    while paused(mine["home"]) or not _try_lock(mine["file"]):
-        time.sleep(0.5)
+    place = _Place(lock_path(mine["home"]), mine["kind"], mine["came"])
+    try:
+        wait = lambda: paused(mine["home"]) or ahead(mine) or _lingers(mine["home"])      # noqa: E731
+        while True:
+            if not wait() and place.first() and _try_lock(mine["file"]):
+                if not wait():                  # asked again with the lock: their chat ended between the two, and a film took the card back at once (12-30)
+                    break
+                _unlock(mine["file"])
+            time.sleep(0.5)
+    finally:
+        place.leave()
     _held = mine
     _note(mine)
     return True
+
+
+class StepAside(Exception):
+    """The owner waits, or a video they asked for: what is running now stops and is done again after."""
+
+
+def interruptible() -> bool:
+    """Does this process hold the card for something that stops for the owner?"""
+    return _held is not None and not _held["owner"]
+
+
+def breakable(call, hang_up):
+    """What `call` returns. When the owner waits for the card meanwhile, `hang_up` ends the call where it is and StepAside is raised: also while
+    the model still reads and has said nothing, which held a chat up for 27 seconds (12-30)."""
+    if not interruptible():
+        return call()
+    over, came = threading.Event(), {}
+
+    def run() -> None:
+        try:
+            came["back"] = call()
+        except BaseException as e:              # noqa: BLE001  raised again below, by the one who asked
+            came["error"] = e
+        finally:
+            over.set()
+    threading.Thread(target=run, daemon=True).start()
+    while not over.wait(0.2):
+        if ahead():
+            hang_up()
+            raise StepAside
+    if "error" in came:
+        raise came["error"]
+    return came["back"]
+
+
+def chat_waits() -> bool:
+    """Is it a chat that the card goes to next? It uses a language model too, often the same: one that stays loaded answers ten seconds sooner."""
+    folder = lock_path(_held["home"] if _held else None) + ".line"
+    if paused(_held["home"] if _held else None) or not os.path.isdir(folder):
+        return False
+    return any(n.endswith("-owner") for n in os.listdir(folder))
+
+
+def _lingers(home: str | None) -> bool:
+    with contextlib.suppress(OSError):
+        return time.time() - os.path.getmtime(lock_path(home) + ".owner") < LINGER
+    return False
 
 
 def _note(turn: dict, on: bool = True) -> None:
@@ -226,7 +301,7 @@ def using(home: str | None = None) -> dict | None:
         with open(path + ".user", encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
-        return {"who": "Another program", "doing": "", "since": os.path.getmtime(path), "owner": False}
+        return {"who": "Another program", "doing": "", "since": None, "owner": False}      # the lock file's age told the owner "526 h" (12-30)
 
 
 def in_use(home: str | None = None) -> str:
@@ -259,9 +334,9 @@ class LongTurn:
     GAP = 1.0                                   # longer than a waiter's poll, so a waiter gets the lock
 
     def __init__(self, home: str | None = None, timeout: float = 12 * 3600.0, on_wait=None, who: str = "",
-                 doing: str = "", owner: bool = False):
-        self._since = time.time()
-        self._take = lambda: model_turn(home, timeout=timeout, on_wait=on_wait, who=who, doing=doing, owner=owner, since=self._since)
+                 doing: str = "", owner: bool = False, soon: bool = False, on_poll=None):
+        self._since, self._owner = time.time(), owner
+        self._take = lambda: model_turn(home, timeout=timeout, on_wait=on_wait, who=who, doing=doing, owner=owner, soon=soon, since=self._since, on_poll=on_poll)
         self._waiting = lock_path(home) + ".waiting"
         self._held = None
 
@@ -269,7 +344,8 @@ class LongTurn:
         global _long
         self._held = self._take()
         self._held.__enter__()
-        _long = self
+        if not self._owner:                         # nobody is let in between two steps of an answer to the owner
+            _long = self
         return self
 
     def __exit__(self, *exc) -> None:
@@ -302,7 +378,7 @@ class LongTurn:
 
 @contextmanager
 def model_turn(home: str | None = None, *, timeout: float = 3600.0, poll: float = 0.5, on_wait=None, who: str = "",
-               doing: str = "", owner: bool = False, soon: bool = False, spare: bool = False, since: float | None = None):
+               doing: str = "", owner: bool = False, soon: bool = False, spare: bool = False, since: float | None = None, on_poll=None):
     """`who` and `doing` tell the phone and anyone waiting what the GPU is busy with; a script goes by its name.
     `owner`: a person is waiting for this, so a pause does not hold it back and a long run lets it in
     between two steps. `soon`: the owner asked for it earlier, so only the second. `spare`: useful, but nobody waits for it
@@ -311,6 +387,8 @@ def model_turn(home: str | None = None, *, timeout: float = 3600.0, poll: float 
     note = path + ".waiting"                    # tells a LongTurn that a person wants the model
 
     def waiting() -> None:                      # two agents that let each other in would read everything again each step
+        if on_poll:
+            on_poll()  # a stopped goal must leave the queue even during a long render
         if owner or soon:
             with contextlib.suppress(OSError), open(note, "w"):
                 pass
@@ -318,6 +396,8 @@ def model_turn(home: str | None = None, *, timeout: float = 3600.0, poll: float 
         if on_wait:
             on_wait()
         while paused(home):
+            if on_poll:
+                on_poll()
             time.sleep(poll)
     kind, came = "owner" if owner else "soon" if soon else "spare" if spare else "agent", time.time()
     place = _Place(path, kind, since or came)
@@ -335,11 +415,14 @@ def model_turn(home: str | None = None, *, timeout: float = 3600.0, poll: float 
             began = time.time()
             threading.Thread(target=_watch, args=(over, seen), daemon=True).start()
             try:
-                with _turn(f, home, note, who, doing, owner, soon):
+                with _turn(f, home, note, who, doing, owner, soon, kind, since or came):
                     yield
             finally:
                 if owner or soon:               # while the lock is still ours, or a self-test slips in
                     with contextlib.suppress(OSError), open(path + ".wanted", "w"):
+                        pass
+                if owner:
+                    with contextlib.suppress(OSError), open(path + ".owner", "w"):
                         pass
     finally:
         over.set()
@@ -351,13 +434,13 @@ def model_turn(home: str | None = None, *, timeout: float = 3600.0, poll: float 
 
 
 @contextmanager
-def _turn(f, home, note: str, who: str, doing: str, owner: bool, soon: bool):
+def _turn(f, home, note: str, who: str, doing: str, owner: bool, soon: bool, kind: str, came: float):
     global _held
     if owner or soon:
         with contextlib.suppress(OSError):  # our wait is over; anyone else still waiting writes it again
             os.remove(note)
     script = os.path.splitext(os.path.basename(sys.argv[0] or "python"))[0]
-    _held = {"file": f, "home": home, "owner": owner,
+    _held = {"file": f, "home": home, "owner": owner, "kind": kind, "came": came,
              "note": {"who": who or f"The {script} script", "doing": doing, "since": time.time(), "owner": owner}}
     _note(_held)
     try:

@@ -7,6 +7,7 @@
     permissions: auto               # ask: Asks go to you | auto: Asks approved, except files outside its folder | full: all Asks approved; Nevers always hold
     tools: [read_file, write_file, edit_file, list_dir, glob, grep]   # optional: only these tools
     workspace: income-work          # optional: its own sandbox (relative = inside the home)
+    on: {folder: incoming/*.pdf}    # optional, with task: wake when a file settles
     every: 1d                       # optional, with task: `harness wake` runs it on a schedule
     task: Rank the new products in research/inbox and write the top 5 to drafts/today.md.
     isolated: true                  # optional: a sealed agent (see below)
@@ -30,6 +31,7 @@ other keys (color, permissionMode) are ignored: the gate decides permissions.
 """
 from __future__ import annotations
 
+import graphlib
 import os
 import re
 from dataclasses import dataclass, field
@@ -70,10 +72,19 @@ class Agent:
     isolated: bool = False             # sealed: own home under <home>/minds/<name>, ISOLATED_TOOLS only
     path: str = ""
     extra: dict = field(default_factory=dict)
+    on: tuple[tuple[str, str], ...] = ()
+    at: str = ""
 
     @property
     def auto(self) -> bool:
         return self.permissions in ("auto", "full")
+
+    def about(self) -> str:
+        """What it does, short enough for a menu: a list of bare names left the owner asking which one to take (12-30)."""
+        first = re.split(r"[.:;(]", " ".join((self.description or self.role).split()), maxsplit=1)[0]
+        first = re.sub(r"^(You are|You) (an? |the )?", "", first)
+        first = first[:1].upper() + first[1:]
+        return first if len(first) <= 46 else first[:46].rsplit(" ", 1)[0].rstrip(",") + "…"
 
 
 # a Claude Code subagent's model: run it on the default model
@@ -136,13 +147,56 @@ def _seal(a: Agent, meta: dict, home: str) -> None:
     a.workspace = os.path.join(os.path.realpath(mind_home(home, a.name)), "files")
 
 
+def triggers(meta: dict) -> tuple[tuple[str, str], ...]:
+    # YAML 1.1 reads the unquoted key on as True.
+    raw = meta.get("on", meta.get(True, []))
+    items = []
+    for entry in raw if isinstance(raw, list) else [raw]:
+        if not isinstance(entry, dict) or len(entry) != 1:
+            raise ValueError("on expects a folder, page or after entry, or a list of them")
+        kind, value = next(iter(entry.items()))
+        if kind not in ("folder", "page", "after") or not isinstance(value, str) or not value.strip():
+            raise ValueError("on needs folder, page or after with a nonempty value")
+        value = value.strip()
+        if kind == "after":
+            value = value.removeprefix("@")
+            if not NAME_RE.fullmatch(value):
+                raise ValueError("after needs an agent name")
+        if kind == "page" and not re.match(r"https?://\S+$", value):
+            raise ValueError("page needs an http or https URL")
+        items.append((kind, value))
+    return tuple(dict.fromkeys(items))
+
+
+def clock_time(meta: dict) -> str:
+    value = meta.get("at", "")
+    if isinstance(value, int) and not isinstance(value, bool) and 0 <= value < 1440:
+        value = f"{value // 60:02}:{value % 60:02}"  # YAML also reads 12:30 as minutes
+    if value != "" and not re.fullmatch(r"(?:[01]?\d|2[0-3]):[0-5]\d", str(value)):
+        raise ValueError("at needs a local time like 08:30")
+    return str(value)
+
+
+def after_cycle(graph: dict) -> list[str]:
+    try:
+        graphlib.TopologicalSorter(graph).prepare()
+    except graphlib.CycleError as e:
+        return e.args[1]
+    return []
+
+
 def _apply_schedule(a: Agent, meta: dict) -> None:
-    if bool(meta.get("every")) != bool(meta.get("task")):
-        raise ValueError("every and task go together")
+    a.on, a.at = triggers(meta), clock_time(meta)
+    if ("after", a.name) in a.on:
+        raise ValueError(f"after cycle: {a.name} -> {a.name}")
+    if bool(meta.get("every") or a.at or a.on) != bool(meta.get("task")):
+        raise ValueError("a schedule (every, at or on) and task go together")
     if meta.get("every"):
         from .scheduler import parse_every
-        parse_every(meta["every"])                       # fail at load, not at 3 a.m.
-        a.every, a.task = str(meta["every"]), str(meta["task"])
+        parse_every(meta["every"])
+        a.every = str(meta["every"])
+    if meta.get("task"):
+        a.task = str(meta["task"])
 
 
 def parse(path: str) -> Agent:
@@ -153,7 +207,7 @@ def parse(path: str) -> Agent:
         raise ValueError(f"the name {name!r} is taken: it is how agents address you")
     meta, body = _read_front(path)
     known = {"model", "mode", "permissions", "tools", "workspace", "every", "task", "memory", "isolated",
-             "name", "description"}
+             "name", "description", "on", True, "at"}
     a = Agent(name, body.strip(), path=path, extra={k: v for k, v in meta.items() if k not in known})
     _apply_basics(a, meta)
     home = os.path.dirname(os.path.dirname(os.path.abspath(path)))
@@ -180,6 +234,11 @@ def load_agents(home: str) -> tuple[dict[str, Agent], list[str]]:
             agents[a.name] = a
         except (OSError, ValueError, yaml.YAMLError) as e:
             warnings.append(f"agents/{f}: {e}")
+    graph = {n: [v for k, v in a.on if k == "after"] for n, a in agents.items()}
+    while cycle := after_cycle(graph):
+        warnings.append("after cycle: " + " -> ".join(cycle))
+        for name in cycle[:-1]:
+            del graph[name], agents[name]
     return agents, warnings
 
 

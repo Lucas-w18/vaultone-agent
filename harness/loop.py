@@ -29,6 +29,9 @@ REFUSALS_NOTE = 3               # in a row: the model is told to leave it. Endin
 MAX_CONSECUTIVE_REFUSALS = 6
 LEAVE_IT = ("\n\n[harness: {n} refused calls in a row. Leave that: go on with work that needs no such call, or give your final answer now and say "
             "what you could not do.]")
+SAME_AGAIN = 3                  # the same call with the same result: a small model can go on like that until its steps are used up
+SAME_NOTE = ("\n\n[harness: you made this same call {n} times and got this same result each time. Use what it says, try another "
+             "way, or, if you wait for something, wait longer before you look again. If nothing helps, give your final answer and say what is missing.]")
 MODES = ("chat", "agent")
 CHAT_TOOLS: tuple = ()          # chat mode's tool list. Empty, in code. Do not add to it.
 
@@ -158,6 +161,7 @@ WRAP_UP_NOTE = ("\n\n[harness: {n} steps left in this run. Save anything you hav
                 "(files, notes, memory) now, then give your final answer.]")
 LAST_WORD = ("(No steps are left: tools no longer run. Answer now in plain text: what is done and where it is, what is not "
              "done, and the next step for whoever goes on.)")
+NUDGES = (EMPTY_NUDGE, CUT_TEXT, CUT_THINKING, LAST_WORD)      # in the "user" role, but nobody said them
 
 
 def _last_word(client, messages: list[dict], specs: list[dict], scale: float, emit) -> str:
@@ -182,7 +186,7 @@ def run(client: ModelClient, messages: list[dict], dispatcher: Dispatcher, *,
     when the model says it is done: what it returns goes back to the model as a
     last check of its work (empty: nothing to check). `stream`: emit the
     model's text as "delta" events while it writes."""
-    from .sessions import estimate_tokens  # sessions imports this module
+    from .sessions import compact, estimate_tokens  # sessions imports this module
     emit = on_event or (lambda *_: None)
     keep_thinking = client.cfg.thinking_in_history
     # Only these wire adapters currently forward images on native tool results.
@@ -190,6 +194,7 @@ def run(client: ModelClient, messages: list[dict], dispatcher: Dispatcher, *,
     live = {"on_delta": lambda t: emit("delta", {"text": t})} if stream and hasattr(client, "stream") else {}
     last_refusal, refusals_in_row, nudged, told = "", 0, False, False
     said, cuts = [], 0                           # a final answer that needed more than one reply
+    before, same = None, 0                       # the last call with its result, and how often in a row
     scale, refits = 1.0, 0                       # what the server counted against our estimate
     for step in range(1, step_cap + 1):
         emit("thinking", {"step": step})
@@ -202,6 +207,11 @@ def run(client: ModelClient, messages: list[dict], dispatcher: Dispatcher, *,
             n = COUNTED.search(r.error)
             refits, scale = refits + 1, max(1.25 * scale, (int(n[1]) if n else 1.1 * client.cfg.context_length) / guess)
             if fit_context(messages, client.cfg, tools, scale):
+                continue
+            shorter, reason = compact(client, messages)      # long replies, not tool output, filled it: a chat that ended in this error (12-31)
+            if shorter is not messages:
+                messages[:] = shorter
+                emit("compacted", {"reason": reason})
                 continue
         if r.error:
             emit("error", {"error": r.error})
@@ -232,6 +242,10 @@ def run(client: ModelClient, messages: list[dict], dispatcher: Dispatcher, *,
         said = []
         for call in r.tool_calls:
             res = dispatcher.execute(call)
+            now = (call.name, json.dumps(call.arguments, sort_keys=True, default=str), res.content)
+            before, same = now, same + 1 if now == before else 1
+            if same >= SAME_AGAIN and res.decision not in REFUSED:
+                res.content += SAME_NOTE.format(n=same)
             emit("tool", {"call": call.as_dict(), "decision": res.decision, "content": res.content,
                           "is_error": res.is_error})
             messages.append({"role": "tool", "tool_call_id": call.id, "name": call.name,

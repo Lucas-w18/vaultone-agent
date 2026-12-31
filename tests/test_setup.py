@@ -1,7 +1,9 @@
 """harness setup / harness permissions: anyone can set it up, and the permission rules are the user's to change."""
+import json
 import os
 from pathlib import Path
 
+import httpx
 import yaml
 
 from delegation.gate import Gate
@@ -103,3 +105,53 @@ def test_headless_run_says_which_asks_it_denied(tmp_path, capsys, monkeypatch):
     out = capsys.readouterr()
     assert "I could not write it." in out.out and "write_file" in out.err and "--yes" in out.err
     assert not (ws / "a.txt").exists()
+
+
+def test_the_phone_step_waits_for_tailscale_and_then_gives_the_address():
+    said, found = [], iter([(None, None), ("100.64.0.7", None)])
+    url = su.app_on_phone(lambda _p: "", said.append, find=lambda: next(found))
+    assert url == "http://100.64.0.7:8765/" and "tailscale.com/download" in said[0] and url in said[-1]
+    assert su.app_on_phone(lambda _p: "s", said.append, find=lambda: (None, None)) is None
+
+
+def test_the_phone_question_leads_to_what_was_chosen(monkeypatch):
+    went = []
+    monkeypatch.setattr(su, "app_on_phone", lambda *_: went.append("app"))
+    monkeypatch.setattr(su, "telegram", lambda *_: went.append("telegram"))
+    for typed, want in (("", []), ("2", ["app"]), ("3", ["telegram"]), ("4", ["app", "telegram"])):
+        went.clear()
+        su.phone("home", lambda _p, default="", typed=typed: typed or default, lambda _s: None)
+        assert went == want
+
+
+def _bot(updates, asked):
+    def handler(req):
+        asked.append(req.url)
+        if req.url.path.endswith("getMe"):
+            return httpx.Response(200, json={"ok": True, "result": {"username": "my_bot"}})
+        return httpx.Response(200, json={"ok": True, "result": updates.pop(0) if updates else []})
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def _from(update, chat, name, kind="private"):
+    return {"update_id": update, "message": {"text": "hi", "chat": {"id": chat, "first_name": name, "type": kind}}}
+
+
+def test_telegram_is_connected_to_the_person_who_says_it_is_them(tmp_path):
+    (tmp_path / "notify.json").write_text('{"digest": "18:30"}', encoding="utf-8")
+    said, asked = [], []
+    http = _bot([[], [_from(4, 5, "A group", "group"), _from(5, 6, "Stranger")], [_from(6, 7, "Me")]], asked)
+    answers = iter(["", "n", "", "y"])                                     # look again; not me; look again; me
+    assert su.telegram(str(tmp_path), lambda _p: next(answers), said.append, ask=lambda _p: "1:SECRET", http=http) == "my_bot"
+    assert json.loads((tmp_path / "notify.json").read_text(encoding="utf-8")) == {"digest": "18:30", "telegram": {"bot_token": "1:SECRET", "chat_id": "7"}}
+    assert asked[-1].params["offset"] == "7"                               # the hello is not a task for the agent
+    assert not any("SECRET" in s for s in said) and not list(tmp_path.glob("*.bak"))
+
+
+def test_a_wrong_telegram_token_is_said_without_showing_it(tmp_path):
+    said = []
+    for http in (httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(401, json={"ok": False, "description": "Unauthorized"}))),
+                 httpx.Client(transport=httpx.MockTransport(lambda r: (_ for _ in ()).throw(httpx.ConnectError(str(r.url)))))):
+        assert su.telegram(str(tmp_path), lambda _p: "", said.append, ask=lambda _p: "1:SECRET", http=http) is None
+    assert "Unauthorized" in said[1] and "ConnectError" in said[3] and not any("SECRET" in s for s in said)
+    assert not (tmp_path / "notify.json").exists()

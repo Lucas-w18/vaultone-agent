@@ -93,3 +93,26 @@ A connection stays only if it wins a comparison with the way it was before.
 | Your verdict on a piece reaches the next brief | share of first tries you keep | next |
 | A second computer (a Raspberry Pi that is always on) sharing the board, the rules and the receipts | jobs done while the PC sleeps; wrong claims about them | later, the Pi runs on its own today |
 | Check-in points chosen by what a mistake would cost | your minutes per finished piece | later |
+
+## Where it is going
+
+**One workspace across the computers you have.** Today VaultOne lives on one PC and reaches your phone. The next step is small
+helpers beside it, each doing what it is good at.
+
+I already built the first one as a project of its own: **a Raspberry Pi 4 as a local compute node.** It opens its own Wi-Fi, and whoever joins
+gets the full English Wikipedia, a place for files, and a small AI that answers with the actual paragraph from an article, all
+without internet. It draws little power, so it can stay on day and night. Side by side, the two would share the work:
+
+| The Pi: small, always on | The PC: strong, on when needed |
+|---|---|
+| keeps the schedule and the board awake while the PC sleeps | runs the large models and the studios |
+| looks things up in its offline library | writes, codes, makes films |
+| answers simple questions, keeps files at hand | takes over what is too big for the Pi |
+
+The connection between them is planned, not built. The rules would be the same on both: one list of what may happen, and a receipt
+for whatever comes back. A spare laptop or a home server could join the same way.
+
+**Receipts and verdicts everywhere.** What is true of delegated work today should hold for scheduled runs, films and pictures too:
+you see what was really done, and what you thought of it shapes the next one.
+
+**More studios,** each with the same parts: models in a line, a judge, comparisons, and a record of what worked.

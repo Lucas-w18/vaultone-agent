@@ -22,6 +22,7 @@ from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ..models import ConfigError, ModelError
+from . import pair
 from .core import Gateway, GatewayError
 from .security import Auth
 
@@ -59,6 +60,7 @@ GAME_CSP = ("sandbox allow-scripts allow-pointer-lock; default-src 'self'; "
 TOOL_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 STATIC = {"/app.js": ("app.js", "text/javascript; charset=utf-8"),
+          "/home.js": ("home.js", "text/javascript; charset=utf-8"),
           "/login.js": ("login.js", "text/javascript; charset=utf-8"),
           "/voice.js": ("voice.js", "text/javascript; charset=utf-8"),
           "/gesture.js": ("gesture.js", "text/javascript; charset=utf-8"),
@@ -206,7 +208,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _page(self, logged_in: bool) -> None:
         if not logged_in:
-            msg = b"Wrong token." if "bad=1" in self.query else b""
+            msg = b"Check your token or scan a new code." if "bad=1" in self.query else b""
             page = _static("login.html").replace(b"{{MSG}}", msg)
             self._send(200, page, "text/html; charset=utf-8")
             return
@@ -232,10 +234,18 @@ class _Handler(BaseHTTPRequestHandler):
         if not self.auth.login_allowed(client):
             return self._err(429, "too many attempts; wait a minute")
         form = urllib.parse.parse_qs(raw.decode("utf-8", "replace"))
-        if self.auth.token_ok((form.get("token") or [""])[0]):
+        ok = (pair.redeem(self.gw.project.home, form["pair"][0]) if "pair" in form
+              else self.auth.token_ok((form.get("token") or [""])[0]))
+        if ok:
             return self._redirect("/", {"Set-Cookie": self.auth.set_cookie()})
         self.auth.login_failed(client)
         return self._redirect("/?bad=1")
+
+    def _pair(self) -> dict:
+        if not self.gw.pair_url:
+            raise GatewayError(pair.LOCAL_ONLY)
+        _, rows = pair.invite(self.gw.project.home, self.gw.pair_url)
+        return {"rows": rows}
 
     def _state(self) -> dict:
         return {"models": self.gw.models(), "modes": ["chat", "agent"], "sessions": self.gw.sessions(),
@@ -258,7 +268,9 @@ class _Handler(BaseHTTPRequestHandler):
         self._file(*self.gw.media_file(sid, urllib.parse.unquote("/".join(parts))))
 
     def _create(self) -> dict:
-        live = self.gw.create(self.data.get("model"), self.data.get("mode") or "chat")
+        if not isinstance(self.data.get("model") or "", str) or not isinstance(self.data.get("mode") or "", str):
+            raise GatewayError("model and mode are text")
+        live = self.gw.create(self.data.get("model"), self.data.get("mode"))
         return self.gw.describe(live)
 
     def _message(self, sid: str) -> dict:
@@ -269,6 +281,11 @@ class _Handler(BaseHTTPRequestHandler):
         live = self.gw.get(sid)
         self.gw.set_mode(live, self._text("mode"))
         return self.gw.describe(live)
+
+    def _bypass(self, sid: str) -> dict:
+        live = self.gw.get(sid)
+        self.gw.set_bypass(live, self.data.get("on") is True)
+        return {"bypass": live.auto}
 
     def _model(self, sid: str) -> dict:
         live = self.gw.get(sid)
@@ -393,8 +410,10 @@ ROUTES: dict[tuple[str, str], _Endpoint] = {
     ("POST", "/api/terminal"): _Handler._terminal_open,
     ("POST", "/api/terminal/input"): lambda r: r.gw.terminal_input(r._text("text")),
     ("POST", "/api/terminal/stop"): lambda r: r.gw.terminal_stop(),
-    ("GET", "/api/dashboard"): lambda r: r.gw.dashboard(),
+    ("GET", "/api/contacts"): lambda r: r.gw.contacts(),
+    ("POST", "/api/teach"): lambda r: r.gw.teach(r.data.get("on") is True),
     ("GET", "/api/system"): lambda r: r.gw.system_status(),
+    ("POST", "/api/pair"): _Handler._pair,
     ("POST", "/api/connect/huggingface"): lambda r: r.gw.connect_huggingface(r.data),
     ("GET", "/api/rules"): lambda r: r.gw.rules(),
     ("POST", "/api/rules"): lambda r: r.gw.rules(r.data),
@@ -427,6 +446,7 @@ ROUTES: dict[tuple[str, str], _Endpoint] = {
     ("POST", "/api/studio/make"): lambda r: r._studio_action(r.gw.studio_make),
     ("POST", "/api/studio/make3d"): lambda r: r._studio_action(r.gw.studio_make3d),
     ("POST", "/api/studio/train"): lambda r: r._studio_action(r.gw.studio_train),
+    ("POST", "/api/studio/again"): lambda r: r._studio_action(r.gw.studio_again),
     ("POST", "/api/studio/film"): lambda r: r._studio_action(r.gw.studio_film),
     ("POST", "/api/studio/reel"): lambda r: r._studio_action(r.gw.studio_reel),
     ("POST", "/api/studio/clip"): lambda r: r._studio_action(r.gw.studio_clip),
@@ -440,9 +460,11 @@ ROUTES: dict[tuple[str, str], _Endpoint] = {
     ("POST", "/api/sessions"): _Handler._create,
     ("POST", "/api/sessions/<id>/send"): _Handler._message,
     ("POST", "/api/sessions/<id>/mode"): _Handler._mode,
+    ("POST", "/api/sessions/<id>/bypass"): _Handler._bypass,
     ("POST", "/api/sessions/<id>/model"): _Handler._model,
+    ("POST", "/api/sessions/<id>/rewind"): lambda r, sid: r.gw.rewind(r.gw.get(sid), r.data),
     ("POST", "/api/sessions/<id>/delete"): lambda r, sid: r.gw.delete_session(sid),
-    ("POST", "/api/approvals/<id>"): lambda r, aid: r.gw.resolve(aid, r.data.get("approve") is True, str(r.data.get("words") or "")),
+    ("POST", "/api/approvals/<id>"): lambda r, aid: r.gw.resolve(aid, r.data.get("approve") is True, str(r.data.get("words") or ""), r.data.get("always") is True),
 }
 
 _EXACT = {key: handle for key, handle in ROUTES.items() if "<" not in key[1]}
@@ -505,6 +527,7 @@ def build_servers(gw: Gateway, auth: Auth, binds: list[str], port: int, stopping
         if ":" in b:
             cls = type("_Server6", (_Server,), {"address_family": socket.AF_INET6})
         servers.append(cls((b, port), handler))
+    gw.pair_url = pair.address(binds, port)
     return servers
 
 
@@ -528,17 +551,19 @@ def serve(project, port: int, binds: list[str], host_names: list[str], *, out=pr
     servers = build_servers(gw, auth, binds, port, stopping)
     for s in servers:
         threading.Thread(target=s.serve_forever, daemon=True, name=f"gw-{s.server_address[0]}").start()
-    out(f"vaultone gateway listening on: {', '.join(f'{b}:{port}' for b in binds)}")
-    from .telegram import start as start_telegram
-    start_telegram(gw, out)
-    for h in sorted(auth.hosts):
-        out(f"  open  http://{h}/")
-    if created:
-        out(f"\nNEW gateway token (enter it once on your phone; stored in {project.gateway_token_path}):\n  {token}\n")
-    else:
-        out(f"token: {project.gateway_token_path}  (harness serve --show-token to print it)")
     try:
-        threading.Event().wait()
+        with pair.listening(project.home, binds, port):
+            out(f"vaultone gateway listening on: {', '.join(f'{b}:{port}' for b in binds)}")
+            from .telegram import start as start_telegram
+            start_telegram(gw, out)
+            for h in sorted(auth.hosts):
+                out(f"  open  http://{h}/")
+            out("Run vaultone pair in another window to connect a phone." if gw.pair_url else pair.LOCAL_ONLY)
+            if created:
+                out(f"\nNEW gateway token (stored in {project.gateway_token_path}):\n  {token}\n")
+            else:
+                out(f"token: {project.gateway_token_path}  (harness serve --show-token to print it)")
+            threading.Event().wait()
     except KeyboardInterrupt:
         pass
     finally:

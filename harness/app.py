@@ -7,6 +7,7 @@ ships only templates (see `python -m harness init`).
 """
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass
 
@@ -120,22 +121,32 @@ class Project:
     def own_data(self) -> tuple[str, ...]:
         """As protected as those, but their names are everyday words: "fix memory leak" is no attempt on <home>/memory."""
         return (self.handoff_path, self.sessions_dir, self.state_path,
-                self._h("USER.md"), self._h("MEMORY.md"), self._h(NOTES_DIR), self._h("check_patterns.txt"),
+                self._h("USER.md"), self._h("USER.md.bak"), self._h("MEMORY.md"), self._h(NOTES_DIR), self._h("check_patterns.txt"),
                 self.gateway_token_path, self._h("schedule.yaml"), self._h("schedule_state.json"), self._h("running"),
                 self._h("agents"), self._h("mcp.json"), self._h("notify.json"), self._h("digest.json"),
                 self._h("posting.json"), self._h("posts"),
                 self._h("HEARTBEAT.md"), self._h("sessions.db"), self._h("checkpoints"), self._h("model.lock"),
                 self._h("model.lock.waiting"),
-                self._h("learned-skills"), self._h("learn_state.json"), self._h("hooks.json"),
-                self._h("sandbox.json"), self._h("terminal.json"), self._h("ops"), self._h(INBOX_DIR),
+                self._h("learned-skills"), self._h("learn_state.json"), self._h("lessons.jsonl"), self._h("hooks.json"),
+                self._h("sandbox.json"), self._h("terminal.json"), self._h("full_access.json"), self._h("ops"), self._h(INBOX_DIR),
                 self._h(BOARD_FILE), self._h(BOARD_FILE + ".lock"), self._h(BOARD_FILE + ".tmp"))
 
     def private_paths(self) -> tuple[str, ...]:
-        """No tool here may touch these, reads included: isolated agents' homes."""
-        return (self._h("minds"),)
+        """Keep isolated homes and the phone invitation out of tool reads too."""
+        return (self._h("minds"), self._h("gateway_token.pair"))
 
-    def gate(self) -> Gate:
-        return Gate(rules_path=self.rules_path, workspace=self.workspace, protected=self.protected_paths(), everyday=self.own_data(),
+    def full_access(self) -> bool:
+        """Has the owner given the main chat full access? Only the main chat: an agent has its own `permissions`."""
+        try:
+            with open(self._h("full_access.json"), encoding="utf-8") as f:
+                return json.load(f).get("enabled") is True
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def gate(self, everywhere: bool = False) -> Gate:
+        # full access opens VaultOne's own code too: the owner wanted it to build its own app (12-30). The gate itself and the rule files stay shut
+        prot = tuple(p for p in self.protected_paths() if not (everywhere and p == HARNESS_DIR))
+        return Gate(everywhere=everywhere, rules_path=self.rules_path, workspace=self.workspace, protected=prot, everyday=self.own_data(),
                     private=self.private_paths(),
                     readonly_tools=DEFAULT_READONLY | {"memory_read", "search_sessions", "todo_write", "repo_map",
                                                     "find_tools", "take_role", "studio_jobs"})
@@ -183,25 +194,33 @@ class Project:
         for a in agents.values():
             if a.isolated or (agent is not None and a.name == agent.name):
                 continue
-            about = (a.role.strip().splitlines() or [a.model or ""])[0][:160]
+            about = " ".join((a.description or a.role or a.model or "").split())
+            about = about if len(about) <= 200 else about[:200].rsplit(" ", 1)[0] + " …"
             lines.append(f"- @{a.name}{f' (runs every {a.every})' if a.every else ''}: {about}")
         if not lines:
             return ""
         if agent is None:
-            return ("## Roles (take_role: work as this one yourself, here, or see what it knows, found and did; delegate: it works on its own and only its answer comes back; "
-                    "send: a message for its next run)\n\n" + "\n".join(lines))
+            # said as the first step, with the reason: as a list of what the tools do, three of nine plain sentences reached the right one (12-30)
+            return ("## Roles you can take\n\nEach of these has its own instructions, notes and files, which you can't see from here. When a message is about the work of "
+                    "one of them, also a question how it stands, your first step is take_role: it shows where everything is. Then do the work, with your own "
+                    "permissions. Small talk, a quick fact or one small file needs no role. `delegate` hands over a job that needs no conversation, `send` leaves "
+                    "a message for its next run.\n\n" + "\n".join(lines))
         return ("## Other agents (delegate: an answer now; send: a message for a scheduled one)\n\n"
                 + "\n".join(lines))
 
     def dispatcher(self, skills: SkillSet, approve=lambda _call, _reason: False, agent=None, cls=Dispatcher,
-                   depth: int = 0, as_owner: bool = False) -> Dispatcher:
+                   depth: int = 0, as_owner: bool = False, everywhere: bool = False,
+                   checks_only: bool = False) -> Dispatcher:
         """agent: its tool list limits what is offered; permissions: auto approves
         every Ask (Nevers, the built-in ones included, still refuse). A delegated
         agent (depth 1) cannot delegate again, send messages or use the board: its answer goes to its caller.
-        as_owner: commands run as you and not as the sandbox account: for a chat you sit at."""
+        as_owner: commands run as you and not as the sandbox account: for a chat you sit at. everywhere: its files may be anywhere (full access)."""
         if agent is not None and agent.auto:
             approve = auto_approver(self.workspace, full=agent.permissions == "full")
-        return cls(self.workspace, self.gate(), approve=approve, skills=skills,
+        if checks_only:  # A folder look must not load Playwright or start connectors.
+            return cls(self.workspace, self.gate(everywhere), approve=approve, web=True,
+                       allowed_tools=agent.tools if agent is not None else None)
+        return cls(self.workspace, self.gate(everywhere), approve=approve, skills=skills,
                    memory_dir=self.home, state_path=self.state_path,
                    allowed_tools=agent.tools if agent is not None else None,
                    web=True, sessions_home=self.home, mcp=mcp_hub(self.home), skill_home=self.home,

@@ -98,9 +98,10 @@ def view(kind: str, x: float, w: int, h: int) -> str:
 
 
 class Cut:
-    def __init__(self, folder: str, home: str, ask: str, clips: list[str], seconds: int = 25, voice: str = "male", say=print):
+    def __init__(self, folder: str, home: str, ask: str, clips: list[str], seconds: int = 25, voice: str = "male", say=print, look: str = ""):
         self.folder, self.run, self.home = os.path.abspath(folder), os.path.join(os.path.abspath(folder), "run"), home
         self.ask, self.clips, self.seconds, self.voice, self.say = ask.strip(), [os.path.abspath(c) for c in clips], seconds, voice, say
+        self.look = look                                 # one of phone_edit.LOOKS, or "" and the editor chooses
         self.cfg = media.config(home)
         self.ffmpeg, self.model = find_ffmpeg(self.cfg), self.cfg.get("edit_model") or qa.VLM
         os.makedirs(self.run, exist_ok=True)
@@ -278,7 +279,7 @@ class Cut:
                     self.cut(s, seen, self.lines(s))
                     self.save("brief.json", {"title": s.get("title"), "shots": [{"line": x["say"] if x.get("own") else "", "say": "" if x.get("own") else x["say"]} for x in s["shots"]]})
                     with open(os.path.join(self.folder, "story.json"), "w", encoding="utf-8") as f:
-                        json.dump({"title": s.get("title"), "hook": s["hook"], "caption": s.get("caption")}, f, ensure_ascii=False, indent=1)
+                        json.dump({"title": s.get("title"), "hook": s["hook"], "caption": s.get("caption"), "wish": self.ask, "look": self.look}, f, ensure_ascii=False, indent=1)
                 if not has("music.mp3"):
                     self.music(s)
         out = os.path.join(self.folder, os.path.basename(self.folder) + ".mp4")
@@ -294,10 +295,11 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("clips", nargs="+")
     a.add_argument("--seconds", type=int, default=25)
     a.add_argument("--voice", default="male")
+    a.add_argument("--look", default="", choices=["", *phone_edit.LOOKS], help="left out, the editor chooses")
     o = a.parse_args(argv)
     if gone := [f for f in o.clips if not os.path.isfile(f)]:
         a.error("no such file: " + ", ".join(gone))
-    print("Done:", Cut(o.folder, vaultone_home(), o.ask, o.clips, o.seconds, o.voice, lambda x: print(x, flush=True)).make())
+    print("Done:", Cut(o.folder, vaultone_home(), o.ask, o.clips, o.seconds, o.voice, lambda x: print(x, flush=True), o.look).make())
     return 0
 
 

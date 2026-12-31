@@ -1,9 +1,11 @@
 """The model lock: a long run gives the model up between steps, and gets it back."""
+import contextlib
 import threading
 import time
 
 import pytest
 
+from harness import gpu
 from harness.gpu import LongTurn, give_way, in_use, lock_path, model_turn, pause, paused, using
 
 
@@ -225,7 +227,7 @@ def test_the_line_goes_by_what_the_work_is_for_and_then_by_who_came_first(tmp_pa
     assert order == ["owner", "film 1", "film 2", "agent 1", "agent 2", "self-test"]
 
 
-def test_an_agent_that_waited_an_hour_goes_before_a_new_film_and_a_dead_waiter_holds_nobody(tmp_path):
+def test_a_film_goes_before_an_agent_that_waited_an_hour_and_a_dead_waiter_holds_nobody(tmp_path):
     import os
 
     from harness import gpu
@@ -237,7 +239,7 @@ def test_an_agent_that_waited_an_hour_goes_before_a_new_film_and_a_dead_waiter_h
         time.sleep(1.2)
     for t in line:
         t.join(30)
-    assert order == ["agent", "film"] and os.listdir(dead.folder) == []
+    assert order == ["film", "agent"] and os.listdir(dead.folder) == []
 
 
 def test_a_shift_of_hours_still_lets_a_film_in(tmp_path):
@@ -267,3 +269,144 @@ def test_it_is_written_down_what_the_time_went_to(tmp_path, monkeypatch):
         f.write("broken\n" + json.dumps({"at": time.time() - 30 * 3600, "who": "Studio", "doing": "", "kind": "soon", "seconds": 36000, "waited": 5, "busy": None}) + "\n")
     s = gpu.spent(home)
     assert s["by"][0]["who"] == "Studio" and abs(s["by"][0]["seconds"] - 4 * 3600) < 60 and s["by"][0]["busy"] is None and s["span"] == 24 * 3600
+
+
+def test_the_owners_chat_stops_a_film_and_the_film_goes_on_after(tmp_path, monkeypatch):
+    monkeypatch.setattr(gpu, "LINGER", 1.0)
+    home, order, rendering = str(tmp_path), [], threading.Event()
+
+    def film():
+        with model_turn(home, who="Studio", soon=True):
+            order.append("shot 1")
+            rendering.set()
+            end = time.monotonic() + 15
+            while not gpu.ahead() and time.monotonic() < end:
+                time.sleep(0.05)
+            assert give_way(lambda: order.append("memory freed"))
+            order.append("shot 1 again")
+            assert not give_way() and using(home)["who"] == "Studio"
+
+    t = threading.Thread(target=film)
+    t.start()
+    assert rendering.wait(10)
+    asked = time.monotonic()
+    with model_turn(home, who="Your chat", owner=True, timeout=20):
+        assert time.monotonic() - asked < 5
+        order.append("chat")
+        time.sleep(1)
+        done = time.monotonic()
+    t.join(15)
+    assert order == ["shot 1", "memory freed", "chat", "shot 1 again"] and time.monotonic() - done >= .9 and using(home) is None
+
+
+def test_an_agent_stops_for_a_video_asked_for_in_the_app_but_a_film_not_for_an_agent(tmp_path):
+    home = str(tmp_path)
+    for mine, waits, stops in (("agent", "soon", True), ("agent", "agent", False), ("soon", "agent", False), ("soon", "soon", False), ("soon", "owner", True)):
+        with model_turn(home, soon=mine == "soon"):
+            place = gpu._Place(lock_path(home), waits, time.time())
+            assert gpu.ahead() is stops, (mine, waits)
+            place.leave()
+
+
+def test_a_chat_that_ends_while_the_film_reaches_for_the_card_still_gets_its_pause(tmp_path, monkeypatch):
+    monkeypatch.setattr(gpu, "LINGER", 1.0)
+    home, real, ended = str(tmp_path), gpu._try_lock, []
+
+    def reach(f):
+        if not ended:                                   # the last moment before the lock is taken
+            ended.append(time.time())
+            place.leave()
+            with open(lock_path(home) + ".owner", "w"):
+                pass
+        return real(f)
+    with model_turn(home, soon=True):
+        place = gpu._Place(lock_path(home), "owner", time.time())
+        monkeypatch.setattr(gpu, "_unlock", lambda f, real=gpu._unlock: (real(f), place.leave()))
+        monkeypatch.setattr(gpu, "_try_lock", reach)
+        assert give_way() and time.time() - ended[0] >= .9
+
+
+@pytest.mark.parametrize("kind", ["owner", "soon"])                 # their chat, their video
+def test_a_long_thought_of_an_agent_is_broken_off_for_the_owner_and_thought_again(tmp_path, monkeypatch, kind):
+    from harness.models import ModelClient, ModelConfig
+    monkeypatch.setattr(gpu, "LINGER", 0.2)
+    home, said, asked, hung = str(tmp_path), [], threading.Event(), []
+
+    class Slow:
+        def stream(self, messages, on_delta, tools=None):
+            from harness.models.types import Response
+            said.append("starts")
+            for _ in range(200 if len(said) == 1 else 0):
+                asked.set()
+                if hung:
+                    return None
+                time.sleep(0.05)
+            return Response(text="the answer")
+
+        def activate(self):
+            said.append("loaded again")
+
+        def unload(self):
+            said.append("unloaded")
+
+        def hang_up(self):
+            hung.append(1)
+
+    out = []
+
+    def agent():
+        with model_turn(home, who="@builder"):
+            out.append(ModelClient(ModelConfig(name="m", provider="ollama", model="m", base_url="http://nowhere"), Slow()).complete([{"role": "user", "content": "hi"}]).text)
+    t = threading.Thread(target=agent)
+    t.start()
+    assert asked.wait(10)
+    with model_turn(home, timeout=8, **{kind: True}):
+        said.append("chat")
+    t.join(15)
+    room = [] if kind == "owner" else ["unloaded"]           # a chat uses the model that is there; a video needs the memory
+    assert said == ["starts", *room, "chat", "loaded again", "starts"] and out == ["the answer"]
+
+
+def test_a_look_at_pictures_stops_for_the_owner_and_is_done_again(tmp_path, monkeypatch):
+    import http.server
+
+    from harness import media
+    monkeypatch.setattr(gpu, "LINGER", 0.2)
+    home, asked, got = str(tmp_path), [], []
+
+    class Model(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            asked.append(time.monotonic())
+            if len(asked) == 1:
+                time.sleep(6)                                  # still reading: not a word yet
+            with contextlib.suppress(OSError):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"message": {"content": "a cat"}}')
+
+        def log_message(self, *a):
+            pass
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(media, "local_model", lambda alias: {"provider": "ollama", "model": "m", "sampling": {}, "base_url": f"http://127.0.0.1:{server.server_port}", "think": False})
+    monkeypatch.setattr(media, "unload_llms", lambda: None)
+
+    def job():
+        with model_turn(home, soon=True):
+            got.append(media.see("m", "what is it?", []))
+    t = threading.Thread(target=job)
+    t.start()
+    while not asked:
+        time.sleep(.02)
+    began = time.monotonic()
+    with model_turn(home, owner=True, timeout=10):
+        assert time.monotonic() - began < 3
+    t.join(15)
+    server.shutdown()
+    assert got == ["a cat"] and len(asked) == 2
+
+
+def test_two_homes_of_one_pc_share_the_line(tmp_path, monkeypatch):
+    monkeypatch.setenv("VAULTONE_CARD", str(tmp_path / "first"))
+    assert lock_path(str(tmp_path / "second")) == lock_path(str(tmp_path / "first"))

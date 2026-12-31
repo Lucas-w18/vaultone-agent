@@ -78,6 +78,22 @@ class Checkpoints:
         self._git("add", "-A")
         return self._git("diff", "--cached", "HEAD")
 
+    def mark(self, label: str) -> str:
+        """The files as they are now, as a commit to come back to; "" where nothing is kept."""
+        sha = self.snapshot(label)
+        if sha or not self.available or not os.path.isdir(self.store) or self._git("status", "--porcelain"):
+            return sha or ""                           # not committed though changed: the folder is too large to keep
+        return self._git("rev-parse", "HEAD", check=False).strip()
+
+    def back_to(self, sha: str) -> None:
+        """Every file of the workspace as it was at `sha`. What is there now is committed first."""
+        if not sha or not self.available or self._git("cat-file", "-t", sha, check=False).strip() != "commit":
+            raise LookupError("the files of that moment were not kept")
+        self.snapshot("undo point")
+        if self._git("status", "--porcelain"):
+            raise LookupError("this folder has grown too large to put back")
+        self._git("reset", "-q", "--hard", sha)
+
     def turns(self) -> list[tuple[str, str]]:
         if not self.available or not os.path.isdir(self.store):
             return []
@@ -123,10 +139,11 @@ def review_request(workspace: str, home: str) -> str:
     return REVIEW.format(diff=diff.rstrip()) if diff.strip() else ""
 
 
-def checkpoint(workspace: str, home: str, task: str) -> None:
-    """Snapshot before an agent turn. Never lets a checkpoint problem stop the turn."""
+def checkpoint(workspace: str, home: str, task: str) -> str:
+    """Snapshot before an agent turn, and where to find it. Never lets a checkpoint problem stop the turn."""
     try:
-        Checkpoints(workspace, home).snapshot(TURN + " ".join(task.split())[:120])
+        return Checkpoints(workspace, home).mark(TURN + " ".join(task.split())[:120])
     except Exception as e:                  # noqa: BLE001
         import sys
         print(f"checkpoint skipped: {e}", file=sys.stderr)
+        return ""

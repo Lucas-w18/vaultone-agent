@@ -145,7 +145,7 @@ def _rules(home: str) -> list[Check]:
 def _agents(home: str) -> list[Check]:
     from .agents import load_agents
     agents, warnings = load_agents(home)
-    scheduled = sorted(n for n, a in agents.items() if a.every)
+    scheduled = sorted(n for n, a in agents.items() if a.task)
     out = [Check("agents", WARN if warnings else OK,
                  f"{len(agents)} loaded" + (f", on a schedule: {', '.join('@' + n for n in scheduled)}"
                                             if scheduled else ""),

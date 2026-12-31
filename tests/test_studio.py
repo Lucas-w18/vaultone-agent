@@ -587,3 +587,10 @@ def test_a_new_head_goes_on_along_the_neck_and_not_through_the_collar():
         return im
     line = film.seam(take(0), take(28), 300, 235, 143)
     assert max(y for _, y in line) < 370 and min(y for _, y in line) < 150       # under the chin, over the hair
+
+
+def test_the_phone_sees_what_a_running_job_is_doing(server):
+    studio_ = server.gw.studio
+    studio_.jobs.append({"id": "20261230-000000-abcd", "kind": "reel", "status": "running", "created": 1, "started": 1, "to": "_", "stage": "Finding the cuts, words and beat", "videos": [], "lines": []})
+    said = json.loads(server.authed("GET", "/api/studio").body)["jobs"][0]
+    assert said["stage"] == "Finding the cuts, words and beat" == studio_.jobs[-1]["stage"]

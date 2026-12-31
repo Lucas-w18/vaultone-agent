@@ -22,8 +22,7 @@ def test_templates_are_complete_and_valid():
     assert names == {"AGENTS.md", "SOUL.md", "USER.md", "DELEGATION.md", "state.md", "skills/example-skill/SKILL.md",
                      "HEARTBEAT.md", "mcp.json", "agents/lens.md", "agents/captain.md", "lens/lens.md"}
     rules = parse((Path(TEMPLATES_DIR) / "DELEGATION.md").read_text(encoding="utf-8"))
-    assert {r.decision for r in rules} == {"do", "ask", "never"}
-    assert ("ask", "state_update") in {(r.decision, r.tool) for r in rules}
+    assert {r.decision for r in rules} == {"never"}          # a new install: only the keys file; each person sets the rest
     ss = discover([(str(Path(TEMPLATES_DIR) / "skills"), True)])
     assert "example-skill" in ss.skills and not ss.warnings
 

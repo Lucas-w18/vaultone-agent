@@ -8,7 +8,7 @@ import pytest
 from harness.app import Project
 from harness.loop import RunResult
 from harness.models.types import Response, ToolCall
-from harness.sessions import Session, compact, estimate_tokens
+from harness.sessions import Session, _row, compact, estimate_tokens
 from tests.test_loop import FakeClient
 
 REPO = Path(__file__).resolve().parents[1]
@@ -58,8 +58,13 @@ def test_gateway_reads_only_recent_sessions_and_preserves_tied_order(project, mo
             reads.append(path)
         return original(path, *args, **kwargs)
     monkeypatch.setattr(builtins, "open", record)
+    _row.cache_clear()
     assert gw.sessions() == [dict(r, live=False) for r in sorted(all_rows, key=lambda r: -r["updated"])[:200]]
     assert len(reads) == 200
+    with original(folder / "007.jsonl", "a") as f:
+        f.write('{"type":"message","message":{"role":"user","content":"new"}}\n')
+    os.utime(folder / "007.jsonl", (100, 101))
+    assert next(r for r in gw.sessions() if r["id"] == "007")["last"] == "new" and len(reads) == 201        # only the one that changed is read again
 
 
 def test_resume_survives_torn_last_line(project):
@@ -108,6 +113,31 @@ def test_session_compacts_near_context_limit_and_persists_snapshot(project):
     assert any(l["type"] == "snapshot" for l in lines)
     r = Session.resume(project.sessions_dir, s.id, "SYS")
     assert "SUMMARY" in json.dumps(r.messages) and r.messages[-1]["content"] == "answer"
+
+
+def test_session_compacts_by_the_servers_count_not_only_its_guess(project):
+    # 4 chars a token guessed a code-heavy chat 25% small: 75% "full" was 100%, and the next message failed with a 400
+    s = Session.create(project.sessions_dir, "fake", "SYS")
+    s.messages += [{"role": "user", "content": "y" * 24_000}, {"role": "assistant", "content": "ok"}] * 10
+    fc = FakeClient([Response(text="a", usage={"input_tokens": 95_000}), Response(text="SUMMARY"), Response(text="b")])
+    fc.cfg.context_length = 100_000
+    d = project.dispatcher(project.skills())
+    s.run_turn(fc, d, "one")
+    assert s.compactions == 0 and s.scale > 1.3
+    s.run_turn(fc, d, "two")
+    assert s.compactions == 1 and "SUMMARY" in json.dumps(s.messages)
+
+
+def test_a_summary_made_in_the_middle_of_a_turn_is_kept(project):
+    s = Session.create(project.sessions_dir, "fake", "SYS")
+    s.messages += [{"role": "user", "content": "y" * 4000}, {"role": "assistant", "content": "ok"}] * 6
+    too_long = "m: HTTP 400: request (70000 tokens) exceeds the available context size (65536 tokens)"
+    fc = FakeClient([Response(error=too_long), Response(text="SUMMARY"), Response(text="answer")])
+    fc.cfg.context_length = 65536                 # roomy by our guess: only the server finds it too long
+    d = project.dispatcher(project.skills())
+    s.run_turn(fc, d, "next question")
+    r = Session.resume(project.sessions_dir, s.id, "SYS")
+    assert s.compactions == 1 and r.messages == s.messages and "SUMMARY" in json.dumps(r.messages)
 
 
 def test_memory_tools_go_through_gate(project):
@@ -238,3 +268,24 @@ def test_a_long_handoff_is_filed_whole_and_a_new_one_begins(project, monkeypatch
     filed = os.listdir(os.path.join(home, "history"))
     assert len(filed) == 1 and Path(home, "history", filed[0]).read_text(encoding="utf-8") == "old " * 50
     assert "hello" in Path(p).read_text(encoding="utf-8") and "old" not in Path(p).read_text(encoding="utf-8")
+
+
+def test_rewound_is_rewound_after_a_restart_too(project):
+    from harness.sessions import _row
+    s = Session.create(project.sessions_dir, "fake", "SYS")
+    for text, sha in [("one", "aaa"), ("again", "bbb"), ("again", "ccc")]:
+        s.points.append((text, sha))
+        s._write({"type": "files", "sha": sha})
+        for m in ({"role": "user", "content": text}, {"role": "user", "content": "[harness] go on"}, {"role": "assistant", "content": f"answer to {sha}"}):
+            s.messages.append(m)
+            s._write({"type": "message", "message": m})
+    s = Session.resume(project.sessions_dir, s.id, "SYS")
+    assert s.points == [("one", "aaa"), ("again", "bbb"), ("again", "ccc")]           # the harness's own words are not the person's
+    assert s.moment("again", 1)[1] == "ccc" and s.moment("again", 2) == (4, "bbb")
+    s.rewind("again", 2)
+    s = Session.resume(project.sessions_dir, s.id, "SYS")
+    assert [m["content"] for m in s.messages] == ["SYS", "one", "[harness] go on", "answer to aaa"] and s.points == [("one", "aaa")] and not s.compactions
+    st = os.stat(s.path)
+    assert "ccc" not in _row(s.path, st.st_mtime_ns, st.st_size)["last"] and "answer to ccc" in Path(s.path).read_text(encoding="utf-8")
+    with pytest.raises(LookupError):
+        s.moment("again")

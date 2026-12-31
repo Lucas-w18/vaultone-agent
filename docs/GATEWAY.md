@@ -8,24 +8,29 @@ It uses only the Python standard library, one HTML page and plain JS, with no bu
 1. Install [Tailscale](https://tailscale.com/download) on the PC and on your
    phone, and sign in on both with the same account. (Tailscale is a private
    network between your own devices. Nobody else can reach the app.)
-2. On the PC run `run.cmd serve` (Linux/macOS: `./run.sh serve`). It prints
-   addresses like `open http://100.x.y.z:8765/` and, the first time, a token.
-3. On the phone, open the `100.` address in the browser and paste the token.
+2. On the PC run `vaultone serve` and keep that window open. If it only listens
+   on this PC, connect Tailscale and start it again without `--no-tailscale` or `--bind`.
+3. In a second window run `vaultone pair`. Scan the QR code with your phone's
+   camera and open the link. You can also use the link printed below the code.
+   If you chose the app in `vaultone setup`, use the code shown there once the gateway is running.
 4. Optional: in Safari tap Share → **Add to Home Screen**, so it opens like an app.
 
-Keep the window open while you use it, or have it start with the PC (see
-"Run it at logon" below). Lost the token? `run.cmd serve --show-token`.
+Keep the code and link private. Either one signs in one device within five minutes.
+For a fresh code, run `vaultone pair` again or tap **System → Connect another device**
+on a device that's signed in. A new code cancels the previous one.
 
 ## Reference
 
 ```
 python -m harness serve                 # 127.0.0.1:8765 + your Tailscale IP:8765
+python -m harness pair                  # show a one-use QR code and link
 python -m harness serve --show-token    # print the login token
 python -m harness serve --rotate-token  # new token; every device must log in again
 python -m harness serve --no-tailscale  # loopback only
 ```
 
-On first run it creates `<home>/gateway_token` and prints it. On the phone,
+If you prefer to sign in by hand, the long token still works. On first run
+the gateway creates `<home>/gateway_token` and prints it. On the phone,
 open `http://<tailscale-ip>:8765/` (or `http://<machine>.<tailnet>.ts.net:8765/`),
 paste the token once (let your phone save it: the form is password-manager friendly),
 and the cookie keeps you logged in until you tap **Log out** or rotate the token.
@@ -47,10 +52,60 @@ In agent mode:
   If nobody answers within 5 minutes, the action is **denied**.
 - **Never**: a red notice explains what was blocked.
 
+## Work until done
+
+In a chat with tools, type `/goal The export opens and contains all twelve months`. On an empty
+chat the **Work until done** chip puts `/goal ` in the box. The same commands work in the terminal
+and Telegram. Use `/goal` to see the target and state, or `/goal stop` to end it. A running tool
+or model call can finish before the stop takes effect.
+
+The chat shows the round under the name. Send a correction there and the next round takes it
+into account, even if the current check passes. A message to another chat gets the card between
+steps. If the agent needs your help, it asks once and waits for a reply in the same chat.
+
+When one command can prove the whole goal, the agent names it on the first line of its first
+reply with `CHECK:`. The harness runs that command through the usual tool permissions after each
+round. Exit zero means success, so a useful goal names a precise acceptance test. Without a
+command, a fresh model call sees the target, workspace changes and recent tool results, without
+the worker's conclusion. A failed check tells the next round what is missing.
+
+The default limits are 25 rounds and six hours from the start, whichever comes first. Set
+`VAULTONE_GOAL_TURNS` or `VAULTONE_GOAL_HOURS` before starting a goal to change them.
+Three consecutive checks with the same gap and no file change also stop the work. The chat
+keeps a final report and sends a notification through the configured channels.
+
+An atomic `.goal` file beside the session keeps the deadline, progress and queued corrections.
+Restarting the gateway resumes its running goals. Reopen a terminal session with `--resume`
+or `--continue` to carry on. A session lock keeps a second worker from taking the same goal.
+
+## Starting an agent when something happens
+
+In **Edit → Runs automatically**, choose **Only on events** or keep a time as well. Fill in any of
+the three event fields, one entry per line. In an agent file, put `on` beside `task`. In a
+`schedule.yaml` job, put it beside `name` and `prompt`. Use a single entry such as
+`on: {after: reviewer}` or a list. Any entry can start the job.
+
+```yaml
+on:
+  - folder: ~/Downloads/*.pdf
+  - page: https://example.org/news
+  - after: reviewer
+task: Summarize what changed.
+```
+
+The first check remembers existing files and page text. A folder alone watches its immediate files.
+New or changed files need two matching checks of size and modification time. Pages are checked at
+most every 30 minutes. A successful scheduled run of `reviewer` also wakes this agent. Chains cannot
+loop or pass results across an isolated agent's boundary.
+
+Changes waiting together arrive in one run as untrusted information. Failed runs retry with backoff.
+The agent needs permission to read each source unattended. Check the run log for refusals.
+Add `every: 1d` or `at: "08:30"` to run by the clock too.
+
 ## Messages
 
 Agents leave each other messages with `send`, and ask you things with `ask_user`. What they send you is at the top
-of the **Agents** tab: tap an option, answer in your own words, or dismiss it. With notifications set up a question
+of the **Today** tab: tap an option, answer in your own words, or dismiss it. With notifications set up a question
 also reaches your phone as a push, and so does a message marked urgent. In Telegram the options are buttons, and
 replying to the question answers it.
 
@@ -73,7 +128,7 @@ A run that fails leaves its messages unread, so the retry sees them again.
 
 ## The board
 
-Tasks any agent can pick up are in `<home>/board.md`, and on the **Agents** tab under **Board**. Add one there, or type
+Tasks any agent can pick up are in `<home>/board.md`, and on the **Today** tab under **Board**. Add one there, or type
 a line like `open: find three lid suppliers` into the file; it gets its number on the next use. Your other lines in the
 file are kept, and you can delete old tasks. Save the file soon after opening it: an agent may have changed it since.
 
@@ -102,7 +157,7 @@ home created before this version needs `- board_*: *` under `## Do`.
 
 ## Gesture controls
 
-Agents tab, top card: steer with earbuds, phone locked, without speaking. One pinch turns it on or off, two are yes,
+Today tab, top card: steer with earbuds, phone locked, without speaking. One pinch turns it on or off, two are yes,
 three are no; press and hold stays the earbuds' own. It says what needs you: all the choices, then one by one. With
 nothing to decide you get a short brief and it turns itself off. After other audio played, turn it on in the app; a phone shortcut that
 opens `/?gesture` needs one tap anywhere. `agents/captain.md` is the agent behind it: it can look things up and
@@ -111,7 +166,9 @@ one about posting, money, deleting or sending stays on the screen.
 
 ## Notifications and the daily digest
 
-Put an ntfy topic or a Telegram bot in `<home>/notify.json` (the formats are in `harness/notify.py`). Pushed at once:
+`vaultone setup` connects a Telegram bot for you; an ntfy topic goes in `<home>/notify.json` (the formats are in `harness/notify.py`).
+Through Telegram you can also chat with your agent and approve things while `vaultone serve` runs. Those messages pass through Telegram's
+servers; the app over Tailscale stays between your own devices. Pushed at once:
 an approval that is waiting while the app is closed, a question from an agent, a message an agent marks urgent, and
 the heartbeat. Everything else comes in one message a day at 08:00:
 
@@ -121,7 +178,7 @@ the heartbeat. Everything else comes in one message a day at 08:00:
 - **Done**: what each agent last reported.
 
 The harness writes it from its own records, without a model. If the PC was off at 08:00 it goes out at the next start,
-and if no service accepts it, it is tried again. The same summary of the last 24 hours is at the top of the **Agents**
+and if no service accepts it, it is tried again. The same summary of the last 24 hours is at the top of the **Today**
 tab, and `/digest` sends it in Telegram.
 
 `"digest": "18:30"` in `notify.json` changes the time and `"digest": false` goes back to a push for every result. To
@@ -147,7 +204,9 @@ get one job's answer at once, give it `push: now` in `schedule.yaml`.
   DENY`, `no-store`, and model text rendered with `textContent` only.
 - **Transport:** plain HTTP inside the tailnet, where WireGuard encrypts it. Do not
   expose the port with Tailscale Funnel or a router port-forward.
-- If your home is a git repo, add `gateway_token` to its `.gitignore`.
+- The app removes the code from the address bar before posting it to login.
+  The PC keeps only its hash and expiry in `gateway_token.pair/code`.
+  If your home is a git repo, add `gateway_token` and `gateway_token.pair/` to its `.gitignore`.
   `harness serve` warns when it is missing.
 
 ## Run it at logon
