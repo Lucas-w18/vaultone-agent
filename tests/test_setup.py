@@ -155,3 +155,33 @@ def test_a_wrong_telegram_token_is_said_without_showing_it(tmp_path):
         assert su.telegram(str(tmp_path), lambda _p: "", said.append, ask=lambda _p: "1:SECRET", http=http) is None
     assert "Unauthorized" in said[1] and "ConnectError" in said[3] and not any("SECRET" in s for s in said)
     assert not (tmp_path / "notify.json").exists()
+
+
+def test_a_space_in_a_file_name_makes_another_rule():
+    text = "## Do\n- read_file: **\n## Never\n- read_file: work notes.txt\n"
+    assert "## Never\n- read_file: work notes.txt" in su.set_rule(text, "read_file", "worknotes.txt", "do")
+    assert "work notes.txt" not in su.set_rule(text, "read_file", "work notes.txt", "ask").split("## Never")[1].split("## Ask")[0]
+
+
+def test_a_stricter_preset_takes_the_wider_ones_back_and_keeps_your_own_rules():
+    text = "## Do\n- bash: git status\n## Ask\n- bash: rm *\n## Never\n- read_file: x\n"
+    wide = su.preset(text, "autonomous")
+    back = su.preset(wide, "cautious")
+    assert "- *: *" in wide and "- *: *" not in back and "- write_file: **" not in su.preset(su.preset(text, "balanced"), "cautious")
+    assert all(r in back for r in ("- bash: git status", "- bash: rm *", "- read_file: x"))
+
+
+def test_connectors_are_not_written_over_a_file_with_a_mistake_in_it(tmp_path):
+    from harness import bring
+    broken = '{"mcpServers": {"existing": {"command": "old"}},}'
+    (tmp_path / "mcp.json").write_text(broken, encoding="utf-8")
+    said = []
+    bring.take(str(tmp_path), bring.Found(connectors={"added": ("Cursor", {"command": "new"})}), said.append)
+    assert (tmp_path / "mcp.json").read_text(encoding="utf-8") == broken and "can't be read" in said[0]
+
+
+def test_the_model_can_be_named_before_or_after_the_command():
+    from harness import cli
+    for argv in (["--model", "m", "run", "hi"], ["run", "--model", "m", "hi"]):
+        assert cli._parser().parse_args(argv).model == "m"
+    assert cli._parser().parse_args(["run", "hi"]).model is None

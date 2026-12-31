@@ -287,7 +287,8 @@ async function openSession(id) {
   clearLog();
   enterTalk(s.model.startsWith("@") ? s.model : "");
   s.transcript.forEach((t, i) => {
-    if (t.role === "tool") { step(el("div", "line", t.text), false); showMedia(t.text); }
+    if (t.role === "tool") step(el("div", "line", t.text), false);
+    else if (t.role === "media") showMedia(t.text);
     else if (t.role === "assistant" && (s.transcript[i + 1] || {}).role === "tool") step(el("p", "aside", t.text));
     else { foldSteps(); if (t.role === "user") said(t.text); else add(el("div", "msg " + t.role, t.text)); }
   });
@@ -391,13 +392,17 @@ async function send(ev) {
   const t = $("text"), text = t.value.trim();
   if ((!text && !photos.length) || (busy && !goalRound)) return;
   conversation?.stop();
+  const images = photos, to = who;
+  t.value = ""; photos = []; showPhotos();      // gone from the field at once: what you type or attach meanwhile is the next message
   try {
-    const images = photos, to = who, id = await ensureSession();
+    const id = await ensureSession();
     await api("POST", `/api/sessions/${id}/send`, images.length ? { text, images } : { text });
-    if (to !== who) { delete drafts[to]; return; }
-    t.value = ""; t.dispatchEvent(new Event("input"));
-    photos = []; showPhotos();
-  } catch (e) { notice(e.message); }
+  } catch (e) {                                 // not sent: back to where it was, before anything newer
+    const now = to === who ? { text: t.value, photos } : drafts[to] || { text: "", photos: [] };
+    const back = { text: [text, now.text].filter(Boolean).join("\n"), photos: [...images, ...now.photos] };
+    if (to === who) { t.value = back.text; photos = back.photos; showPhotos(); } else drafts[to] = back;
+    notice(e.message);
+  }
 }
 
 async function init() {
@@ -429,9 +434,10 @@ async function init() {
     // an isolated agent keeps its own conversations: going to or from one starts a new chat
     if (to.provider === "agent" ? !sid || to.isolated || sealed(sidModel) : sealed(sidModel) || (!sid && who)) { closeProfile(); freshTalk(to.provider === "agent" ? to.name : ""); if (to.provider !== "agent") $("model").value = to.name; return; }
     if (!sid) return;                         // the next message starts a chat with it
-    api("POST", `/api/sessions/${sid}/model`, { model: e.target.value })
-      .then(() => to.default && api("POST", `/api/sessions/${sid}/mode`, { mode: "agent" }))      // the one that does everything can do nothing in Chat
-      .catch((err) => { e.target.value = sidModel; toast(err.message); });      // refused while an answer runs: the menu went on showing the new name
+    const id = sid;                           // another chat may be open before the first answer is back
+    api("POST", `/api/sessions/${id}/model`, { model: e.target.value })
+      .then(() => to.default && api("POST", `/api/sessions/${id}/mode`, { mode: "agent" }))      // the one that does everything can do nothing in Chat
+      .catch((err) => { if (sid === id) e.target.value = sidModel; toast(err.message); });      // refused while an answer runs: the menu went on showing the new name
   };
   for (const b of document.querySelectorAll(".modes button")) {
     b.onclick = () => sid ? api("POST", `/api/sessions/${sid}/mode`, { mode: b.dataset.mode }).catch((err) => toast(err.message)) : setMode(b.dataset.mode);
@@ -822,10 +828,11 @@ async function loadLive(name, box) {
   if (d.running) liveTimer = setTimeout(() => { if (openAgent === name) loadLive(name, box).catch(() => {}); }, 5000);
 }
 
-async function runNow(name, b) {
+async function runNow(name, b, job) {             // job: its exact name in the schedule, an agent or not
   if (b) { b.disabled = true; b.textContent = "Starting…"; }
-  const r = await api("POST", `/api/agents/${encodeURIComponent(name)}/run`);
-  toast(r.running && r.running !== "@" + name ? `Queued: starts after ${r.running} finishes` : `@${name} starts within a minute`);
+  const r = await api("POST", `/api/agents/${encodeURIComponent(name)}/run`, job ? { exact: true } : {});
+  const full = job ? name : "@" + name;
+  toast(r.running && r.running !== full ? `Queued: starts after ${r.running} finishes` : `${full} starts within a minute`);
   setTimeout(() => refreshHome().catch(() => {}), 5000);
 }
 
@@ -865,10 +872,10 @@ async function showAgent(name) {
   if (a.running) fetchLive(); else liveSec.addEventListener("toggle", () => { if (liveSec.open) fetchLive(); }, { once: true });
 
   // media first: it's what you came to see
-  const media = section(page, `Made by @${a.name} (${a.media.length})`, true);
-  if (!a.media.length) media.appendChild(el("p", "muted", "Nothing yet."));
+  const media = section(page, `Made by @${a.name} (${a.media_items.length})`, true);
+  if (!a.media_items.length) media.appendChild(el("p", "muted", "Nothing yet."));
   const grid = el("div", "grid");
-  for (const m of a.media) grid.appendChild(thumb(a.name, m, false));
+  for (const m of a.media_items) grid.appendChild(thumb(a.name, m, false));
   media.appendChild(grid);
 
   const runs = section(page, `Runs (${a.runs.length})`, true);
@@ -913,6 +920,10 @@ function fileEditor(agent, f) {
   const box = el("div", "editor");
   box.appendChild(el("h4", null, f.path + (f.missing ? "  (not written yet)" : "  · " + when(f.ts))));
   const ta = el("textarea");
+  if (f.truncated) {                            // only its beginning came: saving that would cut off the rest
+    box.append(el("p", "muted small", "Too long to change here: this is the first 200 KB."), el("pre", "file", f.text));
+    return box;
+  }
   ta.value = f.text || ""; ta.rows = Math.min(18, Math.max(5, (f.text || "").split("\n").length + 1));
   box.appendChild(ta);
   box.appendChild(btn("Save", null, async (b) => {
@@ -1659,8 +1670,7 @@ async function loadSystem() {
     const row = el("div", "job");
     row.appendChild(el("span", "grow", job.name + " \u00b7 " + scheduleText(job)));
     row.appendChild(el("span", "muted small", s.running === job.name ? (s.paused ? "paused" : "running now") : s.paused && job.gpu ? "after you resume" : job.next == null ? "waiting for event" : "next " + untilText(job.next)));
-    const name = job.name.replace(/^@/, "");
-    row.appendChild(btn("Run", "small-btn", (b) => runNow(name, b)));
+    row.appendChild(btn("Run", "small-btn", (b) => runNow(job.name, b, true)));
     j.appendChild(row);
   }
 

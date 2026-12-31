@@ -223,9 +223,10 @@ class Studio:
             return []
 
     def _save(self) -> None:
-        tmp = self.path + ".tmp"
-        Path(tmp).write_text(json.dumps(self.jobs[-50:], ensure_ascii=False, indent=1), encoding="utf-8")
-        os.replace(tmp, self.path)
+        from ..tools import _write_text
+        keep = [j for i, j in enumerate(self.jobs) if i >= len(self.jobs) - 50 or j["status"] in ("queued", "running")]
+        # a program that had the list open ended the worker, and nothing was made after it (12-31)
+        _write_text(self.path, json.dumps(keep, ensure_ascii=False, indent=1))
 
     def list(self) -> dict:
         from .. import media, train

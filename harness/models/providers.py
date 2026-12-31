@@ -22,6 +22,13 @@ DROPPED = (httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError)
 PASSING = (429, 502, 504)               # too many requests, or a gateway whose server is away for a moment
 
 
+def _image_type(data: str) -> str:
+    for prefix, kind in (("/9j/", "jpeg"), ("UklGR", "webp"), ("R0lGOD", "gif"), ("Qk0", "bmp")):
+        if data.startswith(prefix):
+            return "image/" + kind
+    return "image/png"
+
+
 def _args_dict(a):
     if isinstance(a, str):
         try:
@@ -135,12 +142,12 @@ class Provider:
 
     def _finish(self, text: str, thinking: str, calls, usage, raw=None, cut: bool = False) -> Response:
         if self.cfg.thinking == "think_tags":
-            text, tagged = split_think_tags(text)
+            text, tagged = split_think_tags(text, strip=False)
             thinking = "\n\n".join(x for x in (thinking, tagged) if x)
         elif self.cfg.thinking == "none":
             thinking = ""
         return Response(text=(text or "").strip(), tool_calls=calls, thinking=thinking or "",
-                        usage=usage, raw_content=raw, cut=cut)
+                        usage=usage, raw_content=raw, cut=cut, fragment=text or "")
 
 
 def _ollama_usage(d: dict) -> dict:
@@ -187,7 +194,7 @@ class OllamaProvider(Provider):
     def stream(self, messages, on_delta, tools=None):
         if self.cfg.thinking == "think_tags":       # would stream the <think> block as text
             return super().stream(messages, on_delta, tools)
-        text, thinking, calls, usage, cut = [], [], [], {}, False
+        text, thinking, calls, pieces = [], [], [], []
         for line in self._stream_lines(f"{self.cfg.base_url}/api/chat", self._body(messages, tools, True)):
             try:
                 d = json.loads(line)
@@ -201,9 +208,13 @@ class OllamaProvider(Provider):
             if m.get("content"):
                 text.append(m["content"])
                 on_delta(m["content"])
-            if d.get("done"):
-                usage, cut = _ollama_usage(d), d.get("done_reason") == "length"
-        return self._finish("".join(text), "".join(thinking), calls, usage, cut=cut)
+            pieces.append(d)
+            if d.get("done") is True:
+                return self._finish("".join(text), "".join(thinking), calls, _ollama_usage(d),
+                                    cut=d.get("done_reason") == "length")
+        if len(pieces) == 1 and "message" in pieces[0] and "done" not in pieces[0]:      # a server that can't stream sent all of it at once
+            return self._finish("".join(text), "".join(thinking), calls, _ollama_usage(pieces[0]))
+        raise ModelError(f"{self.cfg.name}: the reply was cut off")
 
     def complete(self, messages, tools):
         d = self._post(f"{self.cfg.base_url}/api/chat", self._body(messages, tools))
@@ -255,6 +266,13 @@ class OpenAIProvider(Provider):
                 o["reasoning_content"] = m["thinking"]
             if m["role"] == "tool":
                 o["tool_call_id"] = m.get("tool_call_id", "")
+            if m.get("images"):
+                if self.cfg.vision and (m["role"] == "user" or self.cfg.provider == "llamacpp"):
+                    o["content"] = [{"type": "text", "text": o["content"] or ""}] + [
+                        {"type": "image_url", "image_url": {"url": f"data:{_image_type(i)};base64,{i}"}}
+                        for i in m["images"]]
+                elif self.cfg.provider == "llamacpp":
+                    o["content"] = (o["content"] or "") + f"\n[{len(m['images'])} image(s) not shown: this model has no vision]"
             out.append(o)
         return out
 
@@ -278,9 +296,10 @@ class OpenAIProvider(Provider):
             return super().stream(messages, on_delta, tools)
         body, headers = self._request(messages, tools)
         body.update(stream=True, stream_options={"include_usage": True})
-        text, thinking, parts, usage, timings, ended = [], [], {}, {}, {}, ""
+        text, thinking, parts, usage, timings, ended, plain = [], [], {}, {}, {}, "", []
         for line in self._stream_lines(f"{self.cfg.base_url}/chat/completions", body, headers):
             if not line.startswith("data:"):
+                plain.append(line)
                 continue
             data = line[5:].strip()
             if data == "[DONE]":
@@ -307,6 +326,11 @@ class OpenAIProvider(Provider):
                 text.append(delta["content"])
                 on_delta(delta["content"])
         if not ended:
+            with contextlib.suppress(ValueError):          # a server that can't stream sends the whole answer as one JSON: that is no cut (12-31)
+                r = self._one_json(json.loads("\n".join(plain)))
+                if r.text:
+                    on_delta(r.text)
+                return r
             raise ModelError(f"{self.cfg.name}: the reply was cut off")
         calls = [ToolCall(p["name"], _args_dict(p["arguments"] or "{}"), p["id"] or ToolCall("", {}).id)
                  for p in parts.values()]
@@ -325,7 +349,9 @@ class OpenAIProvider(Provider):
 
     def complete(self, messages, tools):
         body, headers = self._request(messages, tools)
-        d = self._post(f"{self.cfg.base_url}/chat/completions", body, headers)
+        return self._one_json(self._post(f"{self.cfg.base_url}/chat/completions", body, headers))
+
+    def _one_json(self, d: dict) -> Response:
         try:
             msg = d["choices"][0]["message"]
         except (KeyError, IndexError, TypeError) as e:
@@ -451,17 +477,8 @@ class LlamaCppProvider(OpenAIProvider):
         return self._whole(lambda: super(LlamaCppProvider, self).stream(messages, pass_on, tools), lambda: not said)
 
     def _msgs(self, messages):
-        out = super()._msgs(messages)
         self.pictures = any(m.get("images") for m in messages)
-        for o, m in zip(out, messages):
-            if m.get("images"):
-                if self.cfg.vision:
-                    o["content"] = [{"type": "text", "text": o["content"] or ""}] + [
-                        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + i}}
-                        for i in m["images"]]
-                else:
-                    o["content"] = (o["content"] or "") + f"\n[{len(m['images'])} image(s) not shown: this model has no vision]"
-        return out
+        return super()._msgs(messages)
 
     def _request(self, messages, tools):
         body, headers = super()._request(messages, tools)
@@ -533,7 +550,13 @@ class AnthropicProvider(Provider):
             if role == "system":
                 system_parts.append(m.get("content") or "")
             elif role == "user":
-                push("user", [{"type": "text", "text": m.get("content") or ""}])
+                blocks = [{"type": "text", "text": m.get("content") or ""}]
+                if self.cfg.vision and m.get("images"):
+                    if not m.get("content"):
+                        blocks = []
+                    blocks.extend({"type": "image", "source": {"type": "base64", "media_type": _image_type(i), "data": i}}
+                                  for i in m["images"])
+                push("user", blocks)
             elif role == "tool":
                 push("user", [{"type": "tool_result", "tool_use_id": m.get("tool_call_id", ""),
                                "content": m.get("content") or "",

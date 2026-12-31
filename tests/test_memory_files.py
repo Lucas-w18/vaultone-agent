@@ -89,3 +89,18 @@ def test_a_long_summary_is_sent_back_once_to_shorten(tmp_path):
     assert "condensed" in mf.condense(str(p), s)
     assert len(s.seen) == 2 and "Shorten it" in s.seen[1]
     assert "- short notes" in p.read_text(encoding="utf-8")
+
+
+def test_condense_preserves_concurrent_entry(tmp_path):
+    path = tmp_path / "journal.md"
+    path.write_text(journal(45), encoding="utf-8")
+
+    class Editor(Summarizer):
+        def complete(self, messages):
+            with path.open("a", encoding="utf-8") as f:
+                f.write("Delivery Friday")
+            return super().complete(messages)
+
+    mf.condense(str(path), Editor())
+    assert path.read_text(encoding="utf-8") == journal(45) + "Delivery Friday"
+    assert not (tmp_path / "journal.archive.md").exists()

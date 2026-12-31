@@ -120,8 +120,9 @@ class Flight:
     def tune(self, comfy, seconds: float) -> str:
         to = os.path.join(self.dir, "music-" + hashlib.sha256(self.music.encode()).hexdigest()[:8] + f"-{seconds:.0f}.mp3")
         if not os.path.isfile(to):                         # the music model ends its piece early: 16 s of loop had 5 s of silence (12-30)
+            made = comfy.fetch(comfy.run(wf.music(self.cfg, self.music + ", instrumental, no vocals", seconds * 2 + 10 if self.loop else seconds + 2))[0])
             with open(to, "wb") as f:
-                f.write(comfy.fetch(comfy.run(wf.music(self.cfg, self.music + ", instrumental, no vocals", seconds * 2 + 10 if self.loop else seconds + 2))[0]))
+                f.write(made)
         return to
 
     def shown(self, clips: list[str]) -> list[list[int]]:

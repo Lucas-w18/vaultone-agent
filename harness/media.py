@@ -395,7 +395,9 @@ def local_model(alias: str, home: str | None = None) -> dict:
     """Where a role alias (build_model ...) runs, from ~/.vaultone/models.yaml:
     {"provider": "ollama" | "llamacpp" | ..., "base_url", "model", "think"}. Unknown: Ollama."""
     import yaml
-    path = os.path.join(home or os.path.expanduser("~/.vaultone"), "models.yaml")
+
+    from .instructions import vaultone_home
+    path = os.path.join(home or vaultone_home(), "models.yaml")
     try:
         m = (yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}).get("models", {}).get(alias) or {}
     except (OSError, yaml.YAMLError):
@@ -507,10 +509,19 @@ def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "media"
 
 
+def _free(workspace: str, stem: str, ext: str) -> str:
+    """media/<stem><ext>, numbered when taken: two sounds made in one second with the same first words were one file (12-31)."""
+    n, rel = 1, f"media/{stem}{ext}"
+    while any(os.path.exists(os.path.join(workspace, os.path.splitext(rel)[0] + e)) for e in (ext, ".json")):
+        n += 1
+        rel = f"media/{stem}-{n}{ext}"
+    return rel
+
+
 def save(workspace: str, data: bytes, name: str, ext: str, meta: dict) -> str:
     """Put a made file, and what made it, under <workspace>/media/; returns its path there."""
     os.makedirs(os.path.join(workspace, "media"), exist_ok=True)
-    rel = f"media/{time.strftime('%Y%m%d-%H%M%S')}-{_slug(name)}{ext}"
+    rel = _free(workspace, f"{time.strftime('%Y%m%d-%H%M%S')}-{_slug(name)}", ext)
     with open(os.path.join(workspace, rel), "wb") as f:
         f.write(data)
     write_meta(workspace, rel, meta)
@@ -535,7 +546,7 @@ def generate(cfg: dict, workspace: str, graph: dict, prompt: str, comfy: Comfy |
         stamp = time.strftime("%Y%m%d-%H%M%S")
         for i, f in enumerate(files):
             ext = os.path.splitext(f["filename"])[1].lower() or ".png"
-            rel = f"media/{stamp}-{_slug(prompt)}{'-' + str(i + 1) if len(files) > 1 else ''}{ext}"
+            rel = _free(workspace, f"{stamp}-{_slug(prompt)}{'-' + str(i + 1) if len(files) > 1 else ''}", ext)
             with open(os.path.join(workspace, rel), "wb") as out:
                 out.write(c.fetch(f))
             write_meta(workspace, rel, {"prompt": prompt, **(meta or {})})

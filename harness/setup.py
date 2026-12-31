@@ -80,14 +80,20 @@ def render(lines: list[str], rules: dict[str, list[str]]) -> str:
     return "\n".join(out).rstrip() + "\n"
 
 
+def _rule(text: str) -> tuple[str, str]:
+    """`tool: glob` in two parts. A space inside the glob counts: `work notes.txt` is not `worknotes.txt`, whose change took the other's Never away (12-31)."""
+    tool, _, glob = text.partition(":")
+    return tool.strip(), glob.strip()
+
+
 def set_rule(text: str, tool: str, glob: str, where: str) -> str:
     """Move one rule to a section, leaving every other line, comments included, where it is."""
     where = where.capitalize()
     if where not in SECTIONS:
         raise SystemExit(f"where must be do, ask or never, not {where!r}")
-    same = {f"{tool}:{glob}"} | ({f"{tool}:*", f"{tool}:**"} if glob in ("*", "**") else set())
+    same = {_rule(f"{tool}:{glob}")} | ({(tool, "*"), (tool, "**")} if glob in ("*", "**") else set())
     lines = [ln for ln in text.splitlines()
-             if not (ln.strip().startswith("-") and ln.strip()[1:].replace(" ", "") in same)]
+             if not (ln.strip().startswith("-") and _rule(ln.strip()[1:]) in same)]
     heads = [i for i, ln in enumerate(lines) if re.match(r"##\s+\w+\s*$", ln)]
     start = next((i for i in heads if re.match(rf"##\s+{where}\s*$", lines[i])), None)
     if start is None:
@@ -102,8 +108,11 @@ def preset(text: str, name: str) -> str:
     if name not in PRESETS:
         raise SystemExit(f"preset must be one of {', '.join(PRESETS)}")
     lines, rules = parse(text)
-    have = {r[2:].replace(" ", "") for r in rules["Do"]}
-    rules["Do"] += [f"- {r}" for r in PRESETS[name] if r.replace(" ", "") not in have]
+    order = list(PRESETS)
+    wider = {_rule(r) for level in order[order.index(name) + 1:] for r in PRESETS[level]} - {_rule(r) for r in PRESETS[name]}
+    rules["Do"] = [r for r in rules["Do"] if _rule(r[2:]) not in wider]      # back to `cautious` from `autonomous` everything still ran unasked (12-31)
+    have = {_rule(r[2:]) for r in rules["Do"]}
+    rules["Do"] += [f"- {r}" for r in PRESETS[name] if _rule(r) not in have]
     return render(lines, rules)
 
 

@@ -65,3 +65,11 @@ def test_model_state_writes_go_through_ask(project):
     for path in ("../state.md", str(Path(project.state_path))):
         assert d.execute(ToolCall("write_file", {"path": path, "content": "x"})).decision == "never"
     assert d.execute(ToolCall("bash", {"command": "echo x > ../state.md"})).decision == "never"
+
+
+def test_task_subheading_survives_close(tmp_path):
+    path = str(tmp_path / "state.md")
+    tasks = "Call Lee\n## Friday\nSend invoice"
+    state.update_section(path, "tasks", tasks)
+    Session.create(str(tmp_path / "sessions"), "fake", "").close(path)
+    assert state.read(path)["tasks"] == tasks

@@ -11,6 +11,7 @@ There is no other path to a tool function.
 """
 from __future__ import annotations
 
+import contextlib
 import difflib
 import fnmatch
 import json
@@ -25,7 +26,7 @@ from pathlib import Path
 from delegation import Gate
 from delegation import paths as P
 
-from . import notes, shell
+from . import memory_files, notes, shell
 from .board import OUTCOMES, Board
 from .board import TOOLS as BOARD_TOOLS
 from .inbox import Mailbox, address
@@ -345,7 +346,27 @@ WSL_LAUNCHER_DIRS = ("system32", "sysnative", "windowsapps")
 # -Command reports any failure as 1. Keep a program's own exit code, and use 127 for an unknown command as bash does.
 POWERSHELL = ("trap [System.Management.Automation.CommandNotFoundException] "
               "{{ [Console]::Error.WriteLine($_); exit 127 }}\n{command}\n"
-              "$ok = $?; if ($null -ne $LASTEXITCODE) {{ exit $LASTEXITCODE }}; exit [int](-not $ok)")
+              "if ($?) {{ exit 0 }}; if ($LASTEXITCODE) {{ exit $LASTEXITCODE }}; exit 1")
+
+
+def _write_text(path: str, content: str) -> None:
+    """The new text is whole on the disk before the old one goes: a full disk used to leave the original empty."""
+    path = os.path.realpath(path)                  # a link stays a link
+    tmp = f"{path}.{os.getpid()}.new"
+    if os.path.exists(path):
+        try:
+            with open(tmp, "w", encoding="utf-8", newline="") as f:
+                f.write(content)
+            shutil.copymode(path, tmp)
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            pass                                   # open in another program, or a folder that takes no new files: written in place below
+        finally:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(content)
 
 
 def _windows_bash() -> str | None:
@@ -666,7 +687,12 @@ class Dispatcher:
             if name.startswith("mcp__"):
                 from . import web
                 return ToolResult(_clip(web.UNTRUSTED.format(url=name.split("__")[1]) + self.mcp.call(name, args)), False, decision)
-            out = getattr(self, "_t_" + name)(**args)
+            tool = getattr(self, "_t_" + name)
+            if name in ("write_file", "edit_file") and memory_files.is_journal(str(args.get("path") or "")):
+                with memory_files.journal_lock(self._path(args["path"])):
+                    out = tool(**args)
+            else:
+                out = tool(**args)
             text, imgs = out if isinstance(out, tuple) else (out, [])
             return ToolResult(_clip(text), False, decision, images=imgs)
         except FileNotFoundError as e:
@@ -756,16 +782,18 @@ class Dispatcher:
         existed = os.path.exists(ap)
         if append and existed:
             with open(ap, "rb") as f:
+                bom = f.read(2)
+                encoding = {b"\xff\xfe": "utf-16-le", b"\xfe\xff": "utf-16-be"}.get(bom, "utf-8")
+                newline = "\n".encode(encoding)
                 f.seek(0, os.SEEK_END)
-                if f.tell():
-                    f.seek(-1, os.SEEK_END)
-                    if f.read(1) != b"\n":
+                if f.tell() > (2 if encoding != "utf-8" else 0):
+                    f.seek(-len(newline), os.SEEK_END)
+                    if f.read() != newline:
                         content = "\n" + content
-            with open(ap, "a", encoding="utf-8", newline="") as f:
+            with open(ap, "a", encoding=encoding, newline="") as f:
                 f.write(content)
             return f"Appended {len(content)} chars to {self._rel(ap)}"
-        with open(ap, "w", encoding="utf-8", newline="") as f:
-            f.write(content)
+        _write_text(ap, content)
         return f"{'Overwrote' if existed else 'Created'} {self._rel(ap)} ({len(content)} chars)"
 
     def _t_edit_file(self, path, old_string, new_string, replace_all=False):
@@ -783,8 +811,7 @@ class Dispatcher:
             raise ValueError(f"old_string matches {n} times (lines {', '.join(at[:12])}); add context to make it unique or set "
                              "replace_all. Nothing was changed.")
         after = before.replace(old_string, new_string) if replace_all else before.replace(old_string, new_string, 1)
-        with open(ap, "w", encoding="utf-8", newline="") as f:
-            f.write(after)
+        _write_text(ap, after)
         rel = self._rel(ap)
         diff = difflib.unified_diff(before.splitlines(True), after.splitlines(True), f"a/{rel}", f"b/{rel}")
         return "".join(diff) or "(no change)"
@@ -818,7 +845,7 @@ class Dispatcher:
             raise FileNotFoundError(f"no such folder: {path}")
         root = self._root_for(base)
         hits = set()
-        found = (h for p in pats for h in _g.iglob(os.path.join(base, p), recursive=True))
+        found = (h for p in pats for h in _g.iglob(os.path.join(_g.escape(base), p), recursive=True))
         for scanned, h in enumerate(found, 1):
             if scanned > GLOB_SCAN_LIMIT:
                 break

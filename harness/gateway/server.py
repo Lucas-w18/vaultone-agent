@@ -8,6 +8,7 @@ header and a JSON object for POST. Logout also requires CSRF but no body.
 from __future__ import annotations
 
 import contextlib
+import gzip
 import importlib
 import json
 import os
@@ -312,8 +313,8 @@ class _Handler(BaseHTTPRequestHandler):
             raise GatewayError("cols and rows must be numbers")
         return self.gw.terminal_open(cols, rows)
 
-    def _studio_action(self, action: Callable[[dict], dict]) -> dict:
-        self._images(3)
+    def _studio_action(self, action: Callable[[dict], dict], limit: int = 3) -> dict:
+        self._images(limit)
         return action(self.data)
 
     # ── responses ────────────────────────────────────────────────────────
@@ -333,6 +334,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _send(self, status: int, body: bytes, ctype: str, extra: dict | None = None, csp: str = CSP):
+        if len(body) > 1400 and ctype.startswith(("text/", "application/json")) and "gzip" in (self.headers.get("Accept-Encoding") or ""):
+            body, extra = gzip.compress(body, 5), {**(extra or {}), "Content-Encoding": "gzip"}      # the page is 181 KB, 52 packed: it came anew each time over the phone's connection
         self._headers(status, ctype, len(body), extra, csp)
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -428,7 +431,7 @@ ROUTES: dict[tuple[str, str], _Endpoint] = {
     ("POST", "/api/agents"): lambda r: r.gw.save_agent(r.data),
     ("POST", "/api/agents/draft"): lambda r: r.gw.draft_agent(r._text("text")),
     ("POST", "/api/agents/<name>/delete"): lambda r, name: r.gw.delete_agent(name),
-    ("POST", "/api/agents/<name>/run"): lambda r, name: r.gw.run_now(name),
+    ("POST", "/api/agents/<name>/run"): lambda r, name: r.gw.run_now(urllib.parse.unquote(name), exact=r.data.get("exact") is True),
     ("POST", "/api/agents/<name>/file"): lambda r, name: r.gw.save_agent_file(name, r._text("path"), r._text("text")),
     ("POST", "/api/agents/<name>/message"): lambda r, name: r.gw.message_agent(name, r.data),
     ("GET", "/api/messages"): lambda r: r.gw.messages(),
@@ -445,7 +448,7 @@ ROUTES: dict[tuple[str, str], _Endpoint] = {
     ("POST", "/api/studio/draft"): lambda r: r._studio_action(r.gw.studio_draft),
     ("POST", "/api/studio/make"): lambda r: r._studio_action(r.gw.studio_make),
     ("POST", "/api/studio/make3d"): lambda r: r._studio_action(r.gw.studio_make3d),
-    ("POST", "/api/studio/train"): lambda r: r._studio_action(r.gw.studio_train),
+    ("POST", "/api/studio/train"): lambda r: r._studio_action(r.gw.studio_train, 30),
     ("POST", "/api/studio/again"): lambda r: r._studio_action(r.gw.studio_again),
     ("POST", "/api/studio/film"): lambda r: r._studio_action(r.gw.studio_film),
     ("POST", "/api/studio/reel"): lambda r: r._studio_action(r.gw.studio_reel),
@@ -551,6 +554,7 @@ def serve(project, port: int, binds: list[str], host_names: list[str], *, out=pr
     servers = build_servers(gw, auth, binds, port, stopping)
     for s in servers:
         threading.Thread(target=s.serve_forever, daemon=True, name=f"gw-{s.server_address[0]}").start()
+    threading.Thread(target=gw.sessions, daemon=True, name="warm").start()      # reads every chat once: with 400 of them the first look at the app took a second
     try:
         with pair.listening(project.home, binds, port):
             out(f"vaultone gateway listening on: {', '.join(f'{b}:{port}' for b in binds)}")

@@ -44,6 +44,37 @@ def test_think_tags():
     assert split_think_tags("plain") == ("plain", "")
 
 
+def test_unclosed_thinking_cannot_call_tools():
+    thought = '{"name":"add","arguments":{"a":1,"b":2}}'
+    reply = ollama_msg("visible<THINK>" + thought)
+    c = ModelClient(cfg(thinking="think_tags", native_tools=False), http=scripted([reply], []))
+    r = c.complete([{"role": "user", "content": "x"}], [ADD])
+    assert not r.tool_calls and r.text == "visible" and r.thinking == thought
+
+
+def test_ollama_eof_discards_calls():
+    reply = dict(ollama_msg(calls=[("add", {"a": 1, "b": 2})]), done=False)
+    c = ModelClient(cfg(), http=scripted([reply], []))
+    r = c.complete([{"role": "user", "content": "x"}], [ADD], on_delta=lambda t: None)
+    assert r.error and not r.tool_calls
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+def test_vision_sends_images_with_media_types(provider):
+    c = ModelClient(cfg(provider=provider, vision=True), http=scripted([], []))
+    images = ["iVBORw0KGgo=", "/9j/4A=="]
+    messages = c.provider._msgs([{"role": "user", "content": "look", "images": images}])
+    if provider == "anthropic":
+        _, messages = messages
+    text, png, jpeg = messages[0]["content"]
+    assert text == {"type": "text", "text": "look"}
+    for part, mime, data in zip((png, jpeg), ("image/png", "image/jpeg"), images):
+        if provider == "openai":
+            assert part == {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}}
+        else:
+            assert part == {"type": "image", "source": {"type": "base64", "media_type": mime, "data": data}}
+
+
 def test_prompted_parse_fenced_and_bare():
     text, calls = parse_prompted_tool_calls('Sure.\n```tool_call\n{"name":"add","arguments":{"a":1,"b":2}}\n```')
     assert text == "Sure." and calls[0].name == "add" and calls[0].arguments == {"a": 1, "b": 2}
@@ -294,7 +325,7 @@ def test_vision_helper_follows_the_backend_in_models_yaml(tmp_path, monkeypatch)
     from harness import media
     (tmp_path / "models.yaml").write_text(
         "models:\n  build_model: {provider: llamacpp, base_url: 'http://h:8080/v1', model: qwen4-35b-uncensored}\n")
-    monkeypatch.setattr(media.os.path, "expanduser", lambda p: str(tmp_path) if p == "~/.vaultone" else p)
+    monkeypatch.setenv("VAULTONE_HOME", str(tmp_path))
     seen = []
     http = scripted([{"choices": [{"message": {"content": '{"ok": true}'}}]}], seen)
     monkeypatch.setattr(media, "image_b64", lambda data, side=1280: "QUJD")
@@ -309,7 +340,7 @@ def test_vision_helper_lets_a_reasoning_model_think(tmp_path, monkeypatch):
     from harness import media
     (tmp_path / "models.yaml").write_text(
         "models:\n  build_model: {provider: llamacpp, base_url: 'http://h:8080/v1', model: muse, think: low}\n")
-    monkeypatch.setattr(media.os.path, "expanduser", lambda p: str(tmp_path) if p == "~/.vaultone" else p)
+    monkeypatch.setenv("VAULTONE_HOME", str(tmp_path))
     seen = []
     http = scripted([{"choices": [{"message": {"content": "ok", "reasoning_content": "hmm"}}]}], seen)
     assert media.see("build_model", "check", [], max_tokens=900, http=http) == "ok"
@@ -463,7 +494,7 @@ def test_the_sampling_of_the_model_card_goes_out_with_every_request(tmp_path, mo
     with pytest.raises(ValueError, match="sampling"):
         cfg(sampling="top_k 64")
     (tmp_path / "models.yaml").write_text(json.dumps({"models": {"eyes": {"provider": "llamacpp", "model": "m", "base_url": "http://h/v1", "think": "low", "sampling": card}}}))
-    monkeypatch.setattr(media.os.path, "expanduser", lambda p: str(tmp_path) if p == "~/.vaultone" else p)
+    monkeypatch.setenv("VAULTONE_HOME", str(tmp_path))
     seen = []
     media.see("eyes", "what is it?", [], temperature=.8, http=scripted([{"choices": [{"message": {"content": "a cup"}}]}], seen))
     assert card.items() <= seen[0][1].items() and seen[0][1]["temperature"] == .8
@@ -472,3 +503,16 @@ def test_the_sampling_of_the_model_card_goes_out_with_every_request(tmp_path, mo
     first, second = seen[1][1]["messages"]                  # as Meta's guide has it: the job in the system message, the picture before the text
     assert first == {"role": "system", "content": "You name objects."} and [x["type"] for x in second["content"]] == ["image_url", "text"]
     assert seen[1][1]["chat_template_kwargs"]["reasoning_effort"] == "high" and seen[1][1]["max_tokens"] > 9000
+
+
+@pytest.mark.parametrize("provider, whole, torn", [
+    ("openai", {"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}]}, 'data: {"choices": [{"delta": {"content": "hel"}}]}\n\n'),
+    ("ollama", {"message": {"content": "hello"}}, '{"message": {"content": "hel"}, "done": false}\n')])
+def test_an_answer_in_one_piece_is_whole_and_a_torn_one_is_not(provider, whole, torn):
+    def ask(reply):
+        said = []
+        http = httpx.Client(transport=httpx.MockTransport(lambda r: reply))
+        return ModelClient(cfg(provider=provider, base_url="http://h"), http=http).complete([{"role": "user", "content": "hi"}], None, said.append), said
+    r, said = ask(httpx.Response(200, json=whole))
+    assert (r.text, r.error, "".join(said)) == ("hello", None, "hello")
+    assert "cut off" in ask(httpx.Response(200, text=torn))[0].error

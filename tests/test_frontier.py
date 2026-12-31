@@ -108,6 +108,21 @@ def test_checkpoint_undo(tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("git"), reason="git not installed")
+def test_undo_keeps_oversized_changes(tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    cp = Checkpoints(str(ws), str(tmp_path))
+    p = ws / "work"
+    for text in ("one", "two"):
+        p.write_text(text)
+        assert cp.snapshot(checkpoints.TURN + text)
+    monkeypatch.setattr(checkpoints, "MAX_BYTES", 3)
+    p.write_text("unsaved")
+    assert "too large" in cp.undo()
+    assert p.read_text() == "unsaved"
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="git not installed")
 def test_a_workspace_with_huge_files_is_not_copied(tmp_path, monkeypatch):
     """A benchmark task's folder can hold gigabytes of video or model files, and the run waited for the copy."""
     ws, home = tmp_path / "ws", tmp_path / "home"

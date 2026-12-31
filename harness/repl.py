@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
 import queue
 import threading
@@ -108,12 +109,16 @@ def _cmd_resume(st: State, arg: str) -> str:
     except FileNotFoundError as e:
         return str(e)
     st.session.messages[0]["content"] = st.project.system_prompt(st.skills, st.session.mode)
+    if st.screen:
+        st.screen.allowed.clear()                          # "always in this chat" was said in another one
     return f"resumed {arg} ({st.session.mode} mode): {len(st.session.messages) - 1} messages"
 
 
 def _cmd_new(st: State, _arg: str) -> str:
     st.session.close(st.project.state_path, st.last)
     st.session, st.last = _new_session(st, st.session.mode), None
+    if st.screen:
+        st.screen.allowed.clear()
     return f"new chat {st.session.id}"
 
 
@@ -145,6 +150,16 @@ class TerminalScreen(Screen):
             return "n"
         finally:
             self.answer = None
+
+
+def _go_on(st, say) -> None:
+    """Go on with the goal the last run left unfinished, in the folder it was given for: elsewhere its files landed in the wrong project (12-31)."""
+    there, goal = st.session.workspace, st.session.goal
+    if there and os.path.realpath(there) != os.path.realpath(st.project.workspace):
+        if (p := goal.read(goal.path)) and p.state == "running":
+            say(f"its goal belongs to {there}: start vaultone there to go on with it")
+    elif goal.resume("terminal"):
+        _start_goal(st)
 
 
 def _start_goal(st):
@@ -260,8 +275,8 @@ def main(args) -> int:
         ask = PromptSession(history=FileHistory(os.path.join(project.home, "repl_history"))).prompt
     except Exception:   # no real console (Git Bash/mintty, a pipe): plain input still works
         ask = input
-    if st.session.goal.resume("terminal"):
-        _start_goal(st)
+    say = functools.partial(con.print, markup=False, highlight=False)
+    _go_on(st, say)
     while True:
         try:
             line = ask(f"{st.session.mode}› ").strip()
@@ -285,8 +300,8 @@ def main(args) -> int:
                 _cmd_goal(st, "stop")
             if line.startswith("/"):
                 con.print(handle_command(st, line), markup=False, highlight=False)
-                if line.startswith("/resume ") and st.session.goal.resume("terminal"):
-                    _start_goal(st)
+                if line.startswith("/resume "):
+                    _go_on(st, say)
                 continue
             st.last = _turn(st, line)
         except SystemExit:

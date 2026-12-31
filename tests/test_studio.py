@@ -594,3 +594,22 @@ def test_the_phone_sees_what_a_running_job_is_doing(server):
     studio_.jobs.append({"id": "20261230-000000-abcd", "kind": "reel", "status": "running", "created": 1, "started": 1, "to": "_", "stage": "Finding the cuts, words and beat", "videos": [], "lines": []})
     said = json.loads(server.authed("GET", "/api/studio").body)["jobs"][0]
     assert said["stage"] == "Finding the cuts, words and beat" == studio_.jobs[-1]["stage"]
+
+
+def test_a_long_queue_survives_a_restart(tmp_path):
+    s = studio.Studio(str(tmp_path), lambda _: str(tmp_path))
+    for i in range(53):
+        s.submit_quick({"kind": "image", "prompt": f"scene {i}"})
+    assert len(studio.Studio(str(tmp_path), s.workspace_of).jobs) == 53
+    for j in s.jobs:
+        j["status"] = "done"
+    s._save()
+    assert len(studio.Studio(str(tmp_path), s.workspace_of).jobs) == 50
+
+
+def test_the_queue_is_saved_while_another_program_reads_it(tmp_path):
+    s = studio.Studio(str(tmp_path), lambda _: str(tmp_path))
+    s.submit_quick({"kind": "image", "prompt": "one"})
+    with open(s.path, "rb"):
+        s.submit_quick({"kind": "image", "prompt": "two"})
+    assert len(studio.Studio(str(tmp_path), s.workspace_of).jobs) == 2

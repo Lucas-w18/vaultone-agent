@@ -23,7 +23,7 @@ MOST = 4000              # characters of one text
 
 def of_session(path: str, runs_here) -> list[dict]:
     """The lessons in one session file. `runs_here(model name)`: may its answers be trained on?"""
-    model, asked, answer, tools, out = "", "", "", 0, []
+    model, author, asked, answer, tools, out = "", "", "", "", 0, []
     sid = os.path.basename(path)[:-6]
     for _, ev in events(path):
         kind = ev.get("type")
@@ -35,11 +35,11 @@ def of_session(path: str, runs_here) -> list[dict]:
             m = ev.get("message") or {}
             if words := from_you(m):
                 if asked and answer:
-                    out.append({"kind": "reply", "asked": asked[:MOST], "answer": answer[:MOST] if runs_here(model) else None,
-                                "then": words[:MOST], "tools": tools, "model": model, "session": sid})
+                    out.append({"kind": "reply", "asked": asked[:MOST], "answer": answer[:MOST] if runs_here(author) else None,
+                                "then": words[:MOST], "tools": tools, "model": author, "session": sid})
                 asked, answer, tools = words, "", 0
             elif m.get("role") == "assistant" and isinstance(m.get("content"), str) and m["content"].strip():
-                answer = m["content"].strip()              # the last one before you spoke again
+                answer, author = m["content"].strip(), model              # the last one before you spoke again
             elif m.get("role") == "tool":
                 tools += 1
     return out

@@ -2,6 +2,7 @@
 import inspect
 import json
 import re
+import time
 from unittest.mock import Mock, call
 
 from harness.gateway.server import GAME_CSP, MAX_BODY, ROUTES, _resolve
@@ -87,7 +88,7 @@ def test_session_and_studio_actions(server, monkeypatch):
     monkeypatch.setattr(server.gw, "send", send)
     assert server.authed("POST", "/api/sessions/s/send", form).status == 200
     send.assert_called_once_with(live, "", images=form["images"], voice=False)
-    for action in ("draft", "make", "make3d", "train", "quick", "posted"):
+    for action in ("draft", "make", "make3d", "quick", "posted"):
         fn = Mock(return_value={"action": action})
         monkeypatch.setattr(server.gw, "studio_" + action, fn)
         path = "/api/studio/" + action
@@ -156,3 +157,26 @@ def test_a_wrong_kind_of_value_is_the_senders_mistake(server):
     for path, form in [("/api/sessions", {"model": ["x"]}), ("/api/sessions", {"mode": {"a": 1}}), ("/api/studio/plan", {"to": 5}), ("/api/studio/brief", {"idea": "a cat", "medium": ["x"]}),
                        ("/api/studio/reel", {"prompt": "a cat", "url": "https://www.instagram.com/reel/x/", "medium": {"a": 1}}), ("/api/studio/again", {"job": ["x"]})]:
         assert 400 <= server.authed("POST", path, form).status < 500, path
+
+
+def test_training_accepts_thirty_uploads(server, monkeypatch):
+    train = Mock(return_value={"queued": True})
+    monkeypatch.setattr(server.gw, "studio_train", train)
+    for n in (4, 30, 31):
+        form = {"images": ["YQ=="] * n}
+        assert server.authed("POST", "/api/studio/train", form).status == (200 if n <= 30 else 400)
+    assert train.call_count == 2
+
+
+def test_the_page_comes_packed_and_whole(server):
+    import gzip
+    plain, packed = server.authed("GET", "/app.js"), server.authed("GET", "/app.js", **{"Accept-Encoding": "gzip"})
+    assert packed.headers["Content-Encoding"] == "gzip" and gzip.decompress(packed.body) == plain.body
+    assert len(packed.body) < len(plain.body) / 2 and "Content-Encoding" not in plain.headers
+
+
+def test_a_program_that_is_off_does_not_hold_up_the_system_page(tmp_path):
+    from harness.gateway import dashboard
+    t = time.perf_counter()
+    s = dashboard.system(str(tmp_path), *(f"http://127.0.0.1:{p}" for p in (9, 10, 11)))        # nobody listens there
+    assert time.perf_counter() - t < 1.8 and s["comfyui"] is False and s["engine"] is False

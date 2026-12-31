@@ -184,10 +184,15 @@ def _model(path: str) -> str:
     return next((str(ev.get("model") or "") for _, ev in events(path)), "")
 
 
-def _digest(path: str, start: int = 0, most: int | None = None) -> tuple[str, int, str, int]:
+def _digest(path: str, start: int = 0, most: int | None = None, *, only: str = "") -> tuple[str, int, str, int]:
     """(model, tool calls, text digest, byte it got to) of one session file, from byte `start`, about `most` characters."""
     calls, out, end, size = 0, [], start, 0
+    model = ""
     for end, ev in events(path, start):              # noqa: B007  the last one is part of the answer
+        if ev.get("type") in ("meta", "model") and ev.get("model"):
+            model = ev["model"]
+        if only and model != only:
+            continue
         said = ""
         if ev.get("type") == "wish":
             said = f"USER said no to {ev.get('tool')} and wants: {ev.get('words')}"
@@ -235,7 +240,14 @@ def talk_ended(home: str, last: float, now: float | None = None) -> bool:
     now, sd = now or time.time(), os.path.join(home, "sessions")
     if not os.path.isdir(sd):
         return False
-    return any(e.name.endswith(".jsonl") and last < e.stat().st_mtime + SETTLED <= now and not _model(e.path).startswith("@") for e in os.scandir(sd))
+    with os.scandir(sd) as entries:
+        for e in entries:
+            try:
+                if e.name.endswith(".jsonl") and last < e.stat().st_mtime + SETTLED <= now and not _model(e.path).startswith("@"):
+                    return True
+            except OSError:
+                continue
+    return False
 
 
 def _skill_lines(project) -> str:
@@ -308,13 +320,13 @@ def _review(project, digest: str) -> str:
 RECAP_CHARS = 12_000
 
 
-def recap_prompt(project, agent):
+def recap_prompt(project, agent, *, defer=False):
     """For an agent with memory files: its wake-up task plus every conversation
     the user had with it since the last wake, so nothing said to it is lost even
     if it never wrote it down (the harness enforces the write-up, not the model)."""
     state_path = os.path.join(project.home, f"recap_{agent.name}.json")
 
-    def build() -> str:
+    def build():
         try:
             state = _read_json(state_path)
         except (OSError, ValueError):
@@ -328,14 +340,22 @@ def recap_prompt(project, agent):
             if state.get(n[:-6]) == size:
                 continue
             state[n[:-6]] = size
-            model, _, text, _ = _digest(p)
+            _, _, text, _ = _digest(p, only="@" + agent.name)
             # not its own wakes (they start with the task), and not the empty file of the wake now starting
-            if model == "@" + agent.name and text.strip() and not text.startswith("USER: " + agent.task.strip()[:40]):
+            if text.strip() and not text.startswith("USER: " + agent.task.strip()[:40]):
                 parts.append(f"### Conversation {n[:-6]}\n{text}")
-        with open(state_path, "w", encoding="utf-8") as f:
-            json.dump(state, f)
-        if not parts:
-            return agent.task
+
+        def save():
+            with open(state_path, "w", encoding="utf-8") as f:
+                json.dump(state, f)
+
+        task = render(parts) if parts else agent.task
+        if defer:
+            return task, save
+        save()
+        return task
+
+    def render(parts):
         body = "\n\n".join(parts)
         if len(body) > RECAP_CHARS:
             body = "[... older part cut]\n" + body[-RECAP_CHARS:]

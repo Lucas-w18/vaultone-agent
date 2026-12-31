@@ -51,6 +51,7 @@ class Response:
     usage: dict = field(default_factory=dict)
     raw_content: Any = None            # provider-native assistant content (Anthropic blocks)
     cut: bool = False                  # it ran into max_tokens: half an answer, not an answer
+    fragment: str = ""                # untrimmed visible text for joining length-limited replies
 
     def assistant_message(self, keep_thinking: bool = False) -> dict:
         """The message to append to history. With keep_thinking it carries what the model thought, in the provider's

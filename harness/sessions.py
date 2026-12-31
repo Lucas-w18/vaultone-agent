@@ -92,7 +92,9 @@ def compact(client: ModelClient, messages: list[dict], keep_tail: int = KEEP_TAI
         reason = f"summarized {len(old)} messages"
     note = {"role": "user", "content": f"[Summary of the earlier conversation]\n{summary}"}
     if tail and tail[0]["role"] == "user":
-        tail = [{**tail[0], "content": note["content"] + "\n\n" + (tail[0].get("content") or "")}] + tail[1:]
+        first = tail[0]
+        tail = [{**first, "display": first.get("display", first.get("content")),
+                 "content": note["content"] + "\n\n" + (first.get("content") or "")}] + tail[1:]
         return head + tail, reason
     return head + [note] + tail, reason
 
@@ -101,11 +103,11 @@ def compact(client: ModelClient, messages: list[dict], keep_tail: int = KEEP_TAI
 def _row(path: str, _changed: int, _size: int) -> dict:
     """What a list of chats says about one. The app asks every few seconds and nearly all are as they were."""
     first_user, last, model, mode, n, scheduled = "", "", "", "agent", 0, False
-    with open(path, encoding="utf-8") as f:
+    with open(path, "rb") as f:
         for line in f:
             try:
                 ev = json.loads(line)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, UnicodeDecodeError):
                 continue
             if ev.get("type") in ("meta", "mode", "model"):
                 model = ev.get("model", model)
@@ -136,6 +138,7 @@ class Session:
         from .goals import Goal
         self.goal = Goal(self)
         self.turns = 0
+        self.workspace = ""                            # the folder a terminal chat was started in
         self.compactions = 0
         self.points: list[tuple[str, str]] = []       # the person's messages, each with the files as they were before it
         self.scale = 1.0      # real tokens per estimated one, as the server last counted: code packs ~1.3x more than 4 chars a token
@@ -163,15 +166,15 @@ class Session:
             raise FileNotFoundError(f"no session {sid!r} in {sessions_dir}")
         s = cls(sessions_dir, "", sid)
         msgs: list[dict] = []
-        line, files = "\n", None
-        with open(path, encoding="utf-8") as f:
+        line, files = b"\n", None
+        with open(path, "rb") as f:
             for line in f:
                 try:
                     ev = json.loads(line)
-                except json.JSONDecodeError:
+                except (json.JSONDecodeError, UnicodeDecodeError):
                     continue                      # a torn last line from a crash
                 if ev.get("type") == "meta":
-                    s.model = ev.get("model", "")
+                    s.model, s.workspace = ev.get("model", ""), ev.get("workspace") or ""
                     s.mode = ev.get("mode") if ev.get("mode") in MODES else "agent"
                 elif ev.get("type") == "mode" and ev.get("mode") in MODES:
                     s.mode = ev["mode"]
@@ -198,7 +201,7 @@ class Session:
                         s.points = [tuple(p) for p in ev["points"]]
                     else:
                         s.compactions += 1
-        if not line.endswith("\n"):                # the next line written must not join the torn one
+        if not line.endswith(b"\n"):                # the next line written must not join the torn one
             with open(path, "a", encoding="utf-8") as f:
                 f.write("\n")
         s.messages = [{"role": "system", "content": system_prompt}] + [m for m in msgs if m.get("role") != "system"]
@@ -212,7 +215,7 @@ class Session:
         """The id of the last terminal chat in this folder."""
         for name in sorted(os.listdir(sessions_dir), reverse=True) if os.path.isdir(sessions_dir) else []:
             if name.endswith(".jsonl"):
-                with open(os.path.join(sessions_dir, name), encoding="utf-8") as f:
+                with open(os.path.join(sessions_dir, name), "rb") as f:
                     first = f.readline()
                 with contextlib.suppress(ValueError, AttributeError):
                     if json.loads(first).get("workspace") == workspace:

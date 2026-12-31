@@ -78,6 +78,40 @@ def test_resume_survives_torn_last_line(project):
     assert "next" in json.dumps(Session.resume(project.sessions_dir, s.id, "SYS").messages)
 
 
+def test_torn_utf8_keeps_chats_readable(tmp_path):
+    s = Session.create(tmp_path, "fake", "SYS", mode="chat", workspace="ws")
+    other = Session.create(tmp_path, "fake", "SYS")
+    with open(s.path, "ab") as f:
+        f.write(b'{"type":"message","message":"\xe2\x82')
+    assert {row["id"] for row in Session.list(tmp_path)} == {s.id, other.id}
+    assert Session.latest(tmp_path, "ws") == s.id
+    again = Session.resume(tmp_path, s.id, "SYS")
+    again.run_turn(FakeClient([Response(text="ok")]), None, "next")
+    assert Session.resume(tmp_path, s.id, "SYS").messages[-1]["content"] == "ok"
+
+
+def test_repaired_call_survives_second_resume(tmp_path):
+    s = Session.create(tmp_path, "fake", "SYS", mode="chat")
+    call = ToolCall("list_dir", {}, "c1")
+    s._write({"type": "message", "message": Response(tool_calls=[call]).assistant_message()})
+    again = Session.resume(tmp_path, s.id, "SYS")
+    again.run_turn(FakeClient([Response(text="ok")]), None, "continue")
+    msgs = Session.resume(tmp_path, s.id, "SYS").messages
+    assert [m["role"] for m in msgs[2:]] == ["tool", "assistant", "user", "assistant"]
+    assert msgs[2]["tool_call_id"] == "c1" and msgs[2]["is_error"]
+
+
+def test_compaction_keeps_rewind_point(tmp_path):
+    s = Session.create(tmp_path, "fake", "SYS", mode="chat")
+    client = FakeClient([Response(text="ok")] * 7)
+    for i in range(6):
+        s.run_turn(client, None, f"question {i}", files=f"point{i}")
+    s.maybe_compact(client, force=True)
+    again = Session.resume(tmp_path, s.id, "SYS")
+    assert again.moment("question 2") == (1, "point2")
+    assert "Summary" in again.messages[1]["content"]
+
+
 def test_compaction_keeps_tail_and_no_orphan_tool_results():
     msgs = [{"role": "system", "content": "sys"}]
     for i in range(10):
@@ -289,3 +323,10 @@ def test_rewound_is_rewound_after_a_restart_too(project):
     assert "ccc" not in _row(s.path, st.st_mtime_ns, st.st_size)["last"] and "answer to ccc" in Path(s.path).read_text(encoding="utf-8")
     with pytest.raises(LookupError):
         s.moment("again")
+
+
+def test_note_index_skips_unaddressable_files(tmp_path):
+    from harness import notes
+    notes.write(str(tmp_path), "trip", "add", "June itinerary", None)
+    (tmp_path / "memory" / "Trip Plans.md").touch()
+    assert "trip: June itinerary" in notes.index(str(tmp_path))

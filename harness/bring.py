@@ -124,6 +124,9 @@ def take(home: str, f: Found, say=print) -> None:
     if f.connectors:
         path = os.path.join(home, "mcp.json")
         conf = _load(path)
+        if not conf and os.path.isfile(path) and os.path.getsize(path) > 2:      # one comma too many, and every connector in it was written over (12-31)
+            say(f"{path} can't be read, so it stays as it is and no connectors were added. Mend it and try again.")
+            f.connectors = {}
         mine = conf.setdefault("mcpServers", {})
         for name, (_, s) in f.connectors.items():
             url = s.get("url") or s.get("httpUrl")
@@ -131,8 +134,9 @@ def take(home: str, f: Found, say=print) -> None:
             for theirs, ours in (("env", "env"), ("headers", "headers"), ("http_headers", "headers")):
                 if isinstance(s.get(theirs), dict) and s[theirs]:
                     mine[name][ours] = _hide(home, name, s[theirs])
-        with open(path, "w", encoding="utf-8") as out:
-            json.dump(conf, out, indent=2)
+        if f.connectors:
+            with open(path, "w", encoding="utf-8") as out:
+                json.dump(conf, out, indent=2)
     for a in f.agents:
         os.makedirs(os.path.join(home, "agents"), exist_ok=True)
         shutil.copyfile(a, os.path.join(home, "agents", os.path.basename(a)))

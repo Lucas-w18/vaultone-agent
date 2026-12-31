@@ -102,9 +102,7 @@ def _tools(value) -> tuple:
     return tuple(dict.fromkeys(aliases.get(t.lower(), t) for t in names if t))
 
 
-def _read_front(path: str) -> tuple[dict, str]:
-    with open(path, encoding="utf-8") as f:
-        text = f.read()
+def _read_front(text: str) -> tuple[dict, str]:
     m = _FRONT.match(text)
     meta, body = (yaml.safe_load(m.group(1)) or {}, m.group(2)) if m else ({}, text)
     if not isinstance(meta, dict):
@@ -199,13 +197,16 @@ def _apply_schedule(a: Agent, meta: dict) -> None:
         a.task = str(meta["task"])
 
 
-def parse(path: str) -> Agent:
+def parse(path: str, *, text: str | None = None) -> Agent:
     name = os.path.splitext(os.path.basename(path))[0].lower()
     if not NAME_RE.match(name):
         raise ValueError(f"bad agent name {name!r} (a-z, 0-9, - and _)")
     if name in USER_NAMES:
         raise ValueError(f"the name {name!r} is taken: it is how agents address you")
-    meta, body = _read_front(path)
+    if text is None:
+        with open(path, encoding="utf-8-sig") as f:
+            text = f.read()
+    meta, body = _read_front(text)
     known = {"model", "mode", "permissions", "tools", "workspace", "every", "task", "memory", "isolated",
              "name", "description", "on", True, "at"}
     a = Agent(name, body.strip(), path=path, extra={k: v for k, v in meta.items() if k not in known})

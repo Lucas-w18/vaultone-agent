@@ -117,13 +117,15 @@ class Scheduler:
         self.state = self._load()
         self.running: str | None = None                   # the job running right now (for the dashboard)
         self._wake = threading.Event()
+        self._state_lock = threading.Lock()
 
     def run_soon(self, name: str) -> None:
         """Make a job due now ("Run now" on the phone); the loop wakes for it."""
         if name not in {j.name for j in self.jobs}:
             raise KeyError(name)
-        self.state[name] = {**self.state.get(name, {}), "manual": True, "ok": True, "failures": 0}
-        self._save()
+        with self._state_lock:
+            self.state[name] = {**self.state.get(name, {}), "manual": True, "ok": True, "failures": 0}
+            self._save()
         self._wake.set()
 
     def wake(self) -> None:
@@ -192,24 +194,28 @@ class Scheduler:
         pages = events.Pages()
         for job in self.jobs:
             if job.on:
-                sources = self.state.setdefault(job.name, {}).setdefault("sources", {})
+                # Polling a page can take seconds. Publish the changes together without blocking Run now.
+                sources = {k: v.copy() for k, v in self.state.get(job.name, {}).get("sources", {}).items()}
 
                 def warn(message, name=job.name):
                     self._log({"job": name, "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(self.clock())),
                                "ok": False, "error": message})
 
                 if events.poll(job, sources, self.clock(), warn, pages):
-                    self._save()
+                    with self._state_lock:
+                        self.state.setdefault(job.name, {})["sources"] = sources
+                        self._save()
         for job in self.jobs:
             due = self.next_run(job)
             if due is None or self.clock() < due or job.gpu and self.paused():
                 continue
             t0 = self.clock()
-            prev = self.state.get(job.name, {})
-            # recorded before it runs: a run cut short (gateway restart) waits for its next
-            # slot instead of starting over on every restart
-            self.state[job.name] = {**prev, "manual": False, "last": t0, "ok": prev.get("ok", True)}
-            self._save()
+            with self._state_lock:
+                prev = self.state.get(job.name, {})
+                # recorded before it runs: a run cut short (gateway restart) waits for its next
+                # slot instead of starting over on every restart
+                self.state[job.name] = {**prev, "manual": False, "last": t0, "ok": prev.get("ok", True)}
+                self._save()
             sources = prev.get("sources", {})
             job.details = events.details(job, sources)
             has_events = bool(job.details)
@@ -223,18 +229,20 @@ class Scheduler:
             finally:
                 self.running = None
                 job.details = ""
-            if ok:
-                for kind, value in job.on:
-                    source = sources.get(kind + ":" + value, {})
-                    if not source.get("blocked"):
-                        source.pop("pending", None)
-                self._finished(job, rec["result"])
-            quiet = ok and rec["result"].partition(": ")[2].upper().startswith(QUIET)
-            self.state[job.name] = {"last": t0, "ok": ok, "failures": 0 if ok else prev.get("failures", 0) + 1,
-                                    **({"retry_events": True} if has_events and not ok else {}),
-                                    **({"sources": sources} if job.on else {}),
-                                    **({"quiet": prev.get("quiet", 0) + 1} if quiet else {})}
-            self._save()
+            with self._state_lock:
+                if ok:
+                    for kind, value in job.on:
+                        source = sources.get(kind + ":" + value, {})
+                        if not source.get("blocked"):
+                            source.pop("pending", None)
+                    self._finished(job, rec["result"])
+                quiet = ok and rec["result"].partition(": ")[2].upper().startswith(QUIET)
+                manual = self.state[job.name].get("manual")
+                self.state[job.name] = {"last": t0, "manual": manual, "ok": ok, "failures": 0 if ok else prev.get("failures", 0) + 1,
+                                        **({"retry_events": True} if has_events and not ok else {}),
+                                        **({"sources": sources} if job.on else {}),
+                                        **({"quiet": prev.get("quiet", 0) + 1} if quiet else {})}
+                self._save()
             rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(t0)), "job": job.name,
                    "ok": ok, "seconds": round(self.clock() - t0, 1), **rec}
             self._log(rec)
@@ -324,15 +332,21 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
         mail = d.mail
         from .memory_files import condense_all
         condensed = condense_all(d.workspace, agent.memory, client) if agent else []
-        system, s = proj.system_prompt(skills, "agent", agent, client.cfg.context_length), None
+        mode = agent.mode if agent else "agent"
+        system, s = proj.system_prompt(skills, mode, agent, client.cfg.context_length), None
         if before := going.cut_off():
             with contextlib.suppress(OSError):
                 s = Session.resume(proj.sessions_dir, before, system)
         again = s is not None and len(s.messages) > 1
         if not again:
-            s = Session.create(proj.sessions_dir, f"@{agent.name}" if agent else client.cfg.name, system)
+            s = Session.create(proj.sessions_dir, f"@{agent.name}" if agent else client.cfg.name, system, mode=mode)
+        elif s.mode != mode:
+            s.set_mode(mode, system)
         going.start(s.id, again)
         task = GO_ON if again else prompt() if callable(prompt) else prompt
+        save_recap = None
+        if isinstance(task, tuple):
+            task, save_recap = task
         if mail:
             mail.unattended = True
             task += mail.load()
@@ -357,6 +371,8 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
         s.close(proj.state_path, res)
         if res.stop_reason == "error" or job.details and res.stop_reason != "done":
             raise RuntimeError(res.reason or "model error")
+        if save_recap:
+            save_recap()
         if mail:
             mail.done()                                  # a failed run leaves its messages for the retry
         text = res.text.strip() or res.reason            # a run cut short has no answer, only a reason
@@ -396,7 +412,7 @@ def load_prompt_jobs(project, path: str | None = None) -> list[Job]:
             data = yaml.safe_load(f) or {}
     agents, _ = project.agents()
     from .learn import recap_prompt
-    jobs = [prompt_job(project, "@" + a.name, a.every, recap_prompt(project.for_agent(a) if a.isolated else project, a) if a.memory else a.task,
+    jobs = [prompt_job(project, "@" + a.name, a.every, recap_prompt(project.for_agent(a) if a.isolated else project, a, defer=True) if a.memory else a.task,
                        agent=a, on=a.on, at=a.at)
             for a in agents.values() if a.task] + mail_jobs(project, agents)
     for j in data.get("jobs") or []:

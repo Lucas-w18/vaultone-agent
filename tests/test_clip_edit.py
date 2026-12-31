@@ -138,3 +138,54 @@ class WhisperModel:
 """)
     out = subprocess.run([sys.executable, "-c", phone_edit.HEAR, "models", "a.mp4"], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": str(tmp_path)})
     assert json.loads(out.stdout) == [["Look", 0, 1]], out.stderr
+
+
+def _cut(tmp_path, monkeypatch):
+    monkeypatch.setattr(media, "config", lambda home: {"edit_model": "mine"})
+    monkeypatch.setattr(clip_edit, "find_ffmpeg", lambda cfg: FF)
+    return clip_edit.Cut(str(tmp_path / "out"), str(tmp_path), "a wish", [], say=lambda x: None)
+
+
+def test_a_subject_at_the_left_edge_stays_in_the_picture(tmp_path, monkeypatch):
+    c, seen = _cut(tmp_path, monkeypatch), []
+    monkeypatch.setattr(clip_edit, "view", lambda kind, x, w, h: seen.append(x) or "null")
+    monkeypatch.setattr(c, "ff", lambda *a: b"")
+    clip = {"file": "a.mp4", "w": 640, "h": 360, "seconds": 3, "words": []}
+    for x in ({"x": 0}, {"x": 1}, {}):
+        c.cut({"shots": [{"clip": 1, "from": 0, "say": "left"}]}, [clip | {"moments": [{"from": 0, "to": 3, "kind": "scene", **x}]}], [(0, .3)])
+    assert seen == [0, 1, .5]
+
+
+def test_an_edit_stopped_halfway_is_cut_again_whole(tmp_path, monkeypatch):
+    import contextlib
+    from types import SimpleNamespace as N
+    c, cuts = _cut(tmp_path, monkeypatch), []
+    monkeypatch.setattr(clip_edit.gpu, "model_turn", lambda *a, **k: contextlib.nullcontext())
+    monkeypatch.setattr(media, "unload_llms", lambda: None)
+    c.save("clips.json", [])
+    c.save("script.json", {"hook": "h", "shots": [{"say": "one"}]})
+    for name in ("shot1.mp4", "music.mp3"):                  # stopped at shot 2: no brief yet
+        open(c.at(name), "wb").close()
+    monkeypatch.setattr(c, "lines", lambda s: [])
+    monkeypatch.setattr(c, "cut", lambda *a: cuts.append(1))
+    monkeypatch.setattr(phone_edit, "Edit", lambda *a: N(make=lambda: __file__))
+    c.make()
+    assert cuts == [1] and os.path.isfile(c.at("brief.json"))
+
+
+def test_music_that_failed_does_not_count_as_made(tmp_path, monkeypatch):
+    from harness import workflows
+    c = _cut(tmp_path, monkeypatch)
+    monkeypatch.setattr(workflows, "music", lambda *a: {})
+
+    class Broken:
+        def start(self):
+            pass
+        stop = fetch = start
+
+        def run(self, graph):
+            raise RuntimeError("model unavailable")
+    monkeypatch.setattr(media, "Comfy", lambda cfg: Broken())
+    with pytest.raises(RuntimeError):
+        c.music({})
+    assert not os.path.exists(c.at("music.mp3"))

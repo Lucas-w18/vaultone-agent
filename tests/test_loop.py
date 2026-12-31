@@ -55,6 +55,37 @@ def test_write_read_edit_list_glob_grep(env):
     assert d.execute(call("read_file", path="src/a.py", offset=2, limit=1)).content.endswith("y = 3")
 
 
+@pytest.mark.parametrize("tool,args", [("write_file", {"content": "\ud800"}),
+                                       ("edit_file", {"old_string": "one", "new_string": "\ud800"})])
+def test_failed_write_keeps_original(env, tool, args):
+    _, ws, d, answers = env
+    answers.append(True)
+    p = ws / "work.txt"
+    p.write_bytes(b"one")
+    result = d.execute(call(tool, path=p.name, **args))
+    assert result.is_error and "UnicodeEncodeError" in result.content
+    assert p.read_bytes() == b"one" and list(ws.iterdir()) == [p]
+
+
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+def test_append_preserves_utf16(env, encoding):
+    _, ws, d, answers = env
+    answers += [True, True]
+    p = ws / "log.txt"
+    p.write_bytes("\ufeffone".encode(encoding))
+    for text in ("two\r\n", "three"):
+        assert not d.execute(call("write_file", path=p.name, content=text, append=True)).is_error
+    assert p.read_bytes() == "\ufeffone\ntwo\r\nthree".encode(encoding)
+
+
+def test_glob_literal_base(env):
+    _, ws, d, _ = env
+    for folder in ("build[1]", "build1"):
+        (ws / folder).mkdir()
+        (ws / folder / "a.py").touch()
+    assert d.execute(call("glob", path="build[1]", pattern="*.py")).content == "build[1]/a.py"
+
+
 def test_write_file_appends_on_a_new_line(env):
     _, ws, d, answers = env
     answers += [True, True, True]
@@ -282,12 +313,21 @@ def test_a_long_run_is_trimmed_rarely_and_its_old_pictures_go_first():
 def test_a_reply_cut_at_the_length_limit_is_not_taken_for_an_answer(env):
     from harness.loop import CUT_TEXT, CUT_THINKING
     _, _, d, _ = env
-    fc = FakeClient([Response(text="", cut=True), Response(text="First half,", cut=True), Response(text="second half.")])
+    fc = FakeClient([Response(text="", cut=True), Response(text="First half, ", cut=True), Response(text="second half.")])
     res = run(fc, [{"role": "user", "content": "x"}], d)
     assert res.stop_reason == "done" and res.text == "First half, second half."
     assert fc.seen[1][-1]["content"] == CUT_THINKING and fc.seen[2][-1]["content"] == CUT_TEXT
     res = run(FakeClient([Response(text="more", cut=True)] * 9), [{"role": "user", "content": "x"}], d)
     assert res.stop_reason == "done" and res.steps == 4                   # a model that never ends is not asked for ever
+
+
+def test_continuation_preserves_json_and_spaces(env):
+    from tests.test_models import ModelClient, cfg, ollama_msg, scripted
+    _, _, d, _ = env
+    parts = ['{"quantity":12', '34,"name":"a ', ' b"}']
+    replies = [dict(ollama_msg(t), done_reason="length") for t in parts[:-1]] + [ollama_msg(parts[-1])]
+    client = ModelClient(cfg(), http=scripted(replies, []))
+    assert run(client, [{"role": "user", "content": "json"}], d).text == "".join(parts)
 
 
 def test_every_provider_says_when_a_reply_was_cut(tmp_path):
@@ -446,6 +486,7 @@ def test_a_long_page_says_what_was_not_read_and_goes_on_from_there(monkeypatch):
     page = "a" * web.MAX_TEXT + "THE END OF IT"
     monkeypatch.setattr(web, "_get", lambda _c, _u: httpx.Response(200, headers={"content-type": "text/plain"}, content=page.encode()))
     first = web.fetch("https://example.org/long")
+    assert len(first) < 20_000                                                # past it the tool cuts the way to the next part off
     assert "THE END" not in first and f"start={web.MAX_TEXT}" in first and f"of {len(page)}" in first
     rest = web.fetch("https://example.org/long", start=web.MAX_TEXT)
     assert "THE END OF IT" in rest and "not read" not in rest

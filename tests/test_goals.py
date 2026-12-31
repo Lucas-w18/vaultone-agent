@@ -343,3 +343,21 @@ def test_failed_load_preserves_the_answer_without_spinning(chat):
     gw.send(live, "green", wait=True)
     assert len(attempts) == 1 and live.session.goal.p.pending == "green"
     assert "model offline" in live.session.goal.p.report
+
+
+def test_a_message_that_fails_does_not_swallow_the_next(monkeypatch):
+    import threading
+
+    from harness.gateway.telegram import TelegramBridge
+    bridge, said = TelegramBridge.__new__(TelegramBridge), []
+    bridge.stop, bridge.say = threading.Event(), said.append
+
+    def update(u):
+        if u == 1:
+            raise ValueError("no model typo")
+        said.append("read")
+        bridge.stop.set()
+    bridge.updates, bridge.on_update = lambda: [1, 2], update
+    monkeypatch.setattr(bridge.stop, "wait", lambda _s: bridge.stop.set())          # the pause after a failure ends the test instead of hanging it
+    bridge.run()
+    assert said == ["no model typo", "read"]

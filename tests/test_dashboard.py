@@ -133,7 +133,7 @@ def test_dashboard_endpoints_and_run_now(server, tmp_path, monkeypatch):
     inc = next(a for a in d["contacts"] if a["who"] == "@income")
     assert inc["line"] == inc["run"]["text"] == "wrote 9 products" and inc["run"]["ok"] and inc["next"] is not None
     a = json.loads(server.authed("GET", "/api/agents/income").body)
-    assert a["memory"][0]["text"] == "pipeline" and a["runs"][0]["ok"] and a["media"][0]["file"] == "x.png"
+    assert a["memory"][0]["text"] == "pipeline" and a["runs"][0]["ok"] and a["media_items"][0]["file"] == "x.png"
     r = server.authed("GET", "/api/agents/income/media/x.png")
     assert r.status == 200 and r.body == b"\x89PNG"
     assert server.authed("GET", "/api/agents/income/media/..%2F..%2Fsecret.png").status == 404
@@ -180,12 +180,12 @@ def test_the_system_page_names_the_model_llama_cpp_has_loaded(tmp_path, monkeypa
 
     from harness.gateway import dashboard
 
-    def get(url, timeout):
+    def get(_, url):
         if ":8080/v1/models" not in url:
             raise httpx.ConnectError("off")
         return httpx.Response(200, json={"data": [{"id": "muse", "status": {"value": "loaded"}},
                                                   {"id": "qwen", "status": {"value": "unloaded"}}]})
-    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.setattr(httpx.Client, "get", get)
     s = dashboard.system(str(tmp_path), llama="http://h:8080")
     assert s["engine"] and s["loaded_models"] == [{"name": "muse"}] and not s["comfyui"]
 
@@ -202,3 +202,53 @@ def test_a_video_without_a_cover_gets_one_when_it_is_asked_for(tmp_path, monkeyp
     for name in ("film.jpg", "film.jpg", "own.jpg", "../film.jpg", "nothing.jpg"):
         dashboard.cover(str(tmp_path), name, "ffmpeg")
     assert len(made) == 1 and (m / "film.jpg").read_bytes() == b"jpg" and (m / "own.jpg").read_bytes() == b"mine" and len(list(m.iterdir())) == 4
+
+
+def test_gallery_preserves_custom_tools(project):
+    from tests.test_gateway import make_gw
+    _agent(Path(project.home), "reader", "---\ntools: [read_file]\n---\nRead.")
+    gw, _ = make_gw(project, [])
+    detail = gw.agent_detail("reader")
+    assert detail["media"] is False and detail["media_items"] == []
+    saved = gw.save_agent(dict(detail, original="reader", role="Read carefully."))
+    assert saved["tools"] == ["read_file"]
+
+
+def test_isolated_edit_validates_before_replacing(project, monkeypatch):
+    _agent(Path(project.home), "mind", MIND)
+    reg = project.registry()
+    form = dict(agent_editor.view(project.agents()[0]["mind"]), original="mind", web=False)
+    a = agent_editor.save(project, reg, form)
+    assert a.isolated and "web_fetch" not in a.tools and "read_file" in a.tools
+    before = Path(a.path).read_bytes()
+    monkeypatch.setattr(agent_editor, "_keep_hidden", lambda front, old: front.update(isolated=True, tools=["bash"]))
+    with pytest.raises(agent_editor.FormError):
+        agent_editor.save(project, reg, dict(form, role="Invalid"))
+    assert Path(a.path).read_bytes() == before
+
+
+def test_role_edit_preserves_description(project):
+    _agent(Path(project.home), "reader", "---\ndescription: Reads receipts\n---\nRead.")
+    form = agent_editor.view(project.agents()[0]["reader"])
+    saved = agent_editor.save(project, project.registry(), dict(form, original="reader", role="Read carefully."))
+    assert saved.description == "Reads receipts"
+
+
+def test_system_runs_exact_job(server):
+    from tests.test_gateway import _phone
+    names = ["report", "@report", "nightly"]
+    jobs = [Job(name, 3600, lambda: None) for name in names]
+    server.gw.scheduler = Scheduler(jobs, os.path.join(server.gw.project.home, "jobs.json"))
+    calls = _phone("""
+      showRules=watchGpu=setTimeout=toast=()=>{}; gpuCard=modelsCard=()=>node("div");
+      const calls=[];
+      api=async(m,path,body)=>{
+        if(m==="POST") calls.push([path,body||{}]);
+        return {jobs:input.names.map(name=>({name,every:3600})),runs:[]};
+      };
+      await loadSystem();
+      const card=$("system-page").children.find(x=>x.children[0]?.textContent==="Schedule");
+      for(const row of card.children.slice(1)) row.children[2].onclick({stopPropagation(){}});
+      return calls;
+    """, names=names)
+    assert [json.loads(server.authed("POST", path, body).body)["job"] for path, body in calls] == names

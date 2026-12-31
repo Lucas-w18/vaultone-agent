@@ -140,3 +140,31 @@ def test_lessons_hold_your_verdicts_and_nothing_a_cloud_model_wrote(tmp_path, mo
     others = [r for r in rows if r["session"] in "bc" and r["kind"] == "reply"]
     assert len(others) == 4 and all(r["answer"] is None and r["then"] for r in others)
     assert not [r for r in rows if r["session"] == "d"] and "4 answers came from a model that does not run here" in said[0]
+
+
+def test_lesson_keeps_answering_model(tmp_path):
+    for first, second in (("remote", "local"), ("local", "remote")):
+        p = add(tmp_path, first, msg("user", "draft"), msg("assistant", "answer"),
+                {"type": "model", "model": second}, msg("user", "shorter"), model=first)
+        row, = lessons.of_session(str(p), lambda name: name == "local")
+        assert (row["model"], row["answer"]) == (first, "answer" if first == "local" else None)
+
+
+def test_locked_session_waits_for_next_poll(tmp_path, monkeypatch):
+    add(tmp_path, "busy", age=learn.SETTLED + 10)
+    with monkeypatch.context() as patch:
+        def locked(path):
+            raise PermissionError(path)
+        patch.setattr(learn, "_model", locked)
+        assert not learn.talk_ended(str(tmp_path), 0)
+    assert learn.talk_ended(str(tmp_path), 0)
+
+
+def test_recap_follows_agent_switches(tmp_path):
+    from harness.agents import Agent
+    add(tmp_path, "chat", msg("user", "train"), {"type": "model", "model": "@garden"},
+        msg("user", "carrots"), {"type": "model", "model": "@travel"}, msg("assistant", "ticket"), model="@travel")
+    project = Project.at(str(tmp_path))
+    travel, garden = (learn.recap_prompt(project, Agent(name, task="Review"))() for name in ("travel", "garden"))
+    assert "train" in travel and "ticket" in travel and "carrots" not in travel
+    assert "carrots" in garden and "train" not in garden and "ticket" not in garden

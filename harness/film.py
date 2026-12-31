@@ -1460,14 +1460,16 @@ class Film:
                                  "people, faces, clothes, place, light, camera angle and framing.", w * 7 // 10, h * 7 // 10, steps=FINE))
         self.write(f"still{n + 1}.before.png", old)
         self.write(f"still{n + 1}.png", made)
-        for f in (f"shot{n + 1}.mp4", "film.mp4", "film-nomusic.mp4"):       # filmed from the old still
+        end = next((i for i in self.cuts() if i > n), self.count)            # the shots that go on from this one started in the old picture too
+        for f in (*(f"shot{i + 1}.mp4" for i in range(n, end)), "film.mp4", "film-nomusic.mp4"):       # filmed from the old still
             if self.has(f):
                 os.remove(self.path(f))
 
     def _first(self, n: int) -> bytes:
         if n in self.cuts():
             return self.read(f"still{n + 1}.png")
-        return self._ff("-sseof", "-0.2", "-i", self.path(f"shot{n}.mp4"), "-update", "1", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-")
+        # reversed, the last frame comes first: without it this was the frame 0.13 s before the end, and the film hopped back at the join (12-31)
+        return self._ff("-sseof", "-0.2", "-i", self.path(f"shot{n}.mp4"), "-vf", "reverse", "-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-")
 
     def _guide(self, n: int, first: bytes) -> dict:
         """The moving set for the video model to paint over, wearing the finished still: the picture is thrown onto the blocks from the first camera, and then

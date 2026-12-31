@@ -8,6 +8,7 @@ own workspace; .env files are never shown.
 from __future__ import annotations
 
 import contextlib
+import functools
 import json
 import os
 import re
@@ -222,10 +223,16 @@ def _gpu() -> dict | None:
         return None
 
 
+# Whoever listens on this PC takes the call at once. A port nobody listens on costs 2 s on Windows, and the System page waited that long whenever ComfyUI was off.
+@functools.cache
+def _http() -> httpx.Client:                          # one for all: each new one loads the certificates of the web, 0.2 s, to ask this PC
+    return httpx.Client(timeout=httpx.Timeout(3, connect=.4))
+
+
 def _ollama(url: str) -> list | None:
     try:
         return [{"name": m["name"], "vram_gb": round(m.get("size_vram", 0) / 1e9, 1), "until": m.get("expires_at", "")}
-                for m in httpx.get(url + "/api/ps", timeout=3).json().get("models", [])]
+                for m in _http().get(url + "/api/ps").json().get("models", [])]
     except (httpx.HTTPError, ValueError):
         return None
 
@@ -233,7 +240,7 @@ def _ollama(url: str) -> list | None:
 def _llama(url: str) -> list | None:
     """The models a llama.cpp router has loaded. Asking for the list never loads one."""
     try:
-        return [{"name": m["id"]} for m in httpx.get(url + "/v1/models", timeout=3).json().get("data", [])
+        return [{"name": m["id"]} for m in _http().get(url + "/v1/models").json().get("data", [])
                 if (m.get("status") or {}).get("value") == "loaded"]
     except (httpx.HTTPError, ValueError, KeyError, AttributeError):
         return None
@@ -241,14 +248,14 @@ def _llama(url: str) -> list | None:
 
 def _comfy(url: str) -> bool:
     try:
-        return httpx.get(url + "/system_stats", timeout=3).status_code == 200
+        return _http().get(url + "/system_stats").status_code == 200
     except httpx.HTTPError:
         return False
 
 
 def system(home: str, ollama: str = "http://127.0.0.1:11434", comfy: str = "http://127.0.0.1:8188",
            llama: str = LLAMA) -> dict:
-    with ThreadPoolExecutor(4) as ex:                 # a refused port costs ~2 s on Windows: ask all at once
+    with ThreadPoolExecutor(4) as ex:                 # ask all at once
         gpu, up = ex.submit(_gpu), ex.submit(_comfy, comfy)
         models = [ex.submit(_llama, llama), ex.submit(_ollama, ollama)]
         out: dict = {"gpu": gpu.result(), "time": time.time(), "comfyui": up.result()}

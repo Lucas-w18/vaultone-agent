@@ -166,7 +166,10 @@ class TelegramBridge:
         while not self.stop.is_set():
             try:
                 for u in self.updates():
-                    self.on_update(u)
+                    try:
+                        self.on_update(u)
+                    except Exception as e:           # noqa: BLE001  a bad `/new name` says so, and the messages after it are still read
+                        self.say(str(e))
             except Exception:                        # noqa: BLE001  network blips: wait and retry
                 self.stop.wait(15)
 

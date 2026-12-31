@@ -306,3 +306,17 @@ def test_a_letter_from_the_owner_does_not_wait_out_a_failure(tmp_path):
     assert s.next_run(job) > 1000
     asked.append(1)
     assert s.next_run(job) == 0.0
+
+
+def test_folder_burst_survives_restart(project):
+    agent(project, "on: {folder: '*.pdf'}")
+    job, = load_prompt_jobs(project)
+    delivered = []
+    job.fn = lambda: delivered.append(job.details)
+    scheduler(project, [job]).tick()
+    names = [f"item-{i:02}.pdf" for i in range(15)]
+    for name in names:
+        (Path(project.workspace) / name).touch()
+    for _ in range(4):
+        scheduler(project, [job]).tick()
+    assert len(delivered) == 2 and all("".join(delivered).count(name) == 1 for name in names)

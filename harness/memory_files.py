@@ -14,8 +14,10 @@ every session. Two things go wrong as they grow, and both are handled here:
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import re
+import tempfile
 from pathlib import Path
 
 CHARS_PER_TOKEN = 4
@@ -90,6 +92,12 @@ def split_journal(text: str, keep: int | None = None) -> tuple[str, str, str]:
     return condensed, body[:cut], body[cut:]
 
 
+def journal_lock(path: str):
+    from .gpu import file_lock
+    key = hashlib.sha256(os.fsencode(os.path.normcase(os.path.realpath(path)))).hexdigest()
+    return file_lock(os.path.join(tempfile.gettempdir(), f"vaultone-journal-{key}.lock"))
+
+
 def condense(path: str, client) -> str | None:
     """Condense one journal if it is over CONDENSE_AT. Returns what happened, or None."""
     try:
@@ -114,15 +122,18 @@ def condense(path: str, client) -> str | None:
         notes = _ask(client, messages)
     if not notes or len(notes) > SUMMARY_MAX:
         return f"{name}: not condensed (the summary failed)"
-    stem, ext = os.path.splitext(path)
-    with open(f"{stem}.archive{ext}", "a", encoding="utf-8", newline="") as f:
-        f.write(older if older.endswith("\n") else older + "\n")
-    archive = os.path.basename(f"{stem}.archive{ext}")
-    out = f"{CONDENSED} (every entry, word for word: {archive})\n\n{notes}\n\n{recent.lstrip()}"
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8", newline="") as f:
-        f.write(out)
-    os.replace(tmp, path)
+    with journal_lock(path):
+        if Path(path).read_text(encoding="utf-8") != text:
+            return None
+        stem, ext = os.path.splitext(path)
+        with open(f"{stem}.archive{ext}", "a", encoding="utf-8", newline="") as f:
+            f.write(older if older.endswith("\n") else older + "\n")
+        archive = os.path.basename(f"{stem}.archive{ext}")
+        out = f"{CONDENSED} (every entry, word for word: {archive})\n\n{notes}\n\n{recent.lstrip()}"
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="") as f:
+            f.write(out)
+        os.replace(tmp, path)
     return f"{name}: {len(older)} chars of older entries condensed to {len(notes)}, kept in {archive}"
 
 

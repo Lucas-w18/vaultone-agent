@@ -1,4 +1,6 @@
 """Pictures on their way to a model."""
+import os
+
 import pytest
 
 
@@ -62,3 +64,21 @@ def test_a_picture_can_be_made_with_only_the_thing_in_it():
     out = g[g["9"]["inputs"]["images"][0]]
     assert out["class_type"] == "JoinImageWithAlpha" and out["inputs"]["image"] == ["8", 0] == g["cut_mask"]["inputs"]["image"]
     assert g[out["inputs"]["alpha"][0]]["class_type"] == "InvertMask"
+
+
+def test_two_things_made_in_one_second_are_two_files(tmp_path, monkeypatch):
+    from harness import media
+    monkeypatch.setattr(media.time, "strftime", lambda *_: "20000101-120000")
+    a, b = (media.save(str(tmp_path), x, "a door", ".wav", {"title": x.decode()}) for x in (b"open", b"close"))
+    assert (tmp_path / a).read_bytes() == b"open" and (tmp_path / b).read_bytes() == b"close"
+    assert media.save(str(tmp_path), b"x", "a door", ".png", {}).endswith("-3.png")       # its .json would have been the sound's
+
+
+def test_the_models_of_this_home_are_the_ones_asked(temp_home):
+    from harness import media
+    temp_home.mkdir(parents=True, exist_ok=True)
+    other = temp_home.parent / "other"
+    other.mkdir()
+    (other / "models.yaml").write_text("models:\n  editor:\n    provider: llamacpp\n    model: chosen\n", encoding="utf-8")
+    os.environ["VAULTONE_HOME"] = str(other)
+    assert media.local_model("editor")["model"] == "chosen"

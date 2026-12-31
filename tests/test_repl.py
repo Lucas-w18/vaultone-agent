@@ -159,3 +159,26 @@ def test_the_chat_runs_commands_as_you_and_agents_stay_in_the_sandbox(st):
     Path(st.project.home, "sandbox.json").write_text('{"user": "agent", "key": "k", "bash": "bash"}')
     assert st.project.dispatcher(st.skills, as_owner=True).sandbox is None
     assert st.project.dispatcher(st.skills).sandbox["user"] == "agent"
+
+
+def test_always_in_this_chat_ends_with_the_chat(st):
+    st.screen = Screen(Console(file=io.StringIO()))
+    first = st.session.id
+    for line in ("/new", f"/resume {first}"):
+        st.screen.allowed.add(("write_file", ""))
+        handle_command(st, line)
+        assert not st.screen.allowed
+
+
+def test_a_goal_goes_on_only_in_its_own_folder(st, tmp_path, monkeypatch):
+    from harness import repl
+    started, said = [], []
+    monkeypatch.setattr(repl, "_start_goal", started.append)
+    for folder in (str(tmp_path / "elsewhere"), st.project.workspace):
+        s = Session.create(st.project.sessions_dir, "build_model", "SYS", workspace=folder)
+        assert s.goal.request("Create result.txt", "terminal")[0]
+        s.goal.release()
+        handle_command(st, f"/resume {s.id}")
+        repl._go_on(st, said.append)
+        st.session.goal.release()
+    assert len(started) == 1 and len(said) == 1 and "elsewhere" in said[0]

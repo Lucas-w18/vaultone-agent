@@ -8,10 +8,10 @@ import re
 
 from .types import ToolCall
 
-_THINK_RE = re.compile(r"<think>(.*?)</think>", re.DOTALL | re.IGNORECASE)
+_THINK_RE = re.compile(r"<think>(.*?)(?:</think>|\Z)", re.DOTALL | re.IGNORECASE)
 
 
-def split_think_tags(text: str) -> tuple[str, str]:
+def split_think_tags(text: str, *, strip: bool = True) -> tuple[str, str]:
     """Return (visible_text, thinking). Handles a missing opening tag (some
     templates put <think> in the prompt, so the reply starts mid-thought)."""
     if not text:
@@ -23,7 +23,7 @@ def split_think_tags(text: str) -> tuple[str, str]:
         i = low.index("</think>")
         thoughts.insert(0, visible[:i].strip())
         visible = visible[i + len("</think>"):]
-    return visible.strip(), "\n\n".join(t for t in thoughts if t)
+    return (visible.strip() if strip else visible), "\n\n".join(t for t in thoughts if t)
 
 
 def extract_json_obj(raw: str, start: int = 0) -> tuple[str, int] | None:

@@ -89,3 +89,40 @@ def test_continuity_rejects_bad_camera_seed_and_disabled_model(monkeypatch):
     monkeypatch.delenv("VAULTONE_IDEOGRAM", raising=False)
     with pytest.raises(ValueError, match="Ideogram"):
         trial.compare({"ideogram": False}, [], None, None, None, None)
+
+
+def _two_shots(tmp_path):
+    import json
+
+    from harness import crew, film, paths
+    b = crew.read(json.dumps({"place": {"look": "park"}, "shots": [{"action": "a ball rolls", "seconds": 2}, {"action": "it stops", "join": "continue", "seconds": 2},
+                                                                  {"action": "a dog comes", "seconds": 2}]}))
+    film.Film.begin(str(tmp_path), b, True)
+    return film.Film(str(tmp_path), {}, paths.find_ffmpeg(), comfy=object())
+
+
+def test_a_shot_that_goes_on_starts_on_the_very_last_frame(tmp_path):
+    import io
+
+    import pytest
+    from PIL import Image
+    f = _two_shots(tmp_path)
+    if not f.ffmpeg:
+        pytest.skip("needs ffmpeg")
+    f._ff("-f", "lavfi", "-i", "nullsrc=s=32x32:r=24:d=2,geq=lum=20+4*N:cb=128:cr=128", "-c:v", "libx264", "-qp", "0", f.path("shot1.mp4"))
+    raw = f._ff("-i", f.path("shot1.mp4"), "-pix_fmt", "rgb24", "-f", "rawvideo", "-")[::32 * 32 * 3]
+    assert Image.open(io.BytesIO(f._first(1))).getpixel((0, 0))[0] == raw[-1] != raw[-4]
+
+
+def test_a_changed_still_films_the_shots_that_go_on_from_it_again(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from harness import workflows
+    f = _two_shots(tmp_path)
+    for n in ("still1.png", "shot1.mp4", "shot2.mp4", "shot3.mp4"):
+        f.write(n, b"blue")
+    monkeypatch.setattr(workflows, "scene", lambda *a, **k: {})
+    monkeypatch.setattr(type(f), "c", SimpleNamespace(upload=lambda *a: "x"))
+    f.run = lambda graph: b"red"
+    f.touch(0, "make the ball red")
+    assert f.read("still1.png") == b"red" and [f.has(f"shot{i}.mp4") for i in (1, 2, 3)] == [False, False, True]

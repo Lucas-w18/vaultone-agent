@@ -29,7 +29,7 @@ def _path(home: str, target: str) -> str:
 
 def topics(home: str) -> list[str]:
     d = os.path.join(home, DIR)
-    return sorted(n[:-3] for n in os.listdir(d) if n.endswith(".md")) if os.path.isdir(d) else []
+    return sorted(n[:-3] for n in os.listdir(d) if n.endswith(".md") and TOPIC.fullmatch(n[:-3])) if os.path.isdir(d) else []
 
 
 def _text(path: str) -> str:

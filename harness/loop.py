@@ -93,13 +93,19 @@ INTERRUPTED = "[interrupted before it finished]"
 def mend(messages: list[dict]) -> None:
     """Close a turn that was cut short, in place: every tool call gets a result and the last request an answer.
     Servers reject a history with a call left open."""
-    last = next((i for i in range(len(messages) - 1, -1, -1) if messages[i]["role"] == "assistant"), None)
-    if last is not None:
-        answered = {m.get("tool_call_id") for m in messages[last + 1:]}
-        if not any(m["role"] == "user" for m in messages[last + 1:]):
-            messages += [{"role": "tool", "tool_call_id": c["id"], "name": c["name"], "content": INTERRUPTED,
-                          "is_error": True}
-                         for c in messages[last].get("tool_calls") or [] if c["id"] not in answered]
+    # A second resume can find an interrupted call before a later turn, not just at the end.
+    for i in reversed(range(len(messages))):
+        if not (calls := messages[i].get("tool_calls")):
+            continue
+        end, answered = i + 1, set()
+        while end < len(messages) and messages[end]["role"] == "tool":
+            answered.add(messages[end].get("tool_call_id"))
+            end += 1
+        missing = [{"role": "tool", "tool_call_id": c["id"], "name": c["name"], "content": INTERRUPTED,
+                    "is_error": True} for c in calls if c["id"] not in answered]
+        if missing and end < len(messages) and messages[end]["role"] == "user":
+            missing.append({"role": "assistant", "content": INTERRUPTED})
+        messages[end:end] = missing
     if messages and messages[-1]["role"] in ("user", "tool"):
         messages.append({"role": "assistant", "content": INTERRUPTED})
 
@@ -222,7 +228,7 @@ def run(client: ModelClient, messages: list[dict], dispatcher: Dispatcher, *,
                            "usage": r.usage})
         if r.cut and not r.tool_calls and cuts < MAX_CUTS and step < step_cap:
             cuts += 1
-            said += [r.text] if r.text else []
+            said.append(r.fragment or r.text)
             messages.append({"role": "user", "content": CUT_TEXT if r.text else CUT_THINKING})
             continue
         if not r.tool_calls and not r.text.strip() and not nudged and step < step_cap:
@@ -235,7 +241,7 @@ def run(client: ModelClient, messages: list[dict], dispatcher: Dispatcher, *,
                 messages.append({"role": "user", "content": ask})
                 continue
         if not r.tool_calls:
-            text = " ".join([*said, r.text]).strip()
+            text = "".join([*said, r.fragment or r.text]).strip()
             if last_refusal:
                 return RunResult("blocked", text, messages, step, last_refusal, dispatcher.log)
             return RunResult("done", text, messages, step, "", dispatcher.log)

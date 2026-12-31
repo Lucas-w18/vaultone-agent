@@ -110,3 +110,11 @@ def test_real_process_with_our_own_client(home, before):
         assert "café ☕ from the bridge" in hub.call("mcp__vault__read_file", {"path": "note.txt"})
     finally:
         hub.stop()
+
+
+def test_two_tools_whose_names_differ_by_a_dot_are_both_reached(tmp_path):
+    from types import SimpleNamespace
+    hub = Hub(str(tmp_path / "none.json"))
+    hub.servers["office"] = SimpleNamespace(tools=[{"name": "report.daily"}, {"name": "report_daily"}], call=lambda tool, args: tool, start=lambda: None)
+    names = [s["name"] for s in hub.specs(["office"])]
+    assert names == [s["name"] for s in hub.specs(["office"])] and [hub.call(n, {}) for n in names] == ["report.daily", "report_daily"]

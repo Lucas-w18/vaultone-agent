@@ -111,6 +111,7 @@ class Live:
         self.voice = False                    # hands-free turns must always ask, even in auto mode
         self.seen = 0.0                       # last time a phone was waiting for events
         self.card = None
+        self.refresh_agent = False
         self.working = False                  # a message in this chat is being answered, or stands in line
         self.queued: tuple[int, str] | None = None      # that message, and how long the chat was before it: until its turn comes the session has not got it
 
@@ -214,9 +215,8 @@ class Gateway:
                 self._event(live, kind, data)
 
         def finish(text):
-            live.working = live.voice = False
             live.emit("assistant", {"text": text})
-            live.emit("done", {"stop": "done", "text": text, "goal": goal.p.state})
+            self._finish(live, {"stop": "done", "text": text, "goal": goal.p.state})
             if self._restart:
                 threading.Thread(target=self._start_again, daemon=True).start()
 
@@ -245,7 +245,14 @@ class Gateway:
             a = agent_editor.save(self.project, self.registry, form)
         except agent_editor.FormError as e:
             raise GatewayError(str(e)) from None
-        self.agents, self.agent_warnings = self.project.agents()
+        with self._lock:
+            self.agents, self.agent_warnings = self.project.agents()
+            for chat in self._live.values():
+                if chat.session.model == "@" + a.name:
+                    if chat.working:
+                        chat.refresh_agent = True
+                    else:
+                        self._apply_agent(chat, a, chat.session.mode)
         return agent_editor.view(a)
 
     def delete_agent(self, name: str) -> dict:
@@ -432,16 +439,21 @@ class Gateway:
                     out.append({"role": "assistant", "text": m["content"]})
                 for c in m.get("tool_calls") or []:
                     out.append({"role": "tool", "text": f"{c['name']} {str(c.get('arguments'))[:200]}"})
+            elif m["role"] == "tool":
+                paths = re.findall(r"media/[\w.-]+\.(?:png|jpe?g|webp|gif|mp4|webm)", m.get("content") or "", re.I)
+                if paths:
+                    out.append({"role": "media", "text": " ".join(paths)})
         if (q := live.queued) and len(live.session.messages) == q[0]:
             out.append({"role": "user", "text": q[1]})
         return out
 
     def describe(self, live: Live) -> dict:
-        s = live.session
-        return {"id": s.id, "model": s.model, "mode": s.mode, "transcript": self.transcript(live),
-                "goal_round": max(1, s.goal.p.number) if s.goal.active else 0,
-                "next_event": live.next_id(), "busy": live.working, "bypass": live.auto,
-                "pending": [self._pending_view(p) for p in self._pending.values() if p.sid == s.id]}
+        with self._lock:
+            s = live.session
+            return {"id": s.id, "model": s.model, "mode": s.mode, "transcript": self.transcript(live),
+                    "goal_round": max(1, s.goal.p.number) if s.goal.active else 0,
+                    "next_event": live.next_id(), "busy": live.working, "bypass": live.auto,
+                    "pending": [self._pending_view(p) for p in self._pending.values() if p.sid == s.id]}
 
     def set_mode(self, live: Live, mode: str) -> None:
         if self._busy.locked() or live.session.goal.active:
@@ -468,6 +480,15 @@ class Gateway:
             for p in [p for p in self._pending.values() if p.sid == live.session.id]:
                 self.resolve(p.id, True)
 
+    def _apply_agent(self, live, agent, mode):
+        live.dispatcher = self._dispatcher([live], agent)
+        live.auto = agent.auto if agent else self.project.full_access()
+        if agent and agent.mode == "chat":
+            mode = "chat"
+        live.session.set_mode(mode, self._prompt(live.session.model, mode))
+        live.emit("mode", {"mode": mode})
+        live.emit("bypass", {"on": live.auto})
+
     def set_model(self, live: Live, model: str) -> None:
         if self._busy.locked() or live.session.goal.active:
             raise GatewayError("a turn is running; wait for it to finish", 409)
@@ -477,13 +498,7 @@ class Gateway:
             raise GatewayError("an isolated agent keeps its own conversations: start a new chat with it", 409)
         live.session.set_model(model)
         if a or old:                          # switching to/from an agent: role, workspace, tools, permissions
-            ref = [live]
-            live.dispatcher = self._dispatcher(ref, a)
-            live.auto = a.auto if a else self.project.full_access()
-            mode = a.mode if a else live.session.mode
-            live.session.set_mode(mode, self._prompt(model, mode))
-            live.emit("mode", {"mode": mode})
-            live.emit("bypass", {"on": live.auto})
+            self._apply_agent(live, a, a.mode if a else live.session.mode)
         else:                                 # same role, new model: refresh "## Your model"
             live.session.set_mode(live.session.mode, self._prompt(model, live.session.mode))
         live.emit("model", {"model": model})
@@ -613,15 +628,26 @@ class Gateway:
             name = live.session.model
             with LongTurn(self.project.home, timeout=3600, who=f"Your chat with {name}", doing="Answering your message", owner=True,
                           on_wait=lambda: live.emit("info", {"text": in_use(self.project.home)})) as self._card:
-                self._run_turn(live, text, images)
+                done = self._run_turn(live, text, images)
         except Exception as e:  # a turn failure is an event, never a dead server
             live.emit("error", {"error": f"{type(e).__name__}: {e}"})
-            live.emit("done", {"stop": "error", "reason": str(e), "text": ""})
+            done = {"stop": "error", "reason": str(e), "text": ""}
         finally:
-            live.voice, live.working, live.queued, self._card = False, False, None, None
+            self._card = None
             self._busy.release()
-            if self._restart:
-                threading.Thread(target=self._start_again, daemon=True).start()
+        self._finish(live, done)
+        if self._restart:
+            threading.Thread(target=self._start_again, daemon=True).start()
+
+    def _finish(self, live, done):
+        with self._lock:
+            live.voice, live.working, live.queued = False, False, None
+            try:
+                if live.refresh_agent and (agent := self._agent(live.session.model)):
+                    self._apply_agent(live, agent, live.session.mode)
+                    live.refresh_agent = False
+            finally:
+                live.emit("done", done)
 
     def _start_again(self) -> None:
         """Ends this program once no turn and no studio job runs; ops/supervise.ps1 starts it at once with the new code, and puts the
@@ -640,7 +666,7 @@ class Gateway:
                                      "call": data["call"]})
         live.emit(kind, data)
 
-    def _run_turn(self, live: Live, text: str, images: list | None = None) -> None:
+    def _run_turn(self, live: Live, text: str, images: list | None = None) -> dict:
         # another process may have swapped the model since our last turn: make ours the loaded one
         client = self._client_for(self._model_of(live.session.model))
         if hasattr(client, "activate"):
@@ -651,7 +677,7 @@ class Gateway:
 
         res = live.session.run_turn(client, None if chat else live.dispatcher, text, images=images, on_event=lambda k, d: self._event(live, k, d), stream=True,
                                     handoff_path=self._proj(live.session.model).handoff_path, files=files)
-        live.emit("done", {"stop": res.stop_reason, "reason": res.reason, "text": res.text})
+        return {"stop": res.stop_reason, "reason": res.reason, "text": res.text}
 
     # ── approvals ────────────────────────────────────────────────────────────
     def _pending_view(self, p: Pending) -> dict:
@@ -717,6 +743,7 @@ class Gateway:
             if approve and always and p.rule and (live := self._live.get(p.sid)):
                 rules.allow(live.dispatcher.gate.rules_path, *p.rule)
             p.approved, p.words = bool(approve), No(words).words
+            del self._pending[aid]
             p.event.set()
         return {"ok": True}
 
@@ -770,7 +797,7 @@ class Gateway:
         return {**agent_editor.view(a), "workspace_path": ws, "next": self._next("@" + name),
                 "running": bool(self.scheduler and self.scheduler.running == "@" + name),
                 "runs": dashboard.runs(self.project.home, "@" + name, 25), "memory": memory,
-                "files": dashboard.recent_files(ws), "media": dashboard.media_items(ws, 60)}
+                "files": dashboard.recent_files(ws), "media_items": dashboard.media_items(ws, 60)}
 
     def agent_live(self, name: str) -> dict:
         """The current (or last) scheduled run of an agent, step by step."""
@@ -807,10 +834,10 @@ class Gateway:
         items.sort(key=lambda m: m["ts"], reverse=True)
         return {"items": items[:limit]}
 
-    def run_now(self, name: str) -> dict:
+    def run_now(self, name: str, *, exact: bool = False) -> dict:
         if self.scheduler is None:
             raise GatewayError("scheduled agents are not running in this gateway", 409)
-        job = name if name == "learn" else "@" + name
+        job = name if exact or name == "learn" else "@" + name
         try:
             self.scheduler.run_soon(job)
         except KeyError:

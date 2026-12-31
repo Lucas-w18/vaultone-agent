@@ -329,3 +329,32 @@ def test_a_shift_that_brings_the_program_down_is_not_tried_for_ever(tmp_path, mo
                 s.tick()
         assert len(n) == left
     assert project.gate().check("write_file", {"path": project._h("running/_night.json"), "content": "x"}) == "never"
+
+
+def test_run_soon_during_scheduler_save(tmp_path, monkeypatch):
+    import os
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    saving, requested, done = threading.Event(), threading.Event(), threading.Event()
+    replace = os.replace
+
+    def overlap(src, dst):
+        if not saving.is_set():
+            saving.set()
+            assert requested.wait(5)
+            done.wait(0.2)
+        replace(src, dst)
+
+    def request():
+        assert saving.wait(5)
+        requested.set()
+        s.run_soon("two")
+        done.set()
+
+    s = Scheduler([Job("one", 60, lambda: None), Job("two", 0, lambda: None)], str(tmp_path / "schedule.json"))
+    monkeypatch.setattr(os, "replace", overlap)
+    with ThreadPoolExecutor(1) as pool:
+        phone = pool.submit(request)
+        runs = s.tick()
+        phone.result()
+    assert [r["job"] for r in runs + s.tick()] == ["one", "two"]

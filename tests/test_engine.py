@@ -138,3 +138,12 @@ def test_making_things_is_matched_to_the_card_and_set_up_on_a_yes(tmp_path, monk
     said = []
     assert media_setup.easy(None, str(tmp_path), say=said.append, ask=lambda q: "music") == 0 and "ffmpeg" in said[-1]
     assert got == ["comfy", ["music"]] and json.loads((tmp_path / "media.json").read_text()) == {"comfy_dir": "C:/x"}
+
+
+def test_fetch_rechecks_cached_checksum(tmp_path):
+    dest = tmp_path / "artifact"
+    dest.write_bytes(b"wrong")
+    web, seen = _web(b"right")
+    for _ in range(2):
+        engine.fetch("https://x/artifact", str(dest), 5, hashlib.sha256(b"right").hexdigest(), http=web)
+    assert dest.read_bytes() == b"right" and seen == [0]

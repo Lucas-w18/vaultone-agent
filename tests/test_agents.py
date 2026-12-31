@@ -366,3 +366,35 @@ def test_a_menu_says_what_an_agent_does():
     assert Agent("coder", role="A coding agent. Read the code first.").about() == "A coding agent"
     long = Agent("niche", role="You are the researcher of a one-person business that finds what\nother people are paid for right now. You").about()
     assert long.startswith("Researcher of a one-person") and len(long) <= 47 and Agent("x").about() == ""
+
+
+def test_scheduled_chat_drops_tool_calls(home, monkeypatch):
+    from harness.sessions import Session
+    agent_file(home, "daily", "---\nmode: chat\nevery: 1d\ntask: Summarize\n---\nReporter.")
+    fake = Fake([Response(tool_calls=[ToolCall("read_file", {"path": "sample.txt"})]), Response(text="done")])
+    monkeypatch.setattr(Project, "client", lambda *_: fake)
+    project = Project.at(str(home))
+    load_prompt_jobs(project)[0].fn()
+    row, = Session.list(project.sessions_dir)
+    assert row["mode"] == "chat" and len(fake.seen) == 1 and not fake.seen[0][1]
+
+
+def test_agent_front_matter_with_bom(home):
+    agent_file(home, "daily", "\ufeff---\nmode: chat\nevery: 1d\ntask: Summarize\n---\nReporter.")
+    agents, warnings = load_agents(str(home))
+    a = agents["daily"]
+    assert not warnings and (a.mode, a.every, a.task) == ("chat", "1d", "Summarize")
+
+
+def test_failed_wake_retries_recap(home, monkeypatch):
+    from harness.sessions import Session
+    agent_file(home, "daily", "---\nevery: 1d\nmemory: [journal.md]\ntask: Review\n---\nReporter.")
+    project = Project.at(str(home))
+    fake = Fake([Response(text="OK"), Response(error="offline"), Response(text="OK"), Response(text="OK")])
+    monkeypatch.setattr(Project, "client", lambda *_: fake)
+    Session.create(project.sessions_dir, "@daily", "", mode="chat").run_turn(fake, None, "Delivery Friday")
+    with pytest.raises(RuntimeError, match="offline"):
+        load_prompt_jobs(project)[0].fn()
+    for expected in (True, False):
+        load_prompt_jobs(project)[0].fn()
+        assert ("Delivery Friday" in fake.seen[-1][0][1]["content"]) is expected

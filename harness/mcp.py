@@ -236,7 +236,11 @@ class Hub:
             self._start(sname)
             for t in self.servers[sname].tools if sname in self.servers else ():
                 schema = t.get("inputSchema") or {"type": "object", "properties": {}}
-                name = f"mcp__{sname}__{_NAME.sub('_', t['name'])}"[:64]
+                base = name = f"mcp__{sname}__{_NAME.sub('_', t['name'])}"[:64]
+                n = 1
+                while self.route.get(name, (sname, t["name"])) != (sname, t["name"]):      # `report.daily` and `report_daily`: the second answered for both
+                    n += 1
+                    name = f"{base[:61]}_{n}"
                 self.route[name] = (sname, t["name"])
                 out.append({"name": name, "description": (t.get("description") or "")[:1000],
                             "parameters": schema})

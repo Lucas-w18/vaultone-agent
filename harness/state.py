@@ -23,8 +23,9 @@ _HEAD_RE = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
 
 
 def parse(text: str) -> dict[str, str]:
-    """Section title -> body, for every `## ` section."""
-    out, matches = {}, list(_HEAD_RE.finditer(text))
+    """Section title -> body, for the sections written by render()."""
+    titles = {*SECTIONS.values(), HARNESS_SECTION}
+    out, matches = {}, [m for m in _HEAD_RE.finditer(text) if m.group(1).strip() in titles]
     for i, m in enumerate(matches):
         end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
         out[m.group(1).strip()] = text[m.end():end].strip()

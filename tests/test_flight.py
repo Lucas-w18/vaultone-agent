@@ -98,3 +98,18 @@ def test_one_picture_is_no_flight(tmp_path, monkeypatch):
     monkeypatch.setattr(media, "config", lambda home: {})
     with pytest.raises(ValueError, match="two pictures"):
         flight.Flight(str(tmp_path / "x.mp4"), str(tmp_path), ["a.png"])
+
+
+def test_music_that_failed_does_not_count_as_made(tmp_path, monkeypatch):
+    import pytest
+    monkeypatch.setattr(flight.wf, "music", lambda *a: {})
+
+    class Broken:
+        def run(self, graph):
+            raise RuntimeError("model unavailable")
+        fetch = run
+    f = flight.Flight.__new__(flight.Flight)
+    f.dir, f.music, f.loop, f.cfg = str(tmp_path), "quiet", False, {}
+    with pytest.raises(RuntimeError):
+        f.tune(Broken(), 4)
+    assert not list(tmp_path.iterdir())

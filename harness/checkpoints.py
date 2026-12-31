@@ -105,6 +105,8 @@ class Checkpoints:
         if not self.available:
             return "undo is not available (git not found)"
         self.snapshot("undo point")                    # keep what is being undone, just in case
+        if self._git("status", "--porcelain"):
+            return "cannot undo: this folder has grown too large to put back"
         tree_now = self._git("rev-parse", "HEAD^{tree}", check=False).strip()
         for sha, msg in self.turns():
             if self._git("rev-parse", f"{sha}^{{tree}}").strip() != tree_now:

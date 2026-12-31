@@ -45,6 +45,14 @@ def test_what_was_started_still_runs_after_the_call(d, tmp_path):
     assert (tmp_path / "late.txt").exists()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell fallback")
+def test_powershell_failure_after_native_success(tmp_path, monkeypatch):
+    monkeypatch.setattr(tools, "_windows_bash", lambda: None)
+    argv = shell_command('& "$env:ComSpec" /d /c "exit 0"\nGet-Item -LiteralPath .\\missing.txt')
+    code, text, _ = shell.execute(argv, 15, str(tmp_path))
+    assert "missing.txt" in text and code == 1
+
+
 def test_a_connection_held_open_after_the_last_line_is_not_waited_for():
     t = time.monotonic()
     code, text, _ = shell.execute([sys.executable, "-c", "import time; print('out\\n\\nMARK 0 3 f', flush=True); time.sleep(30)"], 25, last="MARK")

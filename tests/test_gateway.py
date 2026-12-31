@@ -588,3 +588,121 @@ def test_with_full_access_the_main_chat_may_change_vaultone_itself_but_not_its_g
         for p in (probe, gate_file):
             if os.path.isfile(p):
                 os.remove(p)
+
+
+def test_denial_consumes_approval(project):
+    from harness.gateway.core import Pending
+    gw, _ = make_gw(project, [])
+    live = gw.create(None, "chat")
+    p = Pending("request", live.session.id, time.monotonic() + 60)
+    gw._pending[p.id] = p
+    gw.resolve(p.id, False)
+    assert not gw.describe(live)["pending"]
+    with pytest.raises(GatewayError):
+        gw.resolve(p.id, True)
+    assert p.event.is_set() and not p.approved
+
+
+def test_agent_edit_refreshes_live_chats(project, tmp_path):
+    script = []
+    gw, _ = make_gw(project, script)
+    form = gw.save_agent(dict(name="helper", role="Old role", can_act=True))
+    idle = gw.create("@helper", "chat")
+    active = gw.create("@helper", "agent")
+
+    def edit(messages):
+        gw.save_agent(dict(form, original="helper", workspace=str(tmp_path), role="New role", auto=True))
+        assert active.dispatcher.workspace == project.workspace
+        return Response(text="ok")
+
+    script.append(edit)
+    gw.send(active, "go", wait=True)
+    assert not ev(active, "error")
+    for chat in (idle, active):
+        assert Path(gw.get(chat.session.id).dispatcher.workspace) == tmp_path
+        assert "New role" in chat.session.messages[0]["content"] and chat.auto
+    assert idle.session.mode == "chat"
+
+
+def test_done_snapshot_is_idle(project, monkeypatch):
+    gw, _ = make_gw(project, [])
+    live = gw.create(None, "chat")
+    emit, snapshots = live.emit, []
+
+    def capture(kind, data):
+        emit(kind, data)
+        if kind == "done":
+            snapshots.append(gw.describe(live))
+
+    monkeypatch.setattr(live, "emit", capture)
+    gw.send(live, "hello", wait=True)
+    assert [s["busy"] for s in snapshots] == [False]
+
+
+def _phone(code, **data):
+    if not shutil.which("node"):
+        pytest.skip("Node unavailable")
+    root = REPO / "harness/gateway/static"
+    src = """
+    const dom = {}, node = tag => ({tag, children:[], style:{}, value:"", dataset:{},
+      classList:{add(){},remove(){},toggle(){}}, addEventListener(){}, dispatchEvent(){},
+      appendChild(x){this.children.push(x); return x}, append(...xs){this.children.push(...xs)},
+      setAttribute(){}, replaceChildren(){}, querySelectorAll(){return []}});
+    const document = {querySelector:()=>({content:""}),querySelectorAll:()=>[], createElement:node,
+      getElementById:id=>dom[id]??=node(id),body:node("body"),addEventListener(){}};
+    const window = {matchMedia:()=>({matches:false}),addEventListener(){}}, history={state:null};
+    """
+    for name in ("home.js", "app.js"):
+        src += (root / name).read_text(encoding="utf8").split("\ninitTabs();")[0] + "\n"
+    src += "const input=" + json.dumps(data) + ";(async()=>{" + code + "})().then(v=>console.log(JSON.stringify(v)))"
+    return json.loads(subprocess.check_output(["node", "-"], input=src, encoding="utf8", timeout=10))
+
+
+def test_truncated_memory_is_read_only():
+    assert _phone("""
+      const box = fileEditor("helper", {path:"notes.md", text:"preview", truncated:true});
+      return box.children.filter(x=>["textarea","button","pre"].includes(x.tag)).map(x=>x.tag);
+    """) == ["pre"]
+
+
+def test_model_change_stays_in_original_chat():
+    assert _phone("""
+      initHome=refreshSessions=refreshHome=()=>{};
+      await init();
+      const paths=[];
+      api=async(m,path)=>paths.push(path);
+      models=[{name:"m",default:true}]; sid="a";
+      $("model").onchange({target:{value:"m"}});
+      sid="b"; await Promise.resolve();
+      return paths;
+    """) == ["/api/sessions/a/model", "/api/sessions/a/mode"]
+
+
+def test_send_keeps_next_draft():
+    assert _phone("""
+      sid="a"; who="@helper"; $("text").value="first"; photos=["old"];
+      api=async()=>{};
+      const pending=send({preventDefault(){}});
+      $("text").value="next"; photos.push("new");
+      await pending;
+      const next=[$("text").value,photos.slice()];
+      notice=()=>{}; api=async()=>{throw Error("offline")};
+      await send({preventDefault(){}});
+      return [next,[$("text").value,photos]];
+    """) == [["next", ["new"]]] * 2
+
+
+def test_reopen_renders_generated_media(project):
+    gw, _ = make_gw(project, [])
+    live = gw.create(None, "agent")
+    live.session.messages.extend([
+        {"role": "assistant", "tool_calls": [{"name": "generate_image", "arguments": {}}]},
+        {"role": "tool", "content": "private output media/generated.png"},
+    ])
+    snapshot = gw.describe(live)
+    assert "private output" not in json.dumps(snapshot)
+    assert _phone("""
+      api=async()=>input.snapshot; step=enterTalk=subscribe=()=>{};
+      await openSession(input.snapshot.id);
+      return logEl.children.filter(x=>x.tag==="img").map(x=>x.alt);
+    """, snapshot=snapshot) == ["media/generated.png"]

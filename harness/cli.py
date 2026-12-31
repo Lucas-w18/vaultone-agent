@@ -507,7 +507,7 @@ def _parser() -> argparse.ArgumentParser:
     m.add_argument("--against", help="trial: the model it has to beat (default: the default model)")
     sub.add_parser("init", help="create the private home from templates/ (never overwrites)")
     ev = sub.add_parser("eval", help="run the eval suite: real coding tasks in fresh homes, checked by hidden tests")
-    ev.add_argument("--model", help="model name from models.yaml (default: the default model)")
+    ev.add_argument("--model", default=argparse.SUPPRESS, help="model name from models.yaml (default: the default model)")
     ev.add_argument("--tasks", help="comma-separated task names (default: all)")
     ev.add_argument("--suite", choices=SUITES, default="builtin", help="our tasks, or SWE-bench Verified's real "
                                                                        "Django and SymPy bugs")
@@ -520,7 +520,7 @@ def _parser() -> argparse.ArgumentParser:
     ev.add_argument("--at-least", type=float, metavar="PERCENT", help="exit with 1 when fewer tasks pass: a build that checks your agent")
     im = sub.add_parser("improve", help="self-improvement: rewrite the agent's working rules, keep them only if "
                                         "the eval suite improves")
-    im.add_argument("--model", help="the model the rules are for (default: the default model)")
+    im.add_argument("--model", default=argparse.SUPPRESS, help="the model the rules are for (default: the default model)")
     im.add_argument("--proposer", help="the model that writes new rules (default: the same model)")
     im.add_argument("--tasks", help="comma-separated task names (default: all)")
     im.add_argument("--suite", choices=("builtin", "swe"), default="builtin",
@@ -548,7 +548,7 @@ def _parser() -> argparse.ArgumentParser:
     sk = sub.add_parser("skills", help="the skills it has; `skills add owner/repo` gets some from GitHub, `skills trial NAME` measures one against working without it")
     sk.add_argument("action", nargs="?", choices=["list", "add", "trial"], default="list")
     sk.add_argument("repo", nargs="?", help="owner/repo, owner/repo/folder or a github.com link; trial: the skill to measure, by name or folder")
-    sk.add_argument("--model", help="trial: the model to try it with (default: the default model)")
+    sk.add_argument("--model", default=argparse.SUPPRESS, help="trial: the model to try it with (default: the default model)")
     sk.add_argument("--skill", action="append", help="only this one (repeatable)")
     sk.add_argument("--all", action="store_true", help="every skill in the repository")
     pm = sub.add_parser("permissions", help="show or change what agents may do: show | preset NAME | set TOOL GLOB do|ask|never")
@@ -565,7 +565,7 @@ def _parser() -> argparse.ArgumentParser:
     md.add_argument("rest", nargs="*", help="setup, or get <piece> ...")
     r = sub.add_parser("run", help="headless: do one task and exit (`run \"task\"`, `run -` reads stdin)")
     r.add_argument("task", nargs="*")
-    r.add_argument("--model", help="model name from models.yaml")
+    r.add_argument("--model", default=argparse.SUPPRESS, help="model name from models.yaml")
     r.add_argument("--json", action="store_true", help="print one JSON result (docs/INTEGRATOR.md)")
     r.add_argument("--yes", action="store_true", help="approve every Ask rule (Never still refused)")
     r.add_argument("--step-cap", type=int, help="most steps (default: 40, with --lean 200)")

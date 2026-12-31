@@ -108,14 +108,12 @@ def _folder(value, state, dispatcher, warn):
     allowed = []
     start = time.monotonic()
     for i, path in enumerate(candidates):
-        # A burst of denied files can take far longer to judge than to scan.
-        # Leave the rest settled for the next tick if none may be shown yet.
-        if i >= 12 and time.monotonic() - start > 0.012:
-            if not allowed:
-                for remaining in islice(candidates, i, None):
-                    name = os.path.basename(remaining)
-                    if name in files:
-                        waiting[name] = files[name]
+        # Files past either limit are already in seen and would never be offered again.
+        if len(allowed) == 12 or i >= 12 and time.monotonic() - start > 0.012:
+            for remaining in islice(candidates, i, None):
+                name = os.path.basename(remaining)
+                if name in files:
+                    waiting[name] = files[name]
             break
         try:
             dispatcher.check_read("read_file", path=path)
@@ -123,8 +121,6 @@ def _folder(value, state, dispatcher, warn):
             warn("read_file refused a matching file")
         else:
             allowed.append(path)
-            if len(allowed) == 12:
-                break
     changed = seen != files or settling != waiting or allowed != pending
     state.update(seen=files, settling=waiting, pending=allowed)
     return changed

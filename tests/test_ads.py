@@ -701,6 +701,7 @@ def test_a_failed_clip_reroll_keeps_the_earlier_take_and_records_it(tmp_path, mo
                     scenes=["dog in the rain"], music="none", comfy=comfy, unload=lambda: None)
     assert r["video"] and (tmp_path / "ws" / r["video"]).exists()
     assert any("lost the job" in q.get("reroll_failed", "") for q in r["qa"])
+    assert r["unresolved"] and r["unresolved"][0]["problem"]                  # the take that ships failed its check: the review says so
 
 
 def test_the_phonon_engine_reaches_the_worker_with_its_speaker(tmp_path, monkeypatch):

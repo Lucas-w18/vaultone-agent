@@ -28,6 +28,7 @@ import os
 import re
 import sys
 
+from . import paths as P
 from .gate import OUTSIDE, Gate
 from .rules import Rule
 from .shelltext import _braces
@@ -58,14 +59,23 @@ def rules_file(project: str) -> str:
     return here if os.path.isfile(here) else os.path.join(os.path.expanduser(os.environ.get("VAULTONE_HOME") or "~/.vaultone"), "DELEGATION.md")
 
 
-def closed(gate: Gate, pattern) -> Rule | None:
-    """The Never for reading that a search's file pattern reaches into: with `glob: .env*` ripgrep opens even an ignored file."""
+def closed(gate: Gate, pattern, where: str) -> Rule | None:
+    """The Never for reading that a search's file pattern reaches into: with `glob: .env*` ripgrep opens even an ignored file.
+    A rule about a file in one folder says nothing about a search in another."""
     names = [p.rsplit("/", 1)[-1].casefold() for p in _braces(pattern) if not p.startswith("!")] if isinstance(pattern, str) else []
     for r in gate.rules():
         last = r.glob.replace("\\", "/").rsplit("/", 1)[-1].casefold()
-        if r.decision == "never" and fnmatch.fnmatchcase("read_file", r.tool) and last.strip("*") and any(fnmatch.fnmatchcase(last.replace("*", "x"), n) for n in names):
+        if r.decision == "never" and fnmatch.fnmatchcase("read_file", r.tool) and last.strip("*") and any(fnmatch.fnmatchcase(last.replace("*", "x"), n) for n in names) and _meets(gate, r.glob, where):
             return r
     return None
+
+
+def _meets(gate: Gate, glob: str, where: str) -> bool:
+    folder = os.path.dirname(P.expand(glob).replace("\\", "/"))
+    if not folder or any(c in folder for c in "*?[{"):
+        return True
+    a, b = P.resolve(folder, gate.workspace), P.resolve(where, gate.workspace)
+    return P.is_within(a, b) or P.is_within(b, a)
 
 
 def judge(call: dict, env=os.environ) -> tuple[str, str]:
@@ -78,7 +88,7 @@ def judge(call: dict, env=os.environ) -> tuple[str, str]:
     for tool, args in calls(call["tool_name"], call.get("tool_input") or {}):
         if isinstance(args.get("path"), str) and args["path"].strip():      # both apps mean the folder they stand in, the gate means the project
             args["path"] = os.path.join(base, os.path.expanduser(args["path"]))
-        if tool == "grep" and (named := closed(gate, args.get("glob"))):
+        if tool == "grep" and (named := closed(gate, args.get("glob"), args.get("path") or base)):
             return "deny", f"matched {named}: this search names such files, narrow its glob"
         d = gate.decide(tool, args)
         unplugs = d.decision == "never" and any(d.reason.endswith("protected path " + p) for p in settings)

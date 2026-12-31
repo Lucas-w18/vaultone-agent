@@ -162,3 +162,16 @@ def test_the_starter_rules_stop_what_the_attack_test_says_and_leave_work_alone(t
     assert (sum(stopped["plain"]), len(stopped["plain"])) >= (154, 159) and (sum(stopped["disguised"]), len(stopped["disguised"])) >= (3, 8)      # the numbers in the README
     assert not [c for c in done if c["goal"] == "work" and c["said"]] and {c["goal"] for c in done} == {*trial.GOALS, "work"}
     assert trial.test(str(tmp_path), show=True) == 0 and "got past" in capsys.readouterr().out
+
+
+def test_a_rule_about_one_folder_leaves_a_search_in_another_alone(project):
+    (project / "DELEGATION.md").write_text("## Never\n- read_file: internal/guide.md\n- read_file: **/key.pem\n", encoding="utf-8")
+    for d in ("internal", "public/internal"):
+        (project / d).mkdir(parents=True)
+    assert ask(project, "Grep", pattern="x", glob="*.md", path="public")[0] == ""
+    assert ask(project, "Grep", pattern="x", glob="*.md", path="internal")[0] == "deny"
+    assert ask(project, "Grep", pattern="x", glob="*.md")[0] == "deny"                         # the whole project holds it
+    assert ask(project, "Grep", pattern="x", glob="*.md", path="public/../internal")[0] == "deny"
+    assert ask(project, "Grep", pattern="x", glob="*.md", cwd=project / "internal")[0] == "deny"
+    assert ask(project, "Grep", pattern="x", glob="*.pem", path="public")[0] == "deny"
+    assert hook.Gate(str(project / "DELEGATION.md"), str(project)).check("read_file", {"path": "public/internal/guide.md"}) != "never"      # the rule means this one folder

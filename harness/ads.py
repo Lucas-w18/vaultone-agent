@@ -1265,6 +1265,7 @@ def _animate(a: _Ad) -> None:
                 # a re-roll that failed (ComfyUI lost the job, restarted...) keeps the earlier take
                 a.checks.append({"shot": i + 1, "of": "clip", "try": t + 1, "ok": True, "problem": "",
                                  "reroll_failed": str(e)[:300]})
+                a.unresolved.append({"shot": i + 1, "of": "clip", "problem": verdicts[i]["problem"]})      # it ships with its fault: say so
                 todo = [j for j in todo if j != i]
                 continue
             a.used_ltx = a.used_ltx or lt

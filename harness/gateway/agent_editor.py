@@ -18,7 +18,7 @@ from pathlib import Path
 
 import yaml
 
-from ..agents import NAME_RE, Agent, after_cycle, parse, triggers
+from ..agents import ISOLATED_TOOLS, NAME_RE, Agent, after_cycle, parse, triggers
 
 FILE_TOOLS = ("read_file", "view_image", "write_file", "edit_file", "list_dir", "glob", "grep", "load_skill", "memory_read",
               "search_sessions", "todo_write", "repo_map", "send", "ask_user",
@@ -59,7 +59,7 @@ def slug(text: str) -> str:
 
 def view(a: Agent) -> dict:
     every = next((k for k, v in EVERY.items() if v == a.every), "custom" if a.every else "")
-    return {"on": [{k: v} for k, v in a.on], "at": a.at, "name": a.name, "description": str(a.extra.get("description") or ""), "role": a.role,
+    return {"on": [{k: v} for k, v in a.on], "at": a.at, "name": a.name, "description": a.description, "role": a.role,
             "model": a.model or "", "can_act": a.mode == "agent",
             "commands": a.mode == "agent" and (a.tools is None or "bash" in a.tools),
             "web": a.mode == "agent" and (a.tools is None or "web_fetch" in a.tools),
@@ -116,7 +116,7 @@ def save(project, registry, form: dict) -> Agent:
         graph[name] = [v for k, v in triggers(front) if k == "after"]
         if cycle := after_cycle(graph):
             raise FormError("after cycle: " + " -> ".join(cycle))
-    agent = _write(path, front, role, keep=name == original)
+    agent = _write(path, front, role)
     if original and original != name:
         renamed = os.path.join(d, original + ".md")
         if os.path.isfile(renamed):
@@ -143,6 +143,8 @@ def _apply_tools(front: dict, form: dict, old: dict, old_path: str) -> None:
     if front["mode"] == "agent" and not form.get("commands"):
         front["tools"] = (list(FILE_TOOLS) + (list(WEB_TOOLS) if form.get("web") else [])
                           + (list(MEDIA_TOOLS) if form.get("media") else []))
+        if old.get("isolated"):
+            front["tools"] = [t for t in front["tools"] if t in ISOLATED_TOOLS]
     try:
         shown = view(parse(old_path)) if old else None
     except Exception:
@@ -194,18 +196,17 @@ def _apply_schedule(front: dict, form: dict, old: dict, task: str) -> None:
         front["every"] = EVERY[every]
 
 
-def _write(path: str, front: dict, role: str, keep: bool) -> Agent:
-    """Replace the file atomically and load it back; a new file that does not load is removed."""
+def _write(path: str, front: dict, role: str) -> Agent:
+    """Validate under the final name before replacing a working agent."""
     text = "---\n" + yaml.safe_dump(front, sort_keys=False, allow_unicode=True, width=1000) + "---\n" + role + "\n"
     tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text)
     try:
+        agent = parse(path, text=text)
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(text)
         os.replace(tmp, path)
-        return parse(path)
+        return agent
     except Exception as e:
-        if os.path.exists(path) and not keep:
-            os.remove(path)
         raise FormError(f"could not save: {e}") from None
 
 

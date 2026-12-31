@@ -66,9 +66,14 @@ def _read(home: str) -> dict:
         return {}
 
 
+def _sha256(path: str) -> str:
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
 def fetch(url: str, to: str, size: int = 0, sha256: str = "", say=print, http: httpx.Client | None = None) -> str:
     """One file, whole or not at all. A download that broke off goes on where it stopped."""
-    if os.path.isfile(to) and (not size or os.path.getsize(to) == size):
+    if os.path.isfile(to) and (not size or os.path.getsize(to) == size) and (not sha256 or _sha256(to) == sha256):
         return to
     os.makedirs(os.path.dirname(to), exist_ok=True)
     part, http = to + ".part", http or httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30, read=120))
@@ -99,14 +104,9 @@ def fetch(url: str, to: str, size: int = 0, sha256: str = "", say=print, http: h
                 raise
             time.sleep(2 * attempt + 1)
             began = time.monotonic()
-    if sha256:
-        h = hashlib.sha256()
-        with open(part, "rb") as f:
-            while b := f.read(1 << 22):
-                h.update(b)
-        if h.hexdigest() != sha256:
-            os.remove(part)
-            raise OSError(f"{name} arrived damaged and was thrown away; try again")
+    if sha256 and _sha256(part) != sha256:
+        os.remove(part)
+        raise OSError(f"{name} arrived damaged and was thrown away; try again")
     os.replace(part, to)
     return to
 

@@ -251,7 +251,7 @@ class Cut:
             plain = HDR if c.get("hdr") else ""
             sound = ["-map", "0:a:0", "-c:a", "aac", "-b:a", "192k"] if x.get("own") else ["-an"]
             self.ff("-ss", f"{a:.3f}", "-i", c["file"], "-filter_complex",
-                    f"[0:v]{plain}{view(str(m.get('kind')), float(m.get('x') or .5), c['w'], c['h'])},fps={FPS},setsar=1,tpad=stop_mode=clone:stop_duration={long:.2f}[v]", "-map", "[v]", *sound,
+                    f"[0:v]{plain}{view(str(m.get('kind')), float(.5 if m.get('x') is None else m['x']), c['w'], c['h'])},fps={FPS},setsar=1,tpad=stop_mode=clone:stop_duration={long:.2f}[v]", "-map", "[v]", *sound,
                     "-t", f"{long:.3f}", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", self.at(f"shot{i + 1}.mp4"))
 
     def music(self, s: dict) -> None:
@@ -262,12 +262,15 @@ class Cut:
         c.start()
         try:
             self.say("Making the music")
-            with open(self.at("music.mp3"), "wb") as f:
-                f.write(c.fetch(c.run(wf.music(self.cfg, tags + ", instrumental, no vocals", self.seconds * 2, beat.said(tags)))[0]))
+            made = c.fetch(c.run(wf.music(self.cfg, tags + ", instrumental, no vocals", self.seconds * 2, beat.said(tags)))[0])
+            with open(self.at("music.mp3"), "wb") as f:      # opened once there is music: an empty file counted as made at the next try
+                f.write(made)
         finally:
             c.stop()
 
     def make(self) -> str:
+        if os.path.isfile(self.at("shot1.mp4")) and not os.path.isfile(self.at("brief.json")):      # the brief comes after the last shot: stopped at shot 2, it counted as cut
+            os.remove(self.at("shot1.mp4"))
         qa.VLM = self.model                               # the edit's ideas come from the same writer as the script
         has = lambda n: os.path.isfile(self.at(n))        # noqa: E731
         if not has("shot1.mp4") or not has("music.mp3"):
