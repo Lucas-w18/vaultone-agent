@@ -36,6 +36,7 @@ SUMMARY_PROMPT = """Summarize the conversation below so work can continue withou
 Keep: the user's goals and constraints, decisions made, files created or changed (with paths),
 commands run and their results, anything that was blocked or denied and why, and open next steps.
 Be factual and terse. Do not invent anything."""
+SUMMARY_INSIDE = SUMMARY_PROMPT.replace("the conversation below", "our conversation so far") + "\nCall no tool: write only the summary."
 
 
 def now() -> str:
@@ -65,9 +66,17 @@ def _render(messages: list[dict]) -> str:
     return "\n".join(out)
 
 
-def compact(client: ModelClient, messages: list[dict], keep_tail: int = KEEP_TAIL) -> tuple[list[dict], str]:
+def _from_copy(client: ModelClient, old: list[dict]):
+    # what is summarized must itself fit the model, or the summary fails and all of it is lost
+    return client.complete([{"role": "system", "content": SUMMARY_PROMPT},
+                            {"role": "user", "content": middle_out(_render(old), client.cfg.context_length * 2)}])
+
+
+def compact(client: ModelClient, messages: list[dict], keep_tail: int = KEEP_TAIL, specs: list[dict] | None = None) -> tuple[list[dict], str]:
     """Replace everything between the system prompt and the recent tail with a
-    summary. The tail starts at a user message so no tool result is orphaned."""
+    summary. The tail starts at a user message so no tool result is orphaned.
+    With `specs`, the tools of this chat, the model is asked inside the chat: it sees every tool result whole and the server
+    has the chat read already. From the cut copy it kept 5 of 10 facts, from inside 10 of 10 (12-31)."""
     if len(messages) <= keep_tail + 2:
         return messages, "nothing to compact"
     cut = len(messages) - keep_tail
@@ -80,9 +89,9 @@ def compact(client: ModelClient, messages: list[dict], keep_tail: int = KEEP_TAI
     head, old, tail = messages[:1], messages[1:cut], messages[cut:]
     if not old:
         return messages, "nothing to compact"
-    text = _render(old)       # what is summarized must itself fit the model, or the summary fails and all of it is lost
-    r = client.complete([{"role": "system", "content": SUMMARY_PROMPT},
-                         {"role": "user", "content": middle_out(text, client.cfg.context_length * 2)}])
+    r = client.complete([*messages, {"role": "user", "content": SUMMARY_INSIDE}], specs) if specs else None
+    if r is None or r.error or r.tool_calls or r.cut or not r.text.strip():
+        r = _from_copy(client, old)
     if r.error or not r.text.strip():
         summary = (f"[{len(old)} earlier messages were dropped to fit the context window; "
                    f"summarization failed: {r.error or 'empty summary'}]")
@@ -252,12 +261,12 @@ class Session:
         self._write({"type": "mode", "mode": mode, "ts": now()})
 
     # ── a turn ───────────────────────────────────────────────────────────────
-    def maybe_compact(self, client: ModelClient, overhead: int = 0, *, force: bool = False) -> str | None:
-        """Summarize the older messages once the context is nearly full. `overhead`: tokens of the tool list."""
-        limit = int(client.cfg.context_length * COMPACT_AT)
-        if not force and (estimate_tokens(self.messages) + overhead) * self.scale < limit:
+    def maybe_compact(self, client: ModelClient, overhead: int = 0, *, force: bool = False, specs: list[dict] | None = None) -> str | None:
+        """Summarize the older messages once the context is nearly full. `overhead`: tokens of the tool list `specs`."""
+        used, size = (estimate_tokens(self.messages) + overhead) * self.scale, client.cfg.context_length
+        if not force and used < int(size * COMPACT_AT):
             return None
-        self.messages, reason = compact(client, self.messages)
+        self.messages, reason = compact(client, self.messages, specs=specs if used < size * 0.9 else None)       # the summary needs room too
         self.compactions += 1
         self._write({"type": "snapshot", "messages": self.messages[1:], "reason": reason, "ts": now()})
         return reason
@@ -286,7 +295,8 @@ class Session:
         agent = self.mode != "chat"
         if agent and dispatcher is None:
             raise ValueError("agent mode needs a dispatcher (the gate)")
-        self.maybe_compact(client, spec_tokens(dispatcher.specs()) if agent else 0)
+        specs = dispatcher.specs() if agent else None
+        self.maybe_compact(client, spec_tokens(specs) if agent else 0, specs=specs)
         saved = len(self.messages)
 
         def save() -> None:

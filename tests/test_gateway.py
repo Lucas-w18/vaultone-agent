@@ -547,10 +547,11 @@ def test_a_question_that_waits_for_a_tap_gives_the_card_to_others(project):
     gw, _ = make_gw(project, [Response(text="", tool_calls=[ToolCall("write_file", {"path": "a.txt", "content": "hi"})]), Response(text="done")])
     live = gw.create(None, "agent")
     gw.send(live, "write it")
-    for _ in range(100):
+    for _ in range(600):                                                    # it saves the files first (git), slow while other tests keep the disk busy
         if gw._pending:
             break
         time.sleep(0.05)
+    assert gw._pending
     with model_turn(project.home, timeout=3, owner=True, who="a video"):
         pass
     gw.resolve(next(iter(gw._pending)), True)

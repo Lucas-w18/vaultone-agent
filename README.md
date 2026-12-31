@@ -52,7 +52,8 @@ curl -fsSL https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/insta
 ```
 
 Then type `vaultone`. The first start asks three questions: where the AI runs, how much it may do without asking, and what
-you do. That is all; Enter is a good answer to each.
+you do. Enter is a good answer to each. Then it offers a first result: it looks through a folder of yours and says what is in it
+and what is out of order, without changing anything.
 
 **On your PC.** Setup reads your graphics card, memory and disk, looks up today's open models with their independent test
 scores, and offers the best one in the size that fits, a faster one, and one with fewer refusals. It downloads your pick,
@@ -76,6 +77,7 @@ vaultone run "Find one likely bug here, show how to reproduce it, and fix it wit
 | `vaultone skills add anthropics/skills --skill pdf` | skills from GitHub |
 | `vaultone serve` | the app on your phone, over Tailscale ([how](docs/GATEWAY.md)) |
 | `vaultone doctor` | checks everything and says how to fix what is missing |
+| `vaultone share NAME` / `vaultone bring NAME.zip` | one of your agents and its skills as one file for somebody else; what arrives follows your rules and starts nothing by itself |
 | `vaultone report` | the facts to paste into an [issue](https://github.com/Lucas-w18/vaultone-agent/issues) when something goes wrong, without anything private |
 
 Rather with pip or from source? See [every way to install](docs/INSTALL.md).

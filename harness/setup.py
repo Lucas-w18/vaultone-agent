@@ -387,7 +387,27 @@ def _choose(q, say, title: str, options: list[str], default: int = 1) -> int:
     return int(a) - 1 if a.isdigit() and 0 < int(a) <= len(options) else default - 1
 
 
+FIRST = ("Use the folder-map skill to look through this folder, and write no map yet. Then tell me in a few plain lines what is in it, what is out of order "
+         "(copies, old versions beside new ones, names that say nothing), and the one thing here you could do for me next. Change nothing.")
+
+
+def first_job(q, say, cloud: str = "") -> tuple[str, str] | None:
+    """(folder, what to say) for a first result right after setup: an empty prompt is where new people stop."""
+    if _choose(q, say, "\nWhat should it do first?", ["Look through a folder of yours: what is in it, what is out of order. It changes nothing", "Nothing yet, I'll type"]):
+        return None
+    if cloud:
+        say(f"The names of your files and some of their text go to {cloud} for this.")
+    here = next((str(p) for p in (Path.home() / "Documents", Path.home() / "OneDrive" / "Documents") if p.is_dir()), "")
+    for _ in range(3):
+        said = q("Which folder?", here).strip("\"' ")
+        if said and Path(said).expanduser().is_dir():
+            return str(Path(said).expanduser().resolve()), FIRST
+        say(f"There is no folder {said}." if said else "Type or paste its path.")
+    return None
+
+
 def setup(home: str, opts: dict, ask=input, say=print) -> int:
+    """With opts["first"] (the very first start) only the three questions; opts["job"] is then what to begin with."""
     yes = opts.get("yes")
 
     def q(prompt: str, default: str = "") -> str:
@@ -427,12 +447,18 @@ def setup(home: str, opts: dict, ask=input, say=print) -> int:
     _write(path, preset(Path(path).read_text(encoding="utf-8"), level))
     add_context(home, opts.get("about") or q("\n3. What do you do, and what do you want help with? (Enter to skip)"), opts.get("style") or "", opts.get("folder") or "")
     if not yes:
-        phone(home, q, say, ask)
-        bring.offer(home, q, say, quiet=True)
+        if not opts.get("first"):
+            phone(home, q, say, ask)
+            bring.offer(home, q, say, quiet=True)
         if provider == "llamacpp" and not engine.running(home) and (gb := pick.taken()) > 4:
             say(f"\nOther programs hold {gb:.0f} GB of your graphics card now (another model, a game?). Close them, or this one will be many times slower.")
         say(f"\nTrying {model} ... (the first answer of a local model can take a minute)")
         wrong = answers(home)
         say("It answers. All set." if not wrong else f"Saved, but the model doesn't answer yet: {wrong}\nRun `vaultone setup` again to change it, or `vaultone doctor` for a check.")
+        if opts.get("first"):
+            if not wrong:
+                opts["job"] = first_job(q, say, "" if re.match(r"https?://(localhost|127\.)", entry.get("base_url") or base_url) else httpx.URL(base_url).host)
+            say("\nLater: `vaultone serve` puts it on your phone, `vaultone bring` takes over what you have in other AI tools, `vaultone setup` changes any of this.\n")
+            return 0
     say(f"\nChat:             vaultone\nIn a project:     vaultone <folder>\nOn your phone:    vaultone serve\nMake things:      vaultone media setup\nMore skills:      vaultone skills add owner/repo\nPlug in more:     vaultone bring\nYour rules:       the app (System, Your rules) or vaultone permissions\nChange anything:  vaultone setup, or the files in {home}")
     return 0

@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 import httpx
+import pytest
 import yaml
 
 from delegation.gate import Gate
@@ -185,3 +186,55 @@ def test_the_model_can_be_named_before_or_after_the_command():
     for argv in (["--model", "m", "run", "hi"], ["run", "--model", "m", "hi"]):
         assert cli._parser().parse_args(argv).model == "m"
     assert cli._parser().parse_args(["run", "hi"]).model is None
+
+
+def _first_start(tmp_path, monkeypatch, typed, model_answers=True):
+    """`vaultone` on an empty PC with a key for a cloud model: what was asked, what was said, what the chat was given."""
+    from types import SimpleNamespace
+
+    from harness import cli, repl
+    asked, said, chat = [], [], []
+    typed = iter(typed)
+
+    def ask(prompt):
+        asked.append(prompt)
+        return next(typed)
+    real = su.setup
+    monkeypatch.setenv("OPENAI_API_KEY", "x")
+    monkeypatch.setattr(su, "answers", lambda _home: "" if model_answers else "the API key was not accepted")
+    monkeypatch.setattr(su, "setup", lambda home, opts: real(home, opts, ask, said.append))
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: True))
+    monkeypatch.setattr(repl, "main", lambda args: chat.append(args) or 0)
+    assert cli.main(["--home", str(tmp_path / "home")]) == 0
+    return asked, "\n".join(said), chat[0]
+
+
+def test_the_first_start_ends_in_a_job_and_not_in_an_empty_prompt(tmp_path, monkeypatch):
+    (tmp_path / "work").mkdir()
+    asked, said, args = _first_start(tmp_path, monkeypatch, ["3", "", "", "", "", str(tmp_path / "nowhere"), f'"{tmp_path / "work"}"'])
+    assert args.workspace == str((tmp_path / "work").resolve()) and args.first == su.FIRST
+    assert "go to api.openai.com" in said and "There is no folder" in said and "4. Reach it" not in said
+
+
+@pytest.mark.parametrize(("typed", "works"), [(["3", "", "", "", "2"], True), (["3", "", "", ""], False)])
+def test_no_first_job_when_nobody_wants_one_or_the_model_is_silent(tmp_path, monkeypatch, typed, works):
+    assert not getattr(_first_start(tmp_path, monkeypatch, typed, works)[2], "first", "")
+
+
+def test_the_first_job_is_said_once_and_then_the_person_types(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from harness import repl
+    turns, prompts = [], iter(["hello"])
+
+    def prompt(_):
+        try:
+            return next(prompts)
+        except StopIteration:
+            raise EOFError from None
+    home = _home(tmp_path)
+    su.write_models(home, su.model_entry("openai", "m", "http://localhost:1/v1"))
+    monkeypatch.setattr("prompt_toolkit.PromptSession", lambda **_: SimpleNamespace(prompt=prompt))
+    monkeypatch.setattr(repl, "_turn", lambda st, line: turns.append(line) or SimpleNamespace(stop_reason="done", reason="", text=""))
+    args = SimpleNamespace(home=home, workspace=str(tmp_path), models=None, model=None, step_cap=None, resume=None, last=False, mode="agent", first="look around")
+    assert repl.main(args) == 0 and turns == ["look around", "hello"]

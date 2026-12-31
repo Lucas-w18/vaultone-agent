@@ -296,6 +296,11 @@ def test_going_back_to_an_earlier_message(phone, crew):
         phone.locator("#send").click()
         phone.locator(".ask:not(.done) .approve").click()
         phone.locator(".msg.assistant", has_text=f"{word} is written").wait_for()
+        phone.locator("#send:enabled").wait_for(state="attached")               # the answer is out a moment before the turn is over
+    phone.evaluate("busy = true")
+    phone.locator(".msg.user", has_text="Write second").click()
+    phone.get_by_text("Still working. Stop it first").wait_for()                # a tap that did nothing said nothing
+    phone.evaluate("busy = false")
     phone.locator(".msg.user", has_text="Write second").click()
     phone.locator(".back-to").wait_for()
     shot(phone, "11-back")

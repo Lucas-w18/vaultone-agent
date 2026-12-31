@@ -129,6 +129,22 @@ def test_compaction_keeps_tail_and_no_orphan_tool_results():
     assert "SUMMARY" not in fc.seen[0][0]["content"] and "u0" in fc.seen[0][1]["content"]
 
 
+def test_an_agent_is_asked_for_the_summary_inside_its_own_chat(project):
+    s = Session.create(project.sessions_dir, "fake", "SYS")
+    late = "x" * 5000 + " the port is 4711"                        # the cut copy ends after 2000 characters
+    s.messages += [{"role": "user", "content": "y" * 4000}, {"role": "assistant", "content": "", "tool_calls": [{"id": "c", "name": "read_file", "arguments": {}}]},
+                   {"role": "tool", "tool_call_id": "c", "name": "read_file", "content": late}, {"role": "assistant", "content": "ok"}] * 6
+    before, d = list(s.messages), project.dispatcher(project.skills())
+    used = estimate_tokens(before) + 20_000
+    for size, script, asked in ((int(used * 1.2), [Response(text="SUMMARY")], 1),
+                                (int(used * 1.2), [Response(tool_calls=[ToolCall("list_dir", {})]), Response(text="SUMMARY")], 2),        # it went on working instead
+                                (int(used * 1.05), [Response(text="SUMMARY")], 0)):                                                       # no room left for it
+        s.messages, fc = list(before), FakeClient(script)
+        fc.cfg.context_length = size
+        assert s.maybe_compact(fc, 20_000, specs=d.specs()).startswith("summarized") and "SUMMARY" in s.messages[1]["content"]
+        assert len(fc.seen) == max(asked, 1) and (fc.seen[0][:-1] == before) is bool(asked)      # the same start, so nothing is read twice
+
+
 def test_compaction_failure_is_honest():
     msgs = [{"role": "system", "content": "s"}] + [{"role": "user", "content": f"m{i}"} for i in range(20)]
     new, reason = compact(FakeClient([Response(error="boom")]), msgs, keep_tail=4)

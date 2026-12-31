@@ -428,7 +428,15 @@ def cmd_lessons(args) -> int:
 
 def cmd_bring(args) -> int:
     from . import bring
+    if args.file:
+        from . import share
+        return share.receive(_home(args), args.file)
     return bring.offer(_home(args), lambda text: "" if args.yes else input(text + ": ").strip())
+
+
+def cmd_share(args) -> int:
+    from . import share
+    return share.write(_home(args), args.name)
 
 
 def cmd_skills(args) -> int:
@@ -543,7 +551,9 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("report", help="something is wrong? the facts to paste into an issue, without anything private")
     le = sub.add_parser("lessons", help="your own chats as training data, for a memory or a judge of your taste: one file, on this PC")
     le.add_argument("file", nargs="?", help="where to write it (default: <home>/lessons.jsonl)")
-    br = sub.add_parser("bring", help="plug in what you already have: connectors, agents, instructions and models of other AI tools")
+    sub.add_parser("share", help="write an agent and its skills to NAME.zip").add_argument("name")
+    br = sub.add_parser("bring", help="import a shared agent or plug in other AI tools")
+    br.add_argument("file", nargs="?", help="a shared agent zip")
     br.add_argument("--yes", action="store_true", help="take everything it finds")
     sk = sub.add_parser("skills", help="the skills it has; `skills add owner/repo` gets some from GitHub, `skills trial NAME` measures one against working without it")
     sk.add_argument("action", nargs="?", choices=["list", "add", "trial"], default="list")
@@ -590,7 +600,7 @@ def _parser() -> argparse.ArgumentParser:
     return ap
 
 
-COMMANDS = {"init": cmd_init, "setup": cmd_setup, "permissions": cmd_permissions, "skills": cmd_skills, "bring": cmd_bring, "lessons": cmd_lessons, "report": cmd_report,
+COMMANDS = {"init": cmd_init, "setup": cmd_setup, "permissions": cmd_permissions, "skills": cmd_skills, "bring": cmd_bring, "share": cmd_share, "lessons": cmd_lessons, "report": cmd_report,
             "models": cmd_models, "doctor": cmd_doctor, "word": cmd_word, "scout": cmd_scout, "eval": cmd_eval, "improve": cmd_improve, "serve": cmd_serve, "wake": cmd_wake,
             "run": cmd_run, "media": cmd_media, "mcp": cmd_mcp, "acp": cmd_acp, "pair": cmd_pair}
 MAKERS = {"clip": "clip_edit", "flight": "flight"}       # they read their own arguments. An installed VaultOne has its own Python: `python -m harness.flight` was not found there
@@ -628,8 +638,10 @@ def _chat(args) -> int:
         from . import setup as su  # the very first start: set up, then chat
         print("Welcome to VaultOne. Three questions, then you can start.\n")
         try:
-            if code := su.setup(_home(args), {}):
+            if code := su.setup(_home(args), opts := {"first": True}):
                 return code
+            if job := opts.get("job"):
+                args.workspace, args.first = job
         except (EOFError, KeyboardInterrupt):
             print("\nStopped. Type vaultone to go on another time.")
             return 1

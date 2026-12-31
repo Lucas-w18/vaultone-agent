@@ -58,7 +58,8 @@ function said(text, images) {                  // a message of yours: a tap on i
 function offerBack(m) {
   const open = logEl.querySelector(".back-to"), again = open && open.previousSibling === m;
   open?.remove();
-  if (again || busy) return;
+  if (again) return;
+  if (busy) return toast("Still working. Stop it first, or wait until it is done");
   const bar = el("div", "back-to"), files = document.body.classList.contains("agent");
   const go = (withFiles) => async () => {
     const same = [...logEl.querySelectorAll(".msg.user")].filter((x) => x.said === m.said), here = sid;

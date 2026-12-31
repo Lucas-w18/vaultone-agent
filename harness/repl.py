@@ -15,7 +15,7 @@ from rich.markup import escape
 from .app import Project
 from .checkpoints import Checkpoints, checkpoint
 from .gpu import LongTurn, in_use
-from .loop import MODES, RunResult
+from .loop import MODES, RunResult, spec_tokens
 from .models import ModelClient, ModelError, Registry
 from .screen import Screen
 from .sessions import Session
@@ -124,7 +124,8 @@ def _cmd_new(st: State, _arg: str) -> str:
 
 def _cmd_compact(st: State, _arg: str) -> str:
     with _model(st):
-        return st.session.maybe_compact(st.client, force=True)
+        specs = st.dispatcher.specs() if st.session.mode != "chat" else None
+        return st.session.maybe_compact(st.client, spec_tokens(specs) if specs else 0, force=True, specs=specs)
 
 
 def _cmd_diff(st: State, _arg: str) -> str:
@@ -277,9 +278,10 @@ def main(args) -> int:
         ask = input
     say = functools.partial(con.print, markup=False, highlight=False)
     _go_on(st, say)
+    first = getattr(args, "first", "")          # chosen at the end of the first setup
     while True:
         try:
-            line = ask(f"{st.session.mode}› ").strip()
+            line, first = first or ask(f"{st.session.mode}› ").strip(), ""
         except KeyboardInterrupt:
             if st.session.goal.active:
                 _cmd_goal(st, "stop")
