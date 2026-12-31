@@ -231,13 +231,18 @@ def test_ten_thousand_files(project):
     s = scheduler(project, [job])
     assert s.tick() == []
     assert len(s.state["files"]["sources"]["folder:*.pdf"]["seen"]) == 10000
-    times = []
+    times, plain = [], []
     for _ in range(5):
         start = time.perf_counter()
         assert s.tick() == []
         times.append(time.perf_counter() - start)
-    print("10000 files, ms", [round(t * 1000, 2) for t in times])
-    assert min(times) < .050                 # the fastest: the others measure what else the computer does
+        start = time.perf_counter()
+        with os.scandir(root) as entries:
+            assert len({e.name: e.stat().st_mtime_ns for e in entries}) >= 10000
+        plain.append(time.perf_counter() - start)
+    print("10000 files, ms", [round(t * 1000, 2) for t in times], "only listed", [round(t * 1000, 2) for t in plain])
+    # against this very computer: 50 ms flat was 53 on GitHub's Linux (12-31). The fastest, since the others measure what else it does
+    assert min(times) < 6 * min(plain) + .010
 
 
 def test_one_page_request_for_two_watchers_and_no_delivery_after_revocation(project, monkeypatch):
