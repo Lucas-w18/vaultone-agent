@@ -434,5 +434,6 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .msg code { font-family: var(--mono); font-size: .88em; background: color-mix(in srgb, var(--text) 10%, transparent); padding: 1px 5px; border-radius: 5px; }
 .msg .li { display: flex; gap: 8px; margin: 3px 0; } .msg .li > :last-child { min-width: 0; } .msg .mark { color: var(--muted); flex: none; }
 .msg .code { position: relative; margin: 8px 0; } .msg .code pre { margin: 0; padding: 10px 12px; padding-right: 60px; font-family: var(--mono); font-size: 12.5px; white-space: pre; overflow-x: auto; background: var(--bg); border-radius: 10px; }
-.msg .code button { position: absolute; top: 2px; right: 6px; min-height: 32px; }
+.board { display: block; width: 100%; max-height: 70vh; margin-bottom: 12px; background: #fff; border-radius: 10px; } .drawing { display: block; width: 100%; padding: 0; margin-top: 10px; background: none; border: 0; } .drawing .board { margin: 0; }
+.msg .code button { position: absolute; top: 2px; right: 6px; min-height: 32px; background: var(--bg); }
 .msg .table { overflow-x: auto; margin: 8px 0; } .msg table { border-collapse: collapse; font-size: 14px; } .msg th, .msg td { border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); padding: 4px 8px; text-align: left; white-space: normal; }

@@ -74,7 +74,7 @@ const actions = {
   },
   restart: async () => {
     if (running && !confirm("End this shell and everything running in it?")) return;
-    await call("POST", "/api/terminal/stop", {});
+    try { await call("POST", "/api/terminal/stop", {}); } catch (e) { return say(e.message); }
     while (running) await new Promise((ok) => setTimeout(ok, 100));
     open();
   },

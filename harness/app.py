@@ -149,7 +149,7 @@ class Project:
         # full access opens VaultOne's own code too: the owner wanted it to build its own app (12-30). The gate itself and the rule files stay shut
         prot = tuple(p for p in self.protected_paths() if not (everywhere and p == HARNESS_DIR))
         return Gate(everywhere=everywhere, rules_path=self.rules_path, workspace=self.workspace, protected=prot, everyday=self.own_data(),
-                    private=self.private_paths(),
+                    readable=(self._h("agents"),), private=self.private_paths(),
                     readonly_tools=DEFAULT_READONLY | {"memory_read", "search_sessions", "todo_write", "repo_map",
                                                     "find_tools", "take_role", "studio_jobs"})
 

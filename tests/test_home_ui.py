@@ -384,3 +384,27 @@ def test_the_studio_list_leaves_what_is_being_typed_and_survives_a_lost_connecti
     assert page.evaluate("studioLoads") == 1 and page.evaluate("document.querySelector('#studio-jobs .touch input').value") == "make her smile"
     page.evaluate("async () => { document.querySelector('#studio-jobs .touch input').value = ''; window.lost = true; const was = tick; tick(); await new Promise((ok) => requestAnimationFrame(ok)); window.again = was !== tick; }")
     assert page.evaluate("studioLoads") == 2 and page.evaluate("again")
+
+
+def test_what_an_agent_drew_stands_in_the_chat(phone, crew, tmp_path):
+    (tmp_path / "poster" / "whiteboard").mkdir()
+    (tmp_path / "poster" / "whiteboard" / "board.json").write_text(json.dumps([
+        {"color": "#2e7d32", "size": 6, "points": [{"x": 60, "y": 20}, {"x": 60, "y": 90}]}, {"color": "url(#x)", "size": 4, "points": [{"x": 200, "y": 50}]},
+        {"color": "red", "points": []}, "no stroke"]), encoding="utf-8")
+    (tmp_path / "poster" / "sun.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50" onload="parent.HACK=1"><script>parent.HACK=1</script><circle cx="50" cy="25" r="20" fill="orange"/></svg>', encoding="utf-8")
+    phone.goto(crew.origin)
+    phone.locator("#home-list .person", has_text="Poster").click()
+    phone.evaluate("add(rich('I drew in `whiteboard/board.json`, in whiteboard/board.json and `![so](sun.svg)`.'))")
+    assert phone.locator("#log .drawing").count() == 0                                   # naming a file is not showing it
+    phone.evaluate("add(rich('Look:\\n\\n![a pine](whiteboard/board.json)\\n\\n![the sun](sun.svg) ![gone](old.svg)'))")
+    phone.locator("#log svg.board").wait_for()
+    phone.locator("#log img.board").wait_for()
+    phone.locator("#log .drawing", has_text="old.svg is not there").wait_for()
+    assert phone.locator("#log .board polyline").evaluate_all("x => x.map(e => e.getAttribute('stroke'))") == ["#2e7d32", "#111"]
+    assert phone.locator("#log img.board").evaluate("e => e.decode().then(() => e.naturalWidth > 0)") and phone.evaluate("window.HACK === undefined")
+    assert phone.evaluate("[board('{}'), board('[]'), board('no'), board('[1, null]')].every((x) => x === null)")
+    assert phone.locator(".msg.assistant").last.inner_text().split() == ["Look:", "old.svg", "is", "not", "there"]
+    phone.wrong[:] = [w for w in phone.wrong if "404" not in w]                          # the browser's own line about the file that is gone
+    shot(phone, "whiteboard")
+    phone.locator("#log svg.board").click()
+    phone.locator("#viewer svg.board").wait_for()

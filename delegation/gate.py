@@ -171,6 +171,8 @@ class Gate:
     private: tuple[str, ...] = ()
     # Those of `protected` whose names are everyday words (`memory`, `sessions`): only a command that could reach them is refused.
     everyday: tuple[str, ...] = ()
+    # Those a command that only looks may open, as the read tool does: `cat <home>/agents/x.md` was refused, asked for by the owner (12-31)
+    readable: tuple[str, ...] = ()
     everywhere: bool = False            # the owner gave this one chat full access: it may write outside the workspace. Every other Never holds
     readonly_tools: frozenset = DEFAULT_READONLY
     exec_tools: frozenset = DEFAULT_EXEC
@@ -182,6 +184,7 @@ class Gate:
         self.rules_path = os.path.realpath(os.path.expanduser(self.rules_path))
         self._private = [os.path.realpath(os.path.expanduser(p)) for p in self.private]
         self._everyday = {P.key(os.path.realpath(os.path.expanduser(p))) for p in self.everyday}
+        self._readable = {os.path.realpath(os.path.expanduser(p)) for p in self.readable}
         self._protected = [os.path.realpath(os.path.expanduser(p)) for p in
                            (PACKAGE_DIR, self.rules_path, *self.protected, *self.everyday)] + self._private
 
@@ -259,11 +262,11 @@ class Gate:
             out.append(_Subject("text", ""))
         return out
 
-    def _is_protected(self, abs_path: str, names: bool = True) -> str | None:
+    def _is_protected(self, abs_path: str, names: bool = True, looks: bool = False) -> str | None:
         if names and os.path.basename(P.key(abs_path)).casefold() in PROTECTED_NAMES:
             return os.path.basename(abs_path)
         for prot in self._protected:
-            if P.is_within(abs_path, prot):
+            if P.is_within(abs_path, prot) and not (looks and prot in self._readable):
                 return prot
         return None
 
@@ -308,7 +311,7 @@ class Gate:
         any mention of a protected file name, a protected directory, or a
         token that resolves into one is Never. Obfuscated commands can evade
         it — which is why exec tools should stay Ask (see DELEGATION_SPEC.md).
-        `looks`: the command can only read. Instruction files are then open to it, as to read_file; the protected folders are not."""
+        `looks`: the command can only read. Instruction files and `readable` are then open to it, as to read_file; the other protected folders are not."""
         cmd = _CUTS.sub("", _CONTEXT.sub(r"\1", cmd))
         low = cmd.casefold().replace("\\", "/")
         for name in () if looks else PROTECTED_NAMES:
@@ -326,7 +329,7 @@ class Gate:
             wild = any(c in tok for c in _GLOB_CHARS)
             if tok.startswith("-") or wild and tok not in expands:
                 continue
-            hit = wild and self._wildcard_reaches(tok, (lambda: False) if looks else in_reach) or self._resolves_into(tok, names=not looks)
+            hit = wild and self._wildcard_reaches(tok, (lambda: False) if looks else in_reach) or self._resolves_into(tok, looks)
             if hit:
                 return hit
         return None
@@ -340,7 +343,7 @@ class Gate:
         aside = looks and not _MOVES.search(cmd)                  # `cat ~/a.md; ls docs/agents`: the shell stays here, and `~` is in another word
         for prot in self._protected:
             base = os.path.basename(prot.rstrip("\\/")).casefold()
-            if not base:
+            if not base or looks and prot in self._readable:
                 continue
             if base in comps and P.key(prot) not in self._everyday:
                 return prot
@@ -359,12 +362,12 @@ class Gate:
         hit = self._glob_into_protected(tok) if "/" in tok or "\\" in tok else None
         return f"{tok} (wildcard resolving into {hit})" if hit else None
 
-    def _resolves_into(self, tok: str, names: bool = True) -> str | None:
+    def _resolves_into(self, tok: str, looks: bool = False) -> str | None:
         """Every token, bare names too: `cat link` where link -> ../harness"""
         if _DRIVE_ONLY.match(tok):
             return None
         try:
-            return self._is_protected(P.resolve(tok, self.workspace), names)
+            return self._is_protected(P.resolve(tok, self.workspace), not looks, looks)
         except (OSError, ValueError):
             return None
 

@@ -984,7 +984,7 @@ function fileEditor(agent, f) {
 async function openFile(agent, path) {
   const f = await api("GET", `/api/agents/${encodeURIComponent(agent)}/file?path=${encodeURIComponent(path)}`);
   openViewer(path.split("/").pop(), (body) => {
-    body.appendChild(el("p", "muted small", path + (f.truncated ? " (first 200 KB)" : "")));
+    body.append((!f.truncated && drawing(path, f.text)) || "", el("p", "muted small", path + (f.truncated ? " (first 200 KB)" : "")));
     if (f.truncated) body.appendChild(el("pre", "file", f.text));
     else body.appendChild(fileEditor(agent, f));
   });

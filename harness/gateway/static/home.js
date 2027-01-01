@@ -226,7 +226,7 @@ function initHome() {
   $("teach-done").onclick = () => teach(false);
   $("past").onclick = () => openChats().catch((e) => toast(e.message));
   window.addEventListener("popstate", (e) => {
-    $("sheet").hidden = true;
+    $("sheet").hidden = true; closeViewer();              // a project picked after going back was for no chat
     if (closeProfile() && e.state && e.state.who === who && e.state.sid === sid) return;      // back from behind the name, not from the chat
     backTo(e.state);
   });

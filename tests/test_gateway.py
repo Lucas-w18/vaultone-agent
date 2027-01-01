@@ -667,6 +667,21 @@ def test_posix_shell_releases_terminal_on_exit_and_failed_spawn(monkeypatch):
                     os.close(fd)
 
 
+def test_closing_a_shell_that_is_just_ending_is_no_error(monkeypatch):
+    import signal
+    from types import SimpleNamespace
+
+    from harness.gateway.terminal import _PosixShell
+    monkeypatch.setattr(signal, "SIGKILL", 9, raising=False)
+
+    def refused(*_):
+        raise PermissionError(1, "Operation not permitted")          # a Mac's answer for a process that has ended and was not waited for yet
+    monkeypatch.setattr(os, "killpg", refused, raising=False)
+    shell = _PosixShell.__new__(_PosixShell)
+    shell._p = SimpleNamespace(pid=1)
+    shell.kill()
+
+
 def test_shutdown_closes_phone_shell(project, monkeypatch):
     gw, _ = make_gw(project, [])
     stopped = threading.Event()

@@ -395,3 +395,32 @@ def test_without_a_model_the_apps_come_first(phone, crew):  # noqa: F811
     phone.locator(".hello h2", has_text=names[0]).wait_for()
     with pytest.raises(GatewayError, match="vaultone setup"):
         crew.gw.send(crew.gw.create(None, "agent"), "hello")
+
+
+def test_going_back_puts_the_open_picker_away(phone, crew, repo):  # noqa: F811
+    open_with(phone, crew, repo)
+    phone.evaluate("pickFolder()")
+    phone.locator("#viewer-title", has_text="Where should it work?").wait_for()
+    phone.go_back()
+    phone.locator("#home-list").wait_for()
+    assert phone.locator("#viewer").is_hidden()           # it lay over the list, and a project picked there was for no chat
+
+
+def test_a_restart_of_the_terminal_that_fails_says_so(phone, crew):  # noqa: F811
+    shell = {"start": 0, "fresh": True, "text": "", "next": 0, "running": False}
+    phone.route("**/api/terminal**", lambda r: r.abort() if r.request.url.endswith("/stop") else r.fulfill(json=shell))
+    phone.goto(crew.origin + "/terminal")
+    phone.locator(".xterm-rows", has_text="has ended").wait_for()
+    phone.locator("[data-key=restart]").click()
+    phone.locator(".xterm-rows", has_text="Failed to fetch").wait_for()
+    phone.wrong[:] = [w for w in phone.wrong if "ERR_FAILED" not in w]        # the browser's own line about the lost request
+
+
+def test_copy_covers_the_long_line_under_it(phone, crew):  # noqa: F811
+    phone.goto(crew.origin)
+    phone.locator("#home-list .person").first.click()
+    phone.evaluate("add(rich('```\\n' + '| '.repeat(80) + '\\n```'))")
+    look = "e => [getComputedStyle(e).backgroundColor, getComputedStyle(e.previousSibling).backgroundColor]"
+    button, block = phone.locator(".msg .code button").evaluate(look)
+    assert button == block                                # see-through, the word Copy stood in the middle of the drawing (12-31)
+    shot(phone, "copy")

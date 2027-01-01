@@ -503,3 +503,17 @@ def test_a_step_down_into_the_workspace_reaches_nothing_above_it(tmp_path):
         assert gate.check("bash", {"command": there}) == "never", there
     inside = Gate(rules_path=str(rules), workspace=str(tmp_path), everyday=(str(own),))
     assert inside.check("bash", {"command": "cd state; cd vaultone; cat *_state.json"}) == "never"
+
+
+def test_an_agents_file_may_be_looked_at_and_never_changed(tmp_path):
+    from harness.app import Project
+    home, ws = tmp_path / "home", tmp_path / "home" / "workspace"
+    ws.mkdir(parents=True)
+    (home / "agents").mkdir()
+    (home / "agents" / "mind.md").write_text("You think.", encoding="utf-8")
+    gate, there = Project.at(str(home), str(ws), None).gate(), (home / "agents").as_posix()
+    for cmd in (f"ls {there}", f"cat {there}/mind.md", f"grep -n think {there}/mind.md | head", "cat ../agents/mind.md"):
+        assert gate.check("bash", {"command": cmd}) == "ask", cmd          # no rules file here: nothing forbids it
+    for cmd in (f"rm {there}/mind.md", f"echo x > {there}/mind.md", f"sed -i s/a/b/ {there}/mind.md", f"cat a | tee {there}/mind.md",
+                "cd ../agents; rm mind.md", f"cat {home.as_posix()}/minds/mind/files/a.md", f"cat {home.as_posix()}/gateway_token"):
+        assert gate.check("bash", {"command": cmd}) == "never", cmd

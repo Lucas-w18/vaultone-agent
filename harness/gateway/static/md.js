@@ -1,7 +1,45 @@
 // An answer's markdown as real elements: code, lists, headings, tables, links. Built with textContent, never innerHTML.
 "use strict";
-const INLINE = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)|\*\*(?=\S)(.+?)\*\*|(?<![\w*])\*(?=[^\s*])([^*\n]+?)\*(?![\w*])|\[([^\[\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`)\]]*[^\s<>"'`)\].,;:!?])/g;
+const INLINE = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)|\*\*(?=\S)(.+?)\*\*|(?<![\w*])\*(?=[^\s*])([^*\n]+?)\*(?![\w*])|\[([^\[\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>"'`)\]]*[^\s<>"'`)\].,;:!?])|!\[[^\[\]\n]*\]\(((?:[^()\/\\:\n][^()\\:\n]*\/)?(?:board\.json|[^()\/\\:\n]+\.svg))\)/g;
 const ITEM = /^(\s*)([-*+]|\d{1,3}[.)])\s+(.*)$/;
+
+// ![a pine](whiteboard/board.json): an agent shows what it drew, when it wants to or was asked. Only naming the file shows nothing
+function showDrawn(path) {
+  const agent = who.slice(1) || "_", place = el("button", "drawing");
+  place.setAttribute("aria-label", "Open " + path);
+  place.onclick = () => openFile(agent, path).catch((e) => toast(e.message));
+  api("GET", `/api/agents/${encodeURIComponent(agent)}/file?path=${encodeURIComponent(path)}`).then((f) => {
+    const picture = !f.truncated && drawing(path, f.text), stick = nearBottom();
+    place.append(picture || path + " has no picture in it");
+    if (stick) logEl.scrollTop = logEl.scrollHeight;
+  }).catch(() => { place.textContent = path + " is not there"; });
+  return place;
+}
+function drawing(path, text) {                  // as an <img> nothing inside an SVG can run or load
+  if (!/\.svg$/i.test(path)) return board(text);
+  const img = el("img", "board");
+  img.alt = path; img.src = "data:image/svg+xml," + encodeURIComponent(text);
+  return img;
+}
+
+function board(text) {                          // a whiteboard an agent keeps as strokes, as a picture; null for any other file
+  let strokes;
+  try { strokes = JSON.parse(text); } catch { return null; }
+  if (!Array.isArray(strokes)) return null;
+  const good = strokes.filter((s) => Array.isArray(s?.points) && s.points.length && s.points.every((p) => Number.isFinite(p?.x) && Number.isFinite(p?.y)));
+  if (!good.length) return null;
+  const draw = (tag, set) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in set) e.setAttribute(k, set[k]); return e; };
+  const svg = draw("svg", { class: "board", role: "img", "aria-label": "The whiteboard" });
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const s of good) {
+    for (const p of s.points) { x0 = Math.min(x0, p.x); y0 = Math.min(y0, p.y); x1 = Math.max(x1, p.x); y1 = Math.max(y1, p.y); }
+    const at = s.points.map((p) => p.x + "," + p.y);
+    svg.append(draw("polyline", { points: (at.length > 1 ? at : [at[0], at[0]]).join(" "), fill: "none", stroke: CSS.supports("color", s.color) ? s.color : "#111", "stroke-width": s.size > 0 ? s.size : 4, "stroke-linecap": "round", "stroke-linejoin": "round" }));
+  }
+  const room = 20 + Math.max(x1 - x0, y1 - y0) * 0.05;
+  svg.setAttribute("viewBox", [x0 - room, y0 - room, x1 - x0 + 2 * room, y1 - y0 + 2 * room].join(" "));
+  return svg;
+}
 
 function inline(node, text) {
   let at = 0;
@@ -9,6 +47,7 @@ function inline(node, text) {
     node.append(text.slice(at, m.index));
     at = m.index + m[0].length;
     const url = m[6] || m[7];
+    if (m[8]) { node.append(who === "" || who?.startsWith("@") ? showDrawn(m[8]) : m[0]); continue; }
     const one = m[2] !== undefined ? el("code", null, m[2].trim() ? m[2].replace(/^ (.*) $/, "$1") : m[2]) : m[3] !== undefined ? inline(el("strong"), m[3]) : m[4] !== undefined ? inline(el("em"), m[4]) : el("a", null, m[5] || url);
     if (url) { one.href = url; one.target = "_blank"; one.rel = "noopener noreferrer"; }
     node.append(one);

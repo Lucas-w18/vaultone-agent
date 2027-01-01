@@ -186,5 +186,5 @@ class _PosixShell:
 
     def kill(self) -> None:
         import signal
-        with contextlib.suppress(ProcessLookupError):
+        with contextlib.suppress(ProcessLookupError, PermissionError):      # PermissionError: what a Mac says of a shell that is just ending
             os.killpg(self._p.pid, signal.SIGKILL)
