@@ -975,3 +975,22 @@ def test_a_full_disk_is_named(server, monkeypatch):
     monkeypatch.setattr(server.gw, "board", full)
     r = server.authed("GET", "/api/board")
     assert r.status == 507 and b"disk is full" in r.body
+
+
+def test_half_an_emoji_neither_ends_the_stream_nor_locks_the_chat(server):
+    from harness.models.providers import LlamaCppProvider
+    provider = object.__new__(LlamaCppProvider)
+    provider.cfg = ModelConfig(name="m", provider="llamacpp", model="x", base_url="http://x")
+    half = provider._finish("Hi \ud83d", "", [ToolCall("read_file", {"path": "\ud83d\ude00"})], {})
+    assert half.text == "Hi \ufffd" and half.tool_calls[0].arguments == {"path": "\U0001f600"}
+    sid = json.loads(server.authed("POST", "/api/sessions", {}).body)["id"]
+    live = server.gw.get(sid)
+    live.emit("delta", {"text": "\ud83d"})
+    live.emit("done", {"stop": "done"})
+    c = http.client.HTTPConnection("127.0.0.1", server.port, timeout=10)
+    c.request("GET", f"/api/sessions/{sid}/events", headers={"Cookie": server.cookie, "Host": server.host})
+    r, seen = c.getresponse(), b""
+    while b"done" not in seen:
+        seen += r.fp.readline()
+    c.close()
+    assert b"ud83d" in seen and server.authed("GET", f"/api/sessions/{sid}").status == 200

@@ -45,6 +45,16 @@ def _sent_args(a) -> dict:
     return a if isinstance(a, dict) else {"unreadable": str(a)[:300]}
 
 
+def _whole(data):
+    """Without half emojis. A reply cut in the middle of one could not be saved, and its chat never opened again."""
+    text = json.dumps(data, ensure_ascii=False)
+    try:
+        text.encode()
+        return data
+    except UnicodeEncodeError:
+        return json.loads(text.encode("utf-16", "surrogatepass").decode("utf-16", "replace"))
+
+
 class Provider:
     def __init__(self, cfg: ModelConfig, http: httpx.Client | None = None):
         self.cfg = cfg
@@ -159,8 +169,11 @@ class Provider:
             thinking = "\n\n".join(x for x in (thinking, tagged) if x)
         elif self.cfg.thinking == "none":
             thinking = ""
-        return Response(text=(text or "").strip(), tool_calls=calls, thinking=thinking or "",
-                        usage=usage, raw_content=raw, cut=cut, fragment=text or "")
+        text, thinking, raw = _whole([text or "", thinking or "", raw])
+        for c in calls:
+            c.arguments = _whole(c.arguments)
+        return Response(text=text.strip(), tool_calls=calls, thinking=thinking,
+                        usage=usage, raw_content=raw, cut=cut, fragment=text)
 
 
 def _ollama_usage(d: dict) -> dict:

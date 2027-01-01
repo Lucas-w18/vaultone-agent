@@ -352,7 +352,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _json(self, status: int, obj, extra: dict | None = None):
-        self._send(status, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8",
+        self._send(status, json.dumps(obj, ensure_ascii=False).encode(errors="replace"), "application/json; charset=utf-8",
                    {"X-App-Version": APP_VERSION, **(extra or {})})
 
     def _err(self, status: int, msg: str):
@@ -408,7 +408,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if not evs:
                     self.wfile.write(b": keepalive\n\n")
                 for e in evs:
-                    self.wfile.write(f"id: {e['id']}\ndata: {json.dumps(e, ensure_ascii=False)}\n\n".encode())
+                    self.wfile.write(f"id: {e['id']}\ndata: {json.dumps(e)}\n\n".encode())
                     after = e["id"] + 1
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
