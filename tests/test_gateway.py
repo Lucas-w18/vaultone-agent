@@ -967,3 +967,11 @@ def test_a_pending_visibility_change_belongs_to_its_chat():
       finish(); await Promise.all([first,late]);
       return [posts,room.hide];
     """) == [["/api/sessions/one/hide"], []]
+
+
+def test_a_full_disk_is_named(server, monkeypatch):
+    def full(*_):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(server.gw, "board", full)
+    r = server.authed("GET", "/api/board")
+    assert r.status == 507 and b"disk is full" in r.body

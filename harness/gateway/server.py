@@ -8,6 +8,7 @@ header and a JSON object for POST. Logout also requires CSRF but no body.
 from __future__ import annotations
 
 import contextlib
+import errno
 import gzip
 import hashlib
 import importlib
@@ -147,6 +148,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._err(503, "the graphics card is busy with something else; try again in a moment")
             elif isinstance(e, (ModelError, ConfigError)):
                 self._err(502, str(e)[:500])
+            elif getattr(e, "errno", None) == errno.ENOSPC:      # errors.log can't take it either
+                self._err(507, "The PC's disk is full, so nothing can be saved. Make room, then try again.")
             else:
                 traceback.print_exc()
                 report.keep_error(self.gw.project.home, f"{self.command} {urllib.parse.urlsplit(self.path).path}")
