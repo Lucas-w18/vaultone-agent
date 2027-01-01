@@ -2,7 +2,8 @@
 
 ## 0.5.0 (not released yet)
 
-- **Any other coding agent that speaks [ACP](docs/GATEWAY.md#other-coding-agents-acp)** can be a chat too: one entry in `agents.json`.
+- **Any other coding agent that speaks [ACP](docs/GATEWAY.md#other-coding-agents-acp)** can be a chat too. **New agent** lists the ones already on your computer, one tap adds them; for any other, one entry in `agents.json`.
+- An approval card for a file shows the edit itself, red out and green in.
 - Answers in the app are formatted: code with a copy button, lists, tables, links. Claude's words appear while it writes them.
 - **Claude Code and Codex in your chat list**, on the subscriptions you have. Pick a project, tick what they may see, watch the steps, answer questions in the chat.
   Start from a GitHub issue or pull request, or send a photo. Comment on a changed line, commit, open a pull request and send failed checks back. Let a chat do the same job every day at a time you pick. Give one task to both and keep the better one. The folder's own AGENTS.md or CLAUDE.md counts for all of them. See what is left of your limits. On Windows the limit on what they see is held by the system (Codex's own sandbox), not by asking them nicely.

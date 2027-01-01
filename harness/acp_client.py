@@ -17,6 +17,8 @@ from delegation import Gate
 from . import cloud, helper, helper_hook, wall
 from . import jsonrpc as rpc
 from .helper_apps import APPS, PNG
+from .helper_questions import edit_of
+from .state import _atomic_write
 
 
 def register(home, apps, models):
@@ -72,6 +74,9 @@ def action(tool):
     elif name in helper_hook.FILES and "path" not in args:
         args["path"] = args.get("file_path") or args.get("filePath") or next(
             (p["path"] for p in tool.get("locations") or []), "")
+    change = next((c for c in tool.get("content") or [] if c.get("type") == "diff"), None)
+    if change and name in ("edit_file", "write_file") and not {"old_string", "new_string", "content"} & set(args):
+        args.update(old_string=change.get("oldText") or "", new_string=change["newText"])
     return cloud.call(name, args, tool["toolCallId"])
 
 
@@ -266,7 +271,7 @@ class Turn(cloud.Turn):
             target = args.get("command") or args.get("url") or args
             if name in helper_hook.FILES:
                 target = ", ".join(dict.fromkeys(a["path"] for _, a in calls))
-            if self.ask(dict(tool=name, target=target, reason=question.reason)) != "y":
+            if self.ask(dict(tool=name, target=target, reason=question.reason, edit=edit_of(args))) != "y":
                 return "ask-denied"
             return "ask-approved"
         return "do"
@@ -289,7 +294,7 @@ class Turn(cloud.Turn):
             return dict(outcome=dict(outcome="cancelled"))
         if method in ("fs/read_text_file", "fs/write_text_file"):
             name = "read_file" if method == "fs/read_text_file" else "write_file"
-            args = dict(path=data["path"])
+            args = dict(path=data["path"], **({"content": data["content"]} if name == "write_file" else {}))
             if self.decide(name, args) == "ask-denied" or self.stopped.is_set():
                 raise ValueError("Permission denied.")
             path = wall.check(self.policy, name, args)
@@ -301,3 +306,61 @@ class Turn(cloud.Turn):
             with path.open(encoding="utf-8", newline="") as stream:
                 return dict(content="".join(islice(stream, start, None if limit is None else start + limit)))
         return None
+
+
+# The public registry's agents (github.com/agentclientprotocol/registry, 2026-12-31) that install a program of their own:
+# ID | name | program | how it speaks ACP | where its login is, beside the folders named after it
+KNOWN = """
+amp|Amp|amp-acp||~/.config/amp ~/.local/share/amp
+auggie|Auggie|auggie|--acp|~/.augment
+autohand|Autohand Code|autohand|--acp|
+bob|Bob|bob|acp|
+cline|Cline|cline|--acp|
+codebuddy|CodeBuddy|codebuddy|--acp|
+copilot|GitHub Copilot|copilot|--acp|
+cursor|Cursor|cursor-agent|acp|~/.cursor
+devin|Devin|devin|acp|
+dimcode|DimCode|dimcode|acp|
+dirac|Dirac|dirac|--acp|
+droid|Factory Droid|droid|exec --output-format acp-daemon|~/.factory
+gemini|Gemini|gemini|--acp|
+goose|goose|goose|acp|~/AppData/Roaming/Block/goose
+grok|Grok Build|grok|agent stdio|
+junie|Junie|junie|--acp=true|
+kilo|Kilo|kilo|acp|
+kimi|Kimi|kimi|acp|
+muse-code|Muse Code|muse|acp|
+nova|Nova|nova|acp|
+opencode|OpenCode|opencode|acp|
+pi|Pi|pi-acp||
+qoder|Qoder|qodercli|--acp|
+qwen|Qwen Code|qwen|--acp|
+stakpak|Stakpak|stakpak|acp|
+vibe|Mistral Vibe|vibe-acp||~/.vibe
+vtcode|VT Code|vtcode|acp|
+"""
+LOGINS = ("~/.{}", "~/.config/{}", "~/.local/share/{}", "~/.local/state/{}", "~/AppData/Roaming/{}", "~/Library/Application Support/{}")
+
+
+def found(apps, models):
+    """Known agents installed on this computer and not among the chats yet: {ID: entry for agents.json}."""
+    entries = {}
+    for row in KNOWN.split("\n")[1:-1]:
+        key, name, program, args, login = row.split("|")
+        if key in apps or key in models or not shutil.which(program):
+            continue
+        needs = [*login.split(), *(place.format(n) for place in LOGINS for n in dict.fromkeys((key, program)))]
+        entries[key] = dict(name=name, command=[program, *args.split()], needs=[p for p in dict.fromkeys(needs) if Path(p).expanduser().is_dir()])
+    return entries
+
+
+def change(home, apps, models, key, remove=False):
+    entry = None if remove else found(apps, models).get(key)
+    if not entry and not remove:
+        raise ValueError("That agent is not installed here, or already in your chats.")
+    path = home / "agents.json"
+    entries = json.loads(path.read_bytes()) if path.exists() else {}         # a broken file is the owner's to mend, not to overwrite
+    if not isinstance(entries, dict):
+        raise ValueError("agents.json: expected an object keyed by agent ID")
+    entries.pop(key, None)
+    _atomic_write(str(path), json.dumps({**entries, **({key: entry} if entry else {})}, indent=2, ensure_ascii=False))

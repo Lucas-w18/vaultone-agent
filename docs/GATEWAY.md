@@ -105,7 +105,8 @@ command sandbox, it warns once and asks for each command in every mode.
 
 ### Other coding agents (ACP)
 
-Sign in with the agent first. Add a trusted [ACP v1](https://agentclientprotocol.com/protocol/v1/overview)
+Sign in with the agent first. **New agent** in the app lists those already installed on this computer, such as Gemini,
+Copilot, Cursor, OpenCode or Goose: one tap adds the chat. For any other, add a trusted [ACP v1](https://agentclientprotocol.com/protocol/v1/overview)
 stdio command to `<home>/agents.json`, then restart the gateway.
 
 ```json

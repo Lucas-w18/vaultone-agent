@@ -301,3 +301,33 @@ def test_bad_config(project):
     config.write_text(json.dumps(dict(good=good, claude=good, bad=dict(good, needs="~"))))
     gw = Gateway(project)
     assert list(gw.apps) == ["good"] and len(gw.contacts()["warnings"]) == 2
+
+
+def test_an_agents_own_diff_reaches_the_card():
+    from harness import acp_client
+    call = acp_client.action(dict(toolCallId="1", kind="edit", title="Edit", locations=[dict(path="a")],
+                                  content=[dict(type="diff", path="a", oldText=None, newText="new")]))
+    assert call["arguments"] == dict(path="a", old_string="", new_string="new")
+
+
+def test_an_installed_agent_joins_and_leaves_the_chats(monkeypatch, tmp_path, project):  # noqa: F811
+    from harness import acp_client
+    from harness.gateway import Gateway, GatewayError, cloud_chat
+    monkeypatch.setattr(acp_client.shutil, "which", lambda name: name if name in ("gemini", "goose") else None)
+    monkeypatch.setattr(acp_client.Path, "expanduser", lambda self: tmp_path / str(self).replace("~", "me").replace("\\", "/"))
+    (tmp_path / "me/.gemini").mkdir(parents=True)
+    gw = Gateway(project)
+    assert cloud_chat.apps(gw) == {"found": [dict(id="gemini", name="Gemini"), dict(id="goose", name="goose")]}
+    assert [a["id"] for a in cloud_chat.apps(gw, {"id": "gemini"})["found"]] == ["goose"]
+    path = Path(project.home) / "agents.json"
+    assert json.loads(path.read_bytes()) == {"gemini": dict(name="Gemini", command=["gemini", "--acp"], needs=["~/.gemini"])}
+    assert gw.apps["gemini"]["name"] == "Gemini" and "gemini" in Gateway(project).apps and not gw.acp_warnings
+    for bad in ({"id": "gemini"}, {"id": "cline"}, {"id": None}, {"id": "claude", "remove": True}, {"id": "goose", "remove": True}):
+        with pytest.raises(GatewayError):
+            cloud_chat.apps(gw, bad)
+    cloud_chat.apps(gw, {"id": "gemini", "remove": True})
+    assert "gemini" not in gw.apps and json.loads(path.read_bytes()) == {}
+    path.write_text("{broken")
+    with pytest.raises(GatewayError):
+        cloud_chat.apps(gw, {"id": "goose"})
+    assert path.read_text() == "{broken"

@@ -334,3 +334,51 @@ def test_from_github_and_every_day(phone, crew, repo, monkeypatch):  # noqa: F81
     phone.locator("#agent-page button", has_text="Stop doing that").click()
     phone.locator("#agent-page button", has_text="Start").wait_for()
     assert cloud_chat.repeats(crew.gw) == {}
+
+
+def test_the_card_shows_the_edit(phone, crew, repo):  # noqa: F811
+    import threading
+    open_with(phone, crew, repo)
+    phone.locator("#text").fill("hello")
+    phone.locator("#send").click()
+    phone.locator(".msg.assistant").last.wait_for()
+    phone.locator("#room .stop").wait_for(state="hidden")
+    live = next(x for x in crew.gw._live.values() if x.cloud)
+    live.cloud.turn = type("T", (), {"stopped": threading.Event(), "stop": lambda self: None})()
+
+    def ask(edit):
+        t = threading.Thread(target=lambda: live.cloud.ask(dict(tool="Edit", target="calc.py", reason="Ask", edit=edit)), daemon=True)
+        t.start()
+        return t
+    first = ask(dict(old_string="def add(a, b):\n    return a - b\n", new_string="def add(a, b):\n    return a + b\n"))
+    card = phone.locator(".ask:not(.done)")
+    card.wait_for()
+    assert card.locator(".minus").all_inner_texts() == ["-     return a - b"] and card.locator(".plus").all_inner_texts() == ["+     return a + b"]
+    assert card.locator("details").count() == 0
+    shot(phone, "cloud-c-card")
+    card.locator(".approve").click()
+    first.join(5)
+    card.wait_for(state="hidden")
+    second = ask(dict(patch="*** Begin Patch\n*** Update File: a\n@@\n-old\n+new\n"))
+    card.locator(".plus").wait_for()
+    assert card.locator(".minus").all_inner_texts() == ["-old"]
+    card.locator(".deny").click()
+    second.join(5)
+    assert not first.is_alive() and not second.is_alive()
+
+
+def test_add_an_agent_that_is_installed(phone, crew, monkeypatch):  # noqa: F811
+    from harness import acp_client
+    monkeypatch.setattr(acp_client, "found", lambda apps, models: {} if "gemini" in apps else {"gemini": dict(name="Gemini", command=["gemini", "--acp"], needs=[])})
+    phone.on("dialog", lambda d: d.accept())
+    phone.goto(crew.origin)
+    phone.locator("#home-list .person").first.wait_for()
+    phone.locator("#agent-new").click()
+    phone.locator(".installed .row-btn", has_text="Gemini").wait_for()
+    shot(phone, "cloud-d-add")
+    phone.locator(".installed .row-btn", has_text="Gemini").click()
+    phone.locator("#home-list .person", has_text="Gemini").click()
+    phone.locator("#talk-who").click()
+    phone.locator("#agent-page button", has_text="Take out of my chats").click()
+    phone.locator("#home-list .person", has_text="Gemini").wait_for(state="detached")
+    assert "gemini" not in crew.gw.apps

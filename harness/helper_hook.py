@@ -10,7 +10,7 @@ if __name__ == "__main__":
 from delegation import hook
 from harness import wall
 from harness.helper_apps import APPS, paths
-from harness.helper_questions import request
+from harness.helper_questions import edit_of, request
 
 FILES = {"edit_file", "write_file", "read_file"}
 TOOLS = FILES | {"bash", "powershell", "grep", "glob", "web_search", "web_fetch", "todowrite", "todoread",
@@ -106,9 +106,10 @@ def _hook(folder, rules, app, port, cloud=False):
                 raise ValueError("this chat is set to Chat: talk only, no tools. The owner can set it to Agent behind your name")
             questions, updated = _cloud(folder, policy, app, calls, given, questions)
             explicit = True
+        edit = edit_of(given, str(given.get("command") or given.get("input") or "") if tool == "apply_patch" else "") if calls[0][0] in FILES else {}
         for target, why, rule in questions:
             asked = True
-            if reason := request(folder, port, tool, target, why, rule):
+            if reason := request(folder, port, tool, target, why, rule, edit):
                 break
     except Exception as exc:
         reason = f"refused ({exc})"

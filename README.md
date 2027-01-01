@@ -96,7 +96,7 @@ VaultOne reads the common file formats and protocols, so what you made in one to
 | Claude Code subagents and hooks | the same files work |
 | Models in LM Studio or Ollama | found by `bring` and by setup |
 | Claude Code or Codex, signed in with your subscription | two more [chats in the app](docs/GATEWAY.md#claude-and-codex-chats): pick a project, tick what they may see, start from a GitHub issue, send photos, comment on changes, commit, open a pull request, or let them work every day at a time |
-| Another coding agent that speaks [ACP](docs/GATEWAY.md#other-coding-agents-acp) | one entry in `agents.json` makes it a chat |
+| Another coding agent that speaks [ACP](docs/GATEWAY.md#other-coding-agents-acp) | **New agent** lists the ones you already have (Gemini, Copilot, Cursor, OpenCode, Goose and more): one tap makes it a chat. Any other: one entry in `agents.json` |
 | Your own server (vLLM, LM Studio, llama.cpp) or a key | `vaultone setup` |
 | Another program that should use VaultOne | `vaultone run --json "task"`, or `vaultone mcp` as an MCP server |
 

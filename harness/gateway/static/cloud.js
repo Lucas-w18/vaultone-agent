@@ -74,6 +74,7 @@ async function pickFolder(path) {
 }
 function line(name, note, go) {
   const b = btn("", "row-btn", go);
+  b.type = "button";                            // in the New agent form a tap also sent the form
   b.append(el("b", null, name), ...(note ? [el("span", "muted small", note)] : []));
   return b;
 }
@@ -244,6 +245,28 @@ function limitsLine(p) {
 }
 
 // behind the name: the same page as everybody, with these three in place of a schedule
+// coding agents this computer already has: one tap makes each a chat, nothing is installed
+async function installedAgents(fresh) {
+  const form = $("agent-form");
+  form.querySelector(".installed")?.remove();
+  if (!fresh) return;
+  const { found } = await api("GET", "/api/apps");
+  if (!found.length || form.querySelector(".installed")) return;
+  const box = el("div", "field installed folders");
+  box.append(el("span", null, "Already on this computer"));
+  for (const a of found) box.append(line(a.name, "Add ›", async () => {
+    try { await api("POST", "/api/apps", { id: a.id }); await refreshHome(); $("sheet").hidden = true; toast(`${a.name} is in your chats.`); } catch (e) { toast(e.message); }
+  }));
+  box.append(el("p", "muted small", "These use your own account with them. What they read goes to the company behind them."));
+  form.prepend(box);
+}
+function leaveChats(p) {
+  return btn("Take out of my chats", "wide", async () => {
+    if (!confirm(`Take ${p.name} out of your chats? The app itself stays on the computer.`)) return;
+    try { await api("POST", "/api/apps", { id: who, remove: true }); closeProfile(); leaveTalk(); await refreshHome(); } catch (e) { toast(e.message); }
+  });
+}
+
 function cloudProfile() {
   const on = isCloud(who);
   $("model").closest(".field").hidden = on;
@@ -272,6 +295,7 @@ function cloudProfile() {
   }
   pane.hidden = false;
   pane.replaceChildren(...(left ? [el("p", "muted small", left)] : []), brain, where, copy, seen, ...(sid ? [daily, btn("Changes", "wide", () => showChanges().catch((e) => toast(e.message)))] : []),
+    ...(["claude", "codex"].includes(who) ? [] : [leaveChats(p)]),
     el("p", "muted small", "It works on your own subscription, in the app you already have on this computer."));
   return true;
 }

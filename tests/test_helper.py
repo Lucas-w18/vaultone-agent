@@ -594,3 +594,11 @@ def test_claudes_other_events_do_not_stop_a_job(tmp_path):
     assert list(app.steps({"type": "tool_progress", "tool_use_id": "a"})) == []
     with pytest.raises(helper_apps.Unchecked):
         list(app.steps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a"}]}}))
+
+
+def test_the_question_carries_the_edit_and_says_what_it_cut():
+    from harness import helper_questions
+    assert helper_questions.edit_of(dict(file_path="a", old_string="x", new_string="y", replace_all=True)) == dict(old_string="x", new_string="y")
+    assert helper_questions.edit_of(dict(command="p"), "p") == dict(patch="p")
+    cut = helper_questions.edit_of(dict(content="z" * (helper_questions.EDIT + 7)))["content"]
+    assert cut.endswith("[7 more characters are not shown]")

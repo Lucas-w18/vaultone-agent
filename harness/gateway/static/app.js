@@ -155,12 +155,30 @@ function showMedia(text) {
 // what it wants, as a sentence, and the one thing that matters about it; everything it sent along is one tap away
 const WANTS = { bash: ["run a command", "command"], write_file: ["write a file", "path"], edit_file: ["change a file", "path"], read_file: ["read a file", "path"],
                 web_fetch: ["open a web page", "url"], browse: ["open a web page", "url"], web_search: ["search the web", "query"], send: ["send a message", "text"] };
+const EDITS = ["old_string", "new_string", "content", "patch"];
+function editView(args) {                       // the change itself: what goes in red, what comes in green
+  let rows;
+  if (args.patch) rows = args.patch.split("\n").map((r) => [r[0] === "+" ? "plus" : r[0] === "-" ? "minus" : r.startsWith("@@") || r.startsWith("***") ? "at" : "", r]);
+  else {
+    const was = args.old_string ? args.old_string.split("\n") : [], now = (args.content ?? args.new_string ?? "").split("\n");
+    let top = 0, end = 0;
+    while (top < was.length && top < now.length && was[top] === now[top]) top++;
+    while (end < was.length - top && end < now.length - top && was.at(-1 - end) === now.at(-1 - end)) end++;
+    const same = (r) => ["", "  " + r], stop = was.length - end;
+    rows = [...was.slice(Math.max(0, top - 3), top).map(same), ...was.slice(top, stop).map((r) => ["minus", "- " + r]),
+      ...now.slice(top, now.length - end).map((r) => ["plus", "+ " + r]), ...was.slice(stop, stop + 3).map(same)];
+  }
+  const box = el("div", "diff");
+  box.append(...rows.map(([c, r]) => el("span", c, r || " ")));
+  return box;
+}
 function askCard(a) {
   if (asks.has(a.id)) return;
   const card = el("div", "ask"), args = a.arguments || {}, [wish, key] = WANTS[a.tool] || [`use ${a.tool}`, ""];
-  const main = key && args[key] !== undefined, more = Object.keys(args).length - (main ? 1 : 0);
+  const main = key && args[key] !== undefined, edits = EDITS.some((k) => typeof args[k] === "string"), more = Object.keys(args).filter((k) => !edits || !EDITS.includes(k)).length - (main ? 1 : 0);
   card.appendChild(el("h3", null, `${person(who || "").name} wants to ${wish}`));
   if (main) card.appendChild(el("pre", null, String(args[key])));
+  if (edits) card.appendChild(editView(args));
   if (more) {
     const all = el("details");
     all.open = !main;
@@ -1834,6 +1852,7 @@ async function openForm(a) {
   fillForm(a || { auto: true, can_act: true });
   showSheet("form");
   $("agent-form").scrollTop = 0;
+  installedAgents(!a).catch((e) => toast(e.message));
 }
 
 async function autoFill() {

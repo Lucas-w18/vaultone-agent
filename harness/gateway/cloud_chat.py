@@ -26,6 +26,21 @@ def installed():
     return {name: exe for name in APPS if (exe := program(name))}
 
 
+def apps(gw, form=None):
+    """Other coding agents this computer has. With {"id"} one joins the chats, with "remove" it leaves them; nothing is installed or deleted."""
+    if form:
+        key = form.get("id")
+        if not isinstance(key, str) or key in APPS or form.get("remove") and not gw.apps.get(key):
+            raise core.GatewayError("no such agent", 404)
+        with gw._lock, errors():
+            home = Path(gw.project.home)
+            acp_client.change(home, gw.apps, gw.registry.models, key, bool(form.get("remove")))
+            fresh = {name: app for name, app in gw.apps.items() if name in APPS}
+            gw.acp_warnings = acp_client.register(home, fresh, gw.registry.models)
+            gw.apps = fresh                      # a new one: others may be going through the old one right now
+    return {"found": [dict(id=key, name=entry["name"]) for key, entry in acp_client.found(gw.apps, gw.registry.models).items()]}
+
+
 def label(apps, name):
     return LABELS[name] if name in APPS else apps.get(name, {}).get("name", name)
 
@@ -300,7 +315,7 @@ class Chat:
     def ask(self, question):
         tool, target = question["tool"], question["target"]
         field = {"bash": "command", "powershell": "command", "webfetch": "url", "websearch": "query"}.get(tool.lower(), "path")
-        action = cloud.call(tool, {field: target})
+        action = cloud.call(tool, {field: target, **question.get("edit", {})})
         self.tell("needs your OK", f"{question['target']}\n{question['reason']}")
         answer = self.gw._ask(self.live, ToolCall(**action), question["reason"])
         return "y" if answer else "n " + answer.words

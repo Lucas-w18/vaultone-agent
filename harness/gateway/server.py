@@ -464,6 +464,8 @@ ROUTES: dict[tuple[str, str], _Endpoint] = {
     ("GET", "/api/sessions/<id>/events"): lambda r, sid: r._sse(r.gw.get(sid), r.query),
     ("GET", "/api/sessions/<id>/media/<dir>/<file...>"): _Handler._session_media,
     ("POST", "/api/sessions"): _Handler._create,
+    ("GET", "/api/apps"): lambda r: cloud_chat.apps(r.gw),
+    ("POST", "/api/apps"): lambda r: cloud_chat.apps(r.gw, r.data or {"id": None}),
     ("GET", "/api/projects"): lambda r: cloud_chat.projects(r.gw),
     ("GET", "/api/tasks"): lambda r: cloud_chat.tasks(r.gw, urllib.parse.parse_qs(r.query).get("path", [""])[0]),
     ("GET", "/api/folders"): lambda r: cloud_chat.folders(r.gw, urllib.parse.parse_qs(r.query).get("path", [""])[0]),

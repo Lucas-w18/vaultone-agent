@@ -110,8 +110,17 @@ def listening(ask_owner):
             worker.join(timeout=0.3)
 
 
-def request(folder, port, tool, target, reason, rule):
-    question = dict(tool=tool, target=target, reason=reason, rule=rule, deadline=time.monotonic() + WAIT)
+EDIT = 20_000
+
+
+def edit_of(given, patch=""):
+    """The change itself, for the card the owner answers. What is cut says so: a yes must not cover text nobody could see."""
+    edit = {"patch": patch} if patch else {k: given[k] for k in ("old_string", "new_string", "content") if isinstance(given.get(k), str)}
+    return {k: v if len(v) <= EDIT else v[:EDIT] + f"\n[{len(v) - EDIT} more characters are not shown]" for k, v in edit.items()}
+
+
+def request(folder, port, tool, target, reason, rule, edit=None):
+    question = dict(edit=edit or {}, tool=tool, target=target, reason=reason, rule=rule, deadline=time.monotonic() + WAIT)
     data = json.dumps(question)
     # Files in the job are writable by the helper. Only trust a reply on the connection to the
     # parent's already bound port, passed in the hook command, never an answer or address on disk.
