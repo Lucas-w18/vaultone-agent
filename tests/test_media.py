@@ -1,7 +1,10 @@
 """Pictures on their way to a model."""
 import os
 
+import httpx
 import pytest
+
+from harness import media
 
 
 def test_an_area_of_a_picture_is_shown_enlarged():
@@ -82,3 +85,24 @@ def test_the_models_of_this_home_are_the_ones_asked(temp_home):
     (other / "models.yaml").write_text("models:\n  editor:\n    provider: llamacpp\n    model: chosen\n", encoding="utf-8")
     os.environ["VAULTONE_HOME"] = str(other)
     assert media.local_model("editor")["model"] == "chosen"
+
+
+def test_the_model_of_the_server_setup_made_leaves_the_card_too(tmp_path, monkeypatch):
+    """Only port 8080 was asked: the chat model of a new install stayed beside every render."""
+    monkeypatch.setenv("VAULTONE_HOME", str(tmp_path))
+    monkeypatch.setattr(media.os.path, "expanduser", lambda p: str(tmp_path / "nobody"))
+    (tmp_path / "models.yaml").write_text("models:\n  main: {provider: llamacpp, model: m, base_url: 'http://127.0.0.1:8090/v1'}\n"
+                                          "  far: {provider: llamacpp, model: m, base_url: 'http://10.0.0.5:8080/v1'}\n  paid: {provider: openai, model: m}\n")
+    assert media.llama_servers() == ["http://127.0.0.1:8090"]
+    asked, on = [], [True]
+
+    def answer(r):
+        asked.append((r.url.port, r.url.path))
+        if r.url.path == "/models/unload":
+            on[0] = False
+        return httpx.Response(200, json={"data": [{"id": "m", "status": {"value": "loaded" if on[0] else "unloaded"}}], "models": []})
+    media.unload_llms(httpx.Client(transport=httpx.MockTransport(answer)))
+    assert (8090, "/models/unload") in asked and not on[0]
+    for broken in ("", "models: 3", "models: {a: 3}", "a: ["):
+        (tmp_path / "models.yaml").write_text(broken)
+        assert media.llama_servers() == []

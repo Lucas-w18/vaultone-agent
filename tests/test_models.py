@@ -335,6 +335,24 @@ def test_vision_helper_follows_the_backend_in_models_yaml(tmp_path, monkeypatch)
     assert media.local_model("unknown-alias")["provider"] == "ollama"
 
 
+def test_a_new_install_looks_at_pictures_with_the_model_it_has(tmp_path, monkeypatch):
+    """Setup writes one model, named main: the studio, the checks and `vaultone clip` asked Ollama for a model nobody had."""
+    from harness import engine, media, qa
+    monkeypatch.setenv("VAULTONE_HOME", str(tmp_path))
+    def has(text):
+        (tmp_path / "models.yaml").write_text("default: main\nmodels:\n  main: " + text)
+    started, seen = [], []
+    monkeypatch.setattr(engine, "ensure", started.append)
+    has("{provider: llamacpp, base_url: 'http://127.0.0.1:8090/v1', model: gemma}")
+    http = scripted([{"choices": [{"message": {"content": "a cat"}}]}], seen)
+    assert media.see(qa.VLM, "what is it", [], http=http) == "a cat"
+    assert seen[0][1]["model"] == "gemma" and started == ["http://127.0.0.1:8090/v1"]
+    has("{provider: ollama, model: 'qwen:4b'}")
+    assert media.local_model(qa.VLM)["model"] == "qwen:4b" and media.local_model("qwen4:35b")["model"] == "qwen4:35b"
+    has("{provider: openai, base_url: 'https://openrouter.ai/api/v1', model: paid}")          # pictures of yours don't go to a service unasked
+    assert media.local_model(qa.VLM)["provider"] == "ollama"
+
+
 def test_vision_helper_lets_a_reasoning_model_think(tmp_path, monkeypatch):
     """Muse told not to think reasons inside its answer until the tokens run out, and QA passes what it can't read."""
     from harness import media
@@ -516,3 +534,48 @@ def test_an_answer_in_one_piece_is_whole_and_a_torn_one_is_not(provider, whole, 
     r, said = ask(httpx.Response(200, json=whole))
     assert (r.text, r.error, "".join(said)) == ("hello", None, "hello")
     assert "cut off" in ask(httpx.Response(200, text=torn))[0].error
+
+
+ODD = {"openai": [[1], None, {"choices": None}, {"choices": [{"message": None}]}, {"choices": [{"message": {"content": 5}}]},
+                  {"choices": [{"message": {"tool_calls": [{"id": "1"}]}}]}, {"choices": [{"message": {"tool_calls": {"a": 1}}}]}],
+       "ollama": [[1], None, {"message": "hi", "done": True}, {"message": {"tool_calls": [None]}, "done": True}],
+       "anthropic": [[1], {"content": "hi"}, {"content": [{"type": "tool_use", "name": "x"}]}, {"content": [{"type": "text", "text": None}]}]}
+
+
+@pytest.mark.parametrize("provider, body", [(p, b) for p, bodies in ODD.items() for b in bodies])
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_reply_in_a_strange_shape_is_an_error_in_words(monkeypatch, provider, body, stream):
+    monkeypatch.setenv("ODD_KEY", "k")
+    cfg = ModelConfig.from_dict("m", {"provider": provider, "model": "m", "base_url": "http://odd.test/v1", "api_key_env": "ODD_KEY"})
+    client = ModelClient(cfg, http=httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, text=json.dumps(body)))))
+    assert client.complete([{"role": "user", "content": "x"}], [], (lambda _: None) if stream else None).error.startswith("m: ")
+
+
+def test_text_in_parts_and_a_tool_that_takes_anything():
+    cfg = ModelConfig.from_dict("m", {"provider": "openai", "model": "m", "base_url": "http://odd.test/v1"})
+    message = {"content": [{"type": "text", "text": "a"}, {"type": "text", "text": "b"}], "tool_calls": [{"id": "1", "function": {"name": "t", "arguments": '{"x": 1}'}}]}
+    client = ModelClient(cfg, http=httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"choices": [{"message": message}]}))))
+    r = client.complete([{"role": "user", "content": "x"}], [{"name": "t", "parameters": {"type": "object", "properties": {"x": True}}}])
+    assert not r.error and (r.text, r.tool_calls[0].arguments) == ("ab", {"x": 1})
+
+
+def test_an_empty_reply_is_not_sent_back_to_anthropic():
+    from harness.models.providers import AnthropicProvider
+    cfg = ModelConfig.from_dict("m", {"provider": "anthropic", "model": "m", "base_url": "http://odd.test"})
+    _, sent = AnthropicProvider(cfg)._msgs([{"role": "user", "content": "a"}, {"role": "assistant", "content": ""}, {"role": "user", "content": "go on"}])
+    assert sent == [{"role": "user", "content": [{"type": "text", "text": "a"}, {"type": "text", "text": "go on"}]}]
+
+
+@pytest.mark.parametrize("status", [None, 404])
+def test_without_a_model_that_sees_the_answer_is_one_sentence(tmp_path, monkeypatch, status):
+    from harness import media
+    from harness.gateway.studio import plainly
+    monkeypatch.setenv("VAULTONE_HOME", str(tmp_path))
+
+    def answer(request):
+        if not status:
+            raise httpx.ConnectError("[WinError 10061]")
+        return httpx.Response(status, json={"error": "model not found"})
+    with pytest.raises(httpx.HTTPError) as e:
+        media.see(media.EYES, "what is it", [], http=httpx.Client(transport=httpx.MockTransport(answer)))
+    assert plainly(e.value).startswith("This needs a model on this PC that can look at pictures") and "vaultone setup" in plainly(e.value)

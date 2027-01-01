@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 
 from . import paths as P
 from . import shelltext
-from .rules import SEVERITY, Rule, parse
+from .rules import SEVERITY, Rule, parse, read_text
 
 PACKAGE_DIR = os.path.dirname(os.path.realpath(__file__))
 # Instruction/identity files a harness loads into future prompts. CLAUDE.md,
@@ -199,8 +199,7 @@ class Gate:
 
     def rules(self) -> list[Rule]:
         try:                       # by content: two quick changes can share one timestamp, and a new Never must hold at once
-            with open(self.rules_path, encoding="utf-8-sig") as f:
-                text = f.read()
+            text = read_text(self.rules_path)
         except FileNotFoundError:
             return []          # no DELEGATION.md: no rules, everything Ask (built-ins still apply)
         if self._cache[0] != text:

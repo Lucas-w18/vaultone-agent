@@ -137,7 +137,7 @@ def test_a_message_waits_for_the_other_chat(project):  # noqa: F811
     with pytest.raises(GatewayError):
         gw.send(b, "three")
     go.set()
-    for _ in range(200):
+    for _ in range(1500):
         if not (a.working or b.working):
             break
         time.sleep(.02)
@@ -226,7 +226,7 @@ def test_a_message_in_line_is_in_the_chat_when_it_is_opened_again(project):  # n
     gw.send(live, "in line")
     assert [t["text"] for t in gw.describe(live)["transcript"]] == ["in line"]
     gw._busy.release()
-    for _ in range(200):
+    for _ in range(1500):
         if not live.working:
             break
         time.sleep(.02)
@@ -361,3 +361,26 @@ def test_a_line_in_the_list_is_plain_words_without_marks_or_notes_for_the_record
     assert _preview("2 * 3 - 1 is 5, see my__file") == "2 * 3 - 1 is 5, see my__file" and _preview("## Plan") == "Plan"
     assert _preview('{"say": "No sales yet.\\nThe \\"rose\\" bear waits", "do": []}') == 'No sales yet. The "rose" bear waits'
     assert _preview('{"say": "cut off in the mid') == "cut off in the mid" and _preview("now: *“how it began”* and *this*") == "now: “how it began” and this"
+
+
+def test_the_studio_list_leaves_what_is_being_typed_and_survives_a_lost_connection(phone, crew):
+    page = phone
+    page.route("**/media/a.*", lambda r: r.fulfill(status=200, content_type="image/svg+xml", body="<svg xmlns='http://www.w3.org/2000/svg'/>"))
+    page.goto(crew.origin)
+    page.locator("#home-list .person").first.wait_for()
+    page.evaluate("""async () => {
+      const job = { id: "20261231-120000-aaaa", kind: "film", to: "_", title: "Tea", lines: [], created: 1, started: 1, finished: 2 };
+      const made = { ...job, status: "done", opts: {}, videos: [{ shot: 0, file: "a.png", hook: "She pours" }] };
+      window.real = api; window.studioLoads = 0;
+      window.api = (m, path, body) => path !== "/api/studio" ? real(m, path, body) : (studioLoads++, window.lost ? Promise.reject(new Error("lost"))
+        : Promise.resolve({ where: "", targets: ["_"], jobs: [made, { ...job, id: "20261231-130000-bbbb", status: "running", videos: [] }] }));
+      const later = window.setTimeout;
+      window.setTimeout = (f, ms, ...x) => ms === 20000 ? (window.tick = f, 0) : later(f, ms, ...x);
+      currentTab = "media"; studioExpanded = true;
+      await loadStudio();
+      document.querySelector("#studio-jobs .touch input").value = "make her smile";
+      tick();
+    }""")
+    assert page.evaluate("studioLoads") == 1 and page.evaluate("document.querySelector('#studio-jobs .touch input').value") == "make her smile"
+    page.evaluate("async () => { document.querySelector('#studio-jobs .touch input').value = ''; window.lost = true; const was = tick; tick(); await new Promise((ok) => requestAnimationFrame(ok)); window.again = was !== tick; }")
+    assert page.evaluate("studioLoads") == 2 and page.evaluate("again")

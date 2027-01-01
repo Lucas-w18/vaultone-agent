@@ -1348,15 +1348,6 @@ async function studioQueue(b, path, msg) {
     await loadStudio();
   } finally { b.disabled = false; }
 }
-async function studioMake(b) {
-  b.disabled = true;
-  try {
-    await api("POST", "/api/studio/make", studioForm());
-    $("studio").open = false;
-    toast("Queued. It shows below while it's being made.");
-    await loadStudio();
-  } finally { b.disabled = false; }
-}
 function copyText(text) {
   if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text).then(() => toast("Copied"));
   const t = el("textarea"); t.value = text; document.body.appendChild(t); t.select();
@@ -1544,7 +1535,15 @@ async function loadStudio() {
   }
   clearTimeout(studioTimer);
   if ((s.rendering || []).length || s.jobs.some((j) => j.status === "running" || j.status === "queued"))
-    studioTimer = setTimeout(() => { if (currentTab === "media") loadStudio().catch(() => {}); }, 20000);
+    studioLater(list);
+}
+function studioLater(list) {             // not over what you are typing, and again after a moment without a connection
+  clearTimeout(studioTimer);
+  studioTimer = setTimeout(() => {
+    if (currentTab !== "media") return;
+    if ([...list.querySelectorAll("input")].some((i) => i.value)) studioLater(list);
+    else loadStudio().catch(() => studioLater(list));
+  }, 20000);
 }
 function initStudio() {
   $("s-cut-pick").onchange = (e) => {
@@ -1604,7 +1603,7 @@ function initStudio() {
   $("s-train").onclick = (e) => { e.preventDefault(); studioQueue(e.target, "/api/studio/train",
     "Queued. Training takes about 30-60 minutes; two test photos show below when it's done.").catch((err) => toast(err.message)); };
   $("s-draft").onclick = (e) => { e.preventDefault(); studioDraft(e.target).catch((err) => toast(err.message)); };
-  $("s-make").onclick = (e) => { e.preventDefault(); studioMake(e.target).catch((err) => toast(err.message)); };
+  $("s-make").onclick = (e) => { e.preventDefault(); studioQueue(e.target, "/api/studio/make", "Queued. It shows below while it's being made.").catch((err) => toast(err.message)); };
 }
 
 // ── System tab ───────────────────────────────────────────────────────────

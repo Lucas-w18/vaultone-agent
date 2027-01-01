@@ -8,6 +8,12 @@
 - Schedules: a time that happens twice or not at all when the clocks change is met once, two jobs of one name each get their turn, and `vaultone wake --once` leaves the work to a schedule that already runs.
 - **The app no longer gets stuck when the connection does.** Send works even when the first request of the page got lost, a chat comes back by itself after the app restarts, and a button that failed can be tapped again.
   Two taps on one switch no longer end in an error, and closing the app does not wait for a voice. What goes wrong is kept in `errors.log`, and `vaultone report` names it without quoting your chats.
+- **The studio works on a new install.** Games, animations and the clip editor use the model you have. Without one that sees, or without Godot for a game, it says so in one sentence and at once.
+  An installation of ComfyUI that stopped halfway goes on when you start it again.
+- **One odd answer of a model ends nothing.** The story writer, the film, the phone editor and the clip editor ask again or go on without it. They used to stop, some of them after an hour of work.
+- A message to Claude Code or Codex starts at once in a large project: checking what they may see took 4 seconds in a folder with 112,000 files, now 0.6.
+- A brand-new project can be committed from the app, an ended helper job can be removed, and a browser or connector that died is started again.
+- The studio list no longer wipes what you are typing when it refreshes. Text files in older encodings are read everywhere, and a file that can't be read is never written over.
 - Two tasks started together in one folder both get an undo point, and a task that waits for the graphics card says so. `vaultone scout` without internet says that, not "nothing new".
 - A taken port, a broken settings file or a missing model is said in a sentence, not in a page of code.
 - **Any other coding agent that speaks [ACP](docs/GATEWAY.md#other-coding-agents-acp)** can be a chat too. **New agent** lists the ones already on your computer, one tap adds them; for any other, one entry in `agents.json`.

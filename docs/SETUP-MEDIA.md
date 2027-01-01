@@ -113,9 +113,10 @@ Different folders? Add `"ffmpeg"`, `"qwen_tts_dir"` or `"kokoro_dir"` to
 ## 5. A vision model for the quality checks
 
 The ad pipeline has a local vision model look at every still and clip and
-redo the bad ones. It uses `qwen4:35b-a3b-q4_K_M` in Ollama by default (the
-same model as the agent). Set `VAULTONE_QA_MODEL` to use another model that
-can see images. Without one, every take passes unchecked.
+redo the bad ones. It uses the local model you chose in `vaultone setup`. To
+use another one that can see images, set `VAULTONE_QA_MODEL` to its name in
+`~/.vaultone/models.yaml` or in Ollama.
+Without one, every take passes unchecked.
 
 ## 6. Lip-sync check (optional, recommended for talking shots)
 

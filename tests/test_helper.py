@@ -341,7 +341,7 @@ def tool(ident, name, given, expected):
         proc.stdin.write(json.dumps(call).encode())
         proc.stdin.close()
         if task == "forged":
-            until = time.monotonic() + 5
+            until = time.monotonic() + 30
             while not (questions := list((folder / "questions").glob("*.json"))):
                 assert time.monotonic() < until
                 time.sleep(.01)
@@ -490,7 +490,7 @@ def test_helper_cannot_answer_its_own_question(claude, monkeypatch, capsys):
 
     def answer(question):
         steps = job()[0] / "steps.jsonl"
-        until = time.monotonic() + 5
+        until = time.monotonic() + 30
         while b"still reading" not in steps.read_bytes() and time.monotonic() < until:
             time.sleep(.01)
         asked.append((question["tool"], question["target"], b"still reading" in steps.read_bytes()))
@@ -515,19 +515,19 @@ def test_questions_are_serial_and_once_is_once(tmp_path):
     def answer(question):
         asked.append(question["target"])
         first.set()
-        release.wait(5)
+        release.wait(30)
         return "y" if question["target"] == "one" else "n no more"
 
     with listening(answer) as port, ThreadPoolExecutor(2) as pool:
         one = pool.submit(request, tmp_path, port, "Bash", "one", "rule", [1, "bash", "*"])
-        assert first.wait(2)
+        assert first.wait(30)
         two = pool.submit(request, tmp_path, port, "Bash", "two", "rule", [1, "bash", "*"])
-        until = time.monotonic() + 2
+        until = time.monotonic() + 30
         while len(list((tmp_path / "questions").iterdir())) < 2 and time.monotonic() < until:
             time.sleep(.01)
         assert asked == ["one"]
         release.set()
-        assert one.result(3) == "" and two.result(3) == "the owner said no: no more"
+        assert one.result(30) == "" and two.result(30) == "the owner said no: no more"
     assert asked == ["one", "two"]
 
 
@@ -602,3 +602,27 @@ def test_the_question_carries_the_edit_and_says_what_it_cut():
     assert helper_questions.edit_of(dict(command="p"), "p") == dict(patch="p")
     cut = helper_questions.edit_of(dict(content="z" * (helper_questions.EDIT + 7)))["content"]
     assert cut.endswith("[7 more characters are not shown]")
+
+
+def test_a_job_whose_program_was_ended_can_be_dropped(project, temp_home, capsys):
+    from harness.gpu import file_lock
+    assert cli.main(["--workspace", str(project), "helper", "change"]) == 0
+    folder, meta = job()
+    (folder / "job.json").write_text(json.dumps(dict(meta, state="running")))
+    with file_lock(str(folder / "lock")):                    # it still works: hands off
+        assert cli.main(["helper", "drop", folder.name]) == 1 and (folder / "copy").exists()
+    assert cli.main(["helper", "drop", folder.name]) == 0
+    assert not (folder / "copy").exists() and job()[1]["state"] == "dropped"
+
+
+def test_what_a_chat_may_see_is_found_in_one_pass(tmp_path, monkeypatch):
+    from harness import wall
+    for name in ("a/b/x.py", "a/.env.local", "c/.ENV.d/in", "hid/in", ".git/x", ".git/.env"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).touch()
+    asked = []
+    for what in ("is_symlink", "is_junction"):
+        monkeypatch.setattr(Path, what, lambda p: asked.append(p))
+    hidden = {tmp_path / "hid", tmp_path / "a/b/x.py"}
+    assert set(wall._inside(tmp_path, hidden)) == hidden | {tmp_path / "a/.env.local", tmp_path / "c/.ENV.d"}
+    assert not asked

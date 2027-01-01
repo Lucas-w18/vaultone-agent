@@ -186,7 +186,7 @@ def test_the_system_page_names_the_model_llama_cpp_has_loaded(tmp_path, monkeypa
         return httpx.Response(200, json={"data": [{"id": "muse", "status": {"value": "loaded"}},
                                                   {"id": "qwen", "status": {"value": "unloaded"}}]})
     monkeypatch.setattr(httpx.Client, "get", get)
-    s = dashboard.system(str(tmp_path), llama="http://h:8080")
+    s = dashboard.system(str(tmp_path), llama=["http://h:8080"])
     assert s["engine"] and s["loaded_models"] == [{"name": "muse"}] and not s["comfyui"]
 
 

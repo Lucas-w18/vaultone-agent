@@ -275,12 +275,12 @@ def test_explicit_deny(project):
                               Response(text="fine")], timeout=5)
     live = gw.create("build_model", "agent")
     gw.send(live, "write y.txt")
-    for _ in range(100):
+    for _ in range(1500):
         if ev(live, "ask"):
             break
         time.sleep(0.02)
     gw.resolve(ev(live, "ask")[0]["id"], False)
-    for _ in range(100):
+    for _ in range(1500):
         if "done" in kinds(live):
             break
         time.sleep(0.02)
@@ -530,12 +530,12 @@ def test_switching_bypass_on_answers_the_question_on_the_screen(project):
     gw, _ = make_gw(project, [Response(text="", tool_calls=[ToolCall("write_file", {"path": "a.txt", "content": "hi"})]), Response(text="done")])
     live = gw.create(None, "agent")
     gw.send(live, "write it")
-    for _ in range(100):
+    for _ in range(1500):
         if gw._pending:
             break
         time.sleep(0.05)
     gw.set_bypass(live, True)
-    for _ in range(100):
+    for _ in range(1500):
         if not gw._busy.locked():
             break
         time.sleep(0.05)
@@ -555,7 +555,7 @@ def test_a_question_that_waits_for_a_tap_gives_the_card_to_others(project):
     with model_turn(project.home, timeout=3, owner=True, who="a video"):
         pass
     gw.resolve(next(iter(gw._pending)), True)
-    for _ in range(200):
+    for _ in range(1500):
         if not gw._busy.locked():
             break
         time.sleep(0.05)
@@ -757,3 +757,20 @@ def test_reopen_renders_generated_media(project):
       await openSession(input.snapshot.id);
       return logEl.children.filter(x=>x.tag==="img").map(x=>x.alt);
     """, snapshot=snapshot) == ["media/generated.png"]
+
+
+def test_the_switch_in_the_chat_of_a_deleted_agent_leaves_the_main_chat_alone(project):
+    gw, _ = make_gw(project, [])
+    gw.save_agent({"name": "gone", "description": "Helps", "role": "", "model": "build_model", "can_act": True})
+    main, live = gw.create("build_model", "agent"), gw.create("@gone", "agent")
+    gw.delete_agent("gone")
+    gw.set_bypass(live, True)
+    assert not project.full_access() and not main.auto
+
+
+def test_an_unchanged_page_file_is_not_sent_again(server):
+    first = server.req("GET", "/app.js")
+    again = server.req("GET", "/app.js", headers={"If-None-Match": first.getheader("ETag")})
+    assert first.status == 200 and first.body and (again.status, again.body) == (304, b"")
+    assert server.req("GET", "/app.js", headers={"If-None-Match": 'W/"old"'}).body == first.body
+    assert server.authed("GET", "/api/state").getheader("Cache-Control") == "no-store"

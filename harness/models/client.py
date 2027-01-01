@@ -10,6 +10,7 @@ Adds, on top of the wire adapters:
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import time
@@ -84,6 +85,14 @@ class ModelClient:
         if not chat_waits():
             self.provider.unload()
 
+    @contextlib.contextmanager
+    def _readable(self):
+        """A reply in a shape no server should send ended the run with a bare KeyError."""
+        try:
+            yield
+        except (AttributeError, IndexError, KeyError, TypeError) as e:
+            raise ModelError(f"{self.cfg.name}: the server's reply can't be read ({type(e).__name__}: {e})") from e
+
     def _once(self, messages, tools, on_delta=None) -> Response:
         if tools and not self.cfg.native_tools:
             r = self.provider.complete(_prompted_messages(messages, tools), None)
@@ -99,7 +108,8 @@ class ModelClient:
         through on_delta(text). Never returns tool calls."""
         t0 = time.monotonic()
         try:
-            r = self.provider.stream(list(messages), on_delta)
+            with self._readable():
+                r = self.provider.stream(list(messages), on_delta)
         except ModelError as e:
             return Response(error=str(e))
         r.tool_calls = []
@@ -118,7 +128,8 @@ class ModelClient:
             t0 = time.monotonic()
             try:
                 heard = on_delta or ((lambda _: None) if interruptible() else None)
-                r = breakable(lambda m=msgs, h=heard: self._once(m, tools, h), self.provider.hang_up)      # the owner's message doesn't wait for a long thought of an agent
+                with self._readable():
+                    r = breakable(lambda m=msgs, h=heard: self._once(m, tools, h), self.provider.hang_up)      # the owner's message doesn't wait for a long thought of an agent
             except StepAside:
                 give_way(self._make_room)
                 self.activate()

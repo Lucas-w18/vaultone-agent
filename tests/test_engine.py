@@ -1,6 +1,7 @@
 """The model program sets itself up, and what other tools have is plugged in."""
 import hashlib
 import json
+import os
 import tarfile
 from pathlib import Path
 
@@ -206,3 +207,36 @@ def test_engine_does_not_use_an_invalid_port(tmp_path, monkeypatch):
     engine._save(str(tmp_path), port="bad")
     monkeypatch.setattr(engine, "_free", lambda _: True)
     assert engine.address(str(tmp_path)) == "http://127.0.0.1:8090/v1"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows unpacks a finished build")
+def test_comfyui_goes_on_after_its_packages_stopped(tmp_path, monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+    src = tmp_path / "ComfyUI-1.0"
+    src.mkdir()
+    (src / "main.py").write_text("")
+    uv = tmp_path / "uv"
+    uv.write_text("")
+
+    def fetch(url, to, **_):
+        os.makedirs(os.path.dirname(to), exist_ok=True)
+        with tarfile.open(to, "w:gz") as t:
+            t.add(src, "ComfyUI-1.0")
+        return to
+    monkeypatch.setattr(media_setup.httpx, "get", lambda *a, **k: SimpleNamespace(raise_for_status=lambda: SimpleNamespace(json=lambda: {"tag_name": "v1.0"})))
+    monkeypatch.setattr(engine, "fetch", fetch)
+    monkeypatch.setattr("shutil.which", lambda _: str(uv))
+    ends = iter([0, 1, 0, 0])
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=next(ends)))
+    with pytest.raises(OSError, match="packages failed"):
+        media_setup.install_comfy(str(tmp_path / "home"), "")
+    at = media_setup.install_comfy(str(tmp_path / "home"), "")
+    assert os.path.isfile(os.path.join(at, "ComfyUI", "main.py"))
+
+
+def test_bring_reads_instructions_from_an_old_editor(tmp_path):
+    (tmp_path / "AGENTS.md").write_bytes("Café zuerst".encode("cp1252"))
+    (tmp_path / ".codex").mkdir()
+    (tmp_path / ".codex" / "AGENTS.md").write_text("mine")
+    assert [w for w, _ in bring.look(str(tmp_path), str(tmp_path)).texts] == ["Codex"]

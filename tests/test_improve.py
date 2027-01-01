@@ -141,3 +141,21 @@ def test_evolved_rules_are_judged_like_any_other_and_the_search_goes_on_next_tim
     row = go()
     assert row["kept"] and row["holdout"] == [1, 1] and "improve-holdout-candidate" in runs
     assert row["tried"] > 3 and (tmp_path / "evals" / "guidance.md").read_text().strip() == RULES
+
+
+def test_an_agents_file_that_cannot_be_read_is_not_written_over(tmp_path, monkeypatch):
+    (tmp_path / "evals").mkdir()
+    (tmp_path / "evals" / "guidance.md").write_text("- look first")
+    mine = tmp_path / "AGENTS.md"
+    mine.write_text("My own rules")
+    real = open
+
+    def busy(path, *a, **k):
+        if str(path) == str(mine):
+            raise PermissionError(13, "used by another program")
+        return real(path, *a, **k)
+    monkeypatch.setattr("builtins.open", busy)
+    with pytest.raises(PermissionError):
+        improve.apply(str(tmp_path))
+    monkeypatch.undo()
+    assert mine.read_text() == "My own rules"

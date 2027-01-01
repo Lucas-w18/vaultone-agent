@@ -97,6 +97,14 @@ def _git(project, *args):
     return helper._git(project, *args).decode().strip()
 
 
+def _head(project):
+    """The last commit; "" in a project that has none yet."""
+    try:
+        return _git(project, "rev-parse", "--verify", "HEAD")
+    except ValueError:
+        return ""
+
+
 def create(gw, model, form):
     with errors():
         home = Path(gw.project.home)
@@ -111,13 +119,12 @@ def create(gw, model, form):
             chat["acp"] = True
         wall.validate(home, chat)
         if chat["copy"]:
-            if not (project / ".git").exists():
+            if not (project / ".git").exists() or not (base := _head(project)):
                 raise ValueError("A copy needs a Git project root with a commit.")
             ident = uuid.uuid4().hex[:12]
             cwd = home / "worktrees" / ident
             if cwd.resolve() != cwd:
                 raise ValueError("Linked worktree location.")
-            base = _git(project, "rev-parse", "--verify", "HEAD")
             branch = "vaultone/" + ident
             _git(project, "worktree", "add", "-q", "-b", branch, str(cwd), base)
             index = _git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index")
@@ -132,7 +139,7 @@ def _changes(home, session, keep):
     if chat["copy"]:
         base = chat["base"]
     elif (project / ".git").exists():
-        base = _git(project, "rev-parse", "--verify", "HEAD")
+        base = _head(project) or helper._git(project, "hash-object", "-t", "tree", "--stdin", data=b"").decode().strip()     # before the first commit: all is new
     elif session.points and session.points[-1][1]:
         project = Path(Checkpoints(str(cwd), str(home)).store)
         base = session.points[-1][1]

@@ -189,3 +189,18 @@ def test_music_that_failed_does_not_count_as_made(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         c.music({})
     assert not os.path.exists(c.at("music.mp3"))
+
+
+def test_one_odd_answer_about_a_clip_does_not_end_the_edit(tmp_path, monkeypatch):
+    monkeypatch.setattr(media, "config", lambda home: {"edit_model": "mine"})
+    monkeypatch.setattr(clip_edit, "find_ffmpeg", lambda cfg: "ffmpeg")
+    c = clip_edit.Cut(str(tmp_path / "out"), str(tmp_path), "a wish", [__file__], say=lambda x: None)
+    monkeypatch.setattr(c, "measure", lambda clip: {"file": clip, "seconds": 4.0, "w": 9, "h": 16, "sound": False})
+    monkeypatch.setattr(c, "sheets", lambda one: [])
+    good = {"from": 0, "to": 2, "see": "a dog", "kind": "scene", "x": None}
+    answers = ["I see a dog.", json.dumps({"about": "a dog", "seconds": "four", "moments": [{"from": "0:02", "to": 3}, "a dog", good]})]
+    monkeypatch.setattr(media, "see", lambda *a, **k: answers.pop(0))
+    assert c.watch() == [{"about": "a dog", "file": __file__, "seconds": 4.0, "w": 9, "h": 16, "sound": False, "words": [], "moments": [good]}]
+    answers[:] = ["no", "no again"]
+    with pytest.raises(ValueError):
+        c.watch()

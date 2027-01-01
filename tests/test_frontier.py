@@ -825,3 +825,37 @@ def test_a_search_with_too_many_quotes_is_asked_again_in_plain_words(monkeypatch
         assert web.search("nowhere", client=c).startswith("(no results") and len(asked) == 3
     with httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(202, text="Unfortunately, bots"))) as c, pytest.raises(RuntimeError, match="did not answer"):
         web.search("anything", client=c)
+
+
+def test_a_page_without_the_end_of_its_head_is_read():
+    from harness.web import html_to_text
+    assert html_to_text("<!doctype html><html><head><title>Shop</title><style>x{}</style><body><p>Open at nine") == ("Shop", "Open at nine")
+
+
+def test_the_live_view_cannot_end_the_run_it_shows(tmp_path):
+    from harness.live import Recorder, path
+    rec = Recorder(str(tmp_path), "@a")
+    os.remove(path(str(tmp_path), "@a"))
+    os.mkdir(path(str(tmp_path), "@a"))                  # nothing can be written there now
+    rec("tool", {"call": {"name": "bash"}, "content": "x"})
+
+
+@pytest.mark.skipif(not __import__("harness.browser", fromlist=["x"]).available(), reason="playwright missing")
+def test_a_browser_that_died_or_did_not_start_is_opened_again(tmp_path, monkeypatch):
+    import playwright.sync_api as play
+
+    from harness.browser import Browser
+    srv, url = _site(tmp_path)
+    b, launch = Browser(check=lambda u: "127.0.0.1"), play.BrowserType.launch
+    try:
+        def missing(self, **_):
+            raise play.Error("Executable doesn't exist")
+        monkeypatch.setattr(play.BrowserType, "launch", missing)
+        assert "doesn't exist" in b.browse(url) and "doesn't exist" in b.browse(url)
+        monkeypatch.setattr(play.BrowserType, "launch", launch)
+        assert "Title: Shop" in b.browse(url)
+        b._pool.submit(lambda: b._browser.close()).result()
+        assert "closed" in b.browse(url) and "Title: Shop" in b.browse(url)
+    finally:
+        b.close()
+        srv.shutdown()

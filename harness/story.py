@@ -131,7 +131,7 @@ def scroll(d: dict, ask) -> dict:
         return {}
     falls = [a - b for a, b in zip([100.0, *stay], stay, strict=False)]
     idle = [i for i, x in enumerate(v["lines"][:-1], 1) if str(x.get("waiting_for") or "nothing").strip(" .").lower() in ("nothing", "none", "")]
-    return {"stay": stay, "drop": falls.index(max(falls)) + 1, "end": stay[-1], "idle": idle, "guessed": v.get("guessed_at") or 0, "send": " ".join(str(v.get("send") or "").split())[:200],
+    return {"stay": stay, "drop": falls.index(max(falls)) + 1, "end": stay[-1], "idle": idle, "guessed": int((re.findall(r"-?\d+", str(v.get("guessed_at"))) or [0])[0]), "send": " ".join(str(v.get("send") or "").split())[:200],
             "fix": [" ".join(str(x).split())[:240] for x in v.get("fix") or [] if str(x).strip()][:3]}
 
 
@@ -155,7 +155,7 @@ def write(ask, idea: str, medium: str = "film", seconds: int = 32, rounds: int =
         if seen:
             points += seen["fix"] + [f"At line {i} the viewer waits for nothing." for i in seen["idle"][:2]]
             points += [f"The viewer leaves at line {seen['drop']}. Something has to happen there that they did not expect."] if seen["end"] < 80 else []
-            points += [f"The ending was guessed at line {seen['guessed']}: hide it better in plain sight."] if 0 < float(seen["guessed"]) < len(best["lines"]) - 2 else []
+            points += [f"The ending was guessed at line {seen['guessed']}: hide it better in plain sight."] if 0 < seen["guessed"] < len(best["lines"]) - 2 else []
         if not points:
             break
         old = json.dumps({k: v for k, v in best.items() if k != "scroll"}, ensure_ascii=False)

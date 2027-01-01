@@ -32,7 +32,10 @@ def config(home: str) -> dict:
     if not os.path.isfile(p):
         return {}
     try:
-        return json.loads(read_text(p)) or {}
+        cfg = json.loads(read_text(p)) or {}
+        if not isinstance(cfg, dict) or not isinstance(cfg.get("telegram") or {}, dict):
+            raise ValueError('it needs {"ntfy": address} or {"telegram": {"bot_token": ..., "chat_id": ...}}')
+        return cfg
     except (OSError, ValueError) as e:
         print(f"notify.json unreadable: {e}", file=sys.stderr)
         return {}

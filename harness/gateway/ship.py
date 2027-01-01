@@ -54,6 +54,8 @@ def commit(cwd, message, files, allowed):
     paths = [":(literal)" + f for f in files]
     # Stage against a copy under Git's index lock. A failed hook must leave even partial staging intact.
     index = Path(_git(cwd, "rev-parse", "--path-format=absolute", "--git-path", "index"))
+    if not index.exists():
+        _git(cwd, "read-tree", "--empty")          # a project where nothing was ever added has no index to copy
     lock = index.with_name(index.name + ".lock")
     out = lock.open("xb")
     try:

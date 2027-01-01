@@ -866,10 +866,12 @@ class Dispatcher:
         wanted = [w for p in _braces((include or "").replace("\\", "/").removeprefix("./")) if p
                   for w in (p, p.replace("**/", ""))]
         out, searched = [], 0
-        files = [base] if os.path.isfile(base) else (
-            os.path.join(d, f) for d, ds, fs in os.walk(base)
-            for f in fs if not any(p.startswith(".") for p in os.path.relpath(d, base).split(os.sep) if p != "."))
-        for fp in files:
+
+        def walk():
+            for d, dirs, names in os.walk(base):
+                dirs[:] = [x for x in dirs if not x.startswith(".")]
+                yield from (os.path.join(d, f) for f in names)
+        for fp in [base] if os.path.isfile(base) else walk():
             if wanted and not _fits(wanted, os.path.basename(fp), [os.path.relpath(fp, base).replace("\\", "/"),
                                                                    self._rel(fp).replace("\\", "/")]):
                 continue

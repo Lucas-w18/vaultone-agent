@@ -74,6 +74,8 @@ class _Text(HTMLParser):
             self.skip += 1
         if tag == "title":
             self._in_title = True
+        if tag == "body":                       # </head> may be left out: such a page came back empty
+            self.skip = 0
         if tag in self.BLOCK:
             self.out.append("\n")
 

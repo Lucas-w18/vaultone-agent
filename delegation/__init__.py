@@ -12,4 +12,3 @@ from .rules import Rule, parse, parse_file
 
 __all__ = ["Gate", "Decision", "Rule", "check", "parse", "parse_file",
            "PROTECTED_NAMES", "DEFAULT_READONLY", "DEFAULT_EXEC"]
-__version__ = "0.1.0"

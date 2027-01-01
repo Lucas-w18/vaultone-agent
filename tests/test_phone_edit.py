@@ -444,3 +444,20 @@ def test_a_picture_whose_saving_was_cut_off_is_not_taken_for_a_finished_one(tmp_
     assert not (tmp_path / "c001.webp").exists()
     pe.whole(Image.new("RGBA", (4, 4)), str(tmp_path / "c001.webp"), 92)
     assert [p.name for p in tmp_path.iterdir() if p.suffix == ".webp"] == ["c001.webp"]
+
+
+def test_an_answer_of_another_form_is_asked_for_again_and_what_cannot_be_drawn_is_not_kept(tmp_path, monkeypatch):
+    from PIL import Image
+    monkeypatch.setattr(pe, "remembered", lambda home: [])
+    monkeypatch.setattr(pe, "lost", lambda *a: [])
+    f = pe.Edit.__new__(pe.Edit)
+    f.home, f.name, f.run, f.dir, f.say = str(tmp_path), "x", str(tmp_path), str(tmp_path), lambda text: None
+    kept = {}
+    for name, do in (("started", film), ("picture", lambda *a: Image.new("RGB", (9, 16))), ("save", lambda name, d: kept.update({name: d}))):
+        monkeypatch.setattr(f, name, do)
+    good, odd, half = calm(), {**calm(), "card": "none"}, {**calm(), "card": {"kind": "chat", "title": "x"}, "spot": "none", "score": {"points": [["a", "b", "c", "d"]]}}
+    for answers, asked in (([odd, good], 3), ([half] * 4, 5)):        # the first question is the one for the joke
+        left = ["no joke", *map(json.dumps, answers)]
+        monkeypatch.setattr(pe.media, "see", lambda *a, left=left, **k: left.pop(0))
+        p = f.plan()
+        assert len(left) == 1 + len(answers) - asked and p["card"] is None and not p.get("spot") and not p.get("score") and kept["plan.json"] == p

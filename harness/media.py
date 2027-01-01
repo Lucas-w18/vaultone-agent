@@ -367,45 +367,58 @@ def unload_llms(http: httpx.Client | None = None) -> None:
             h.post(OLLAMA + "/api/generate", json={"model": m["name"], "keep_alive": 0}, timeout=60)
     except (httpx.HTTPError, ValueError, KeyError):
         pass
-    if not _uses_llamacpp():                  # a closed port costs ~2 s on Windows
-        return
-    def loaded():
-        return [m["id"] for m in h.get(LLAMA + "/models", timeout=10).json().get("data", [])
-                if (m.get("status") or {}).get("value") not in ("unloaded", None)]
-    try:
-        for name in loaded():
-            h.post(LLAMA + "/models/unload", json={"model": name}, timeout=60)
-        for _ in range(60):                   # the reply comes before the memory is free
-            if not loaded():
-                break
-            time.sleep(0.5)
-    except (httpx.HTTPError, ValueError, KeyError, AttributeError):
-        pass
+    for url in llama_servers():
+        def loaded(url=url):
+            return [m["id"] for m in h.get(url + "/models", timeout=httpx.Timeout(10, connect=.4)).json().get("data", [])      # a closed port costs ~2 s on Windows
+                    if (m.get("status") or {}).get("value") not in ("unloaded", None)]
+        try:
+            for name in loaded():
+                h.post(url + "/models/unload", json={"model": name}, timeout=60)
+            for _ in range(60):               # the reply comes before the memory is free
+                if not loaded():
+                    break
+                time.sleep(0.5)
+        except (httpx.HTTPError, ValueError, KeyError, AttributeError):
+            pass
 
 
-def _uses_llamacpp(home: str | None = None) -> bool:
-    try:
-        text = Path(os.path.join(home or os.path.expanduser("~/.vaultone"), "models.yaml")).read_text(encoding="utf-8")
-    except OSError:
-        return False
-    return "provider: llamacpp" in text
+def llama_servers(home: str | None = None) -> list[str]:
+    """The llama.cpp servers of this PC, as models.yaml names them. Only port 8080 was asked, and the one `vaultone setup` makes has another:
+    its model stayed on the card beside every render (12-31). The usual home's count too: a second home shares its card."""
+    import yaml
+
+    from .instructions import read_text, vaultone_home
+    found = {}
+    for at in (home or vaultone_home(), os.path.expanduser("~/.vaultone")):
+        with contextlib.suppress(OSError, yaml.YAMLError, AttributeError, LookupError, TypeError):
+            for m in yaml.safe_load(read_text(os.path.join(at, "models.yaml")))["models"].values():
+                if m.get("provider") == "llamacpp" and httpx.URL(url := m.get("base_url") or LLAMA).host in ("127.0.0.1", "localhost"):
+                    found[url.rstrip("/").removesuffix("/v1")] = None
+    return list(found)
 
 
 def local_model(alias: str, home: str | None = None) -> dict:
     """Where a role alias (build_model ...) runs, from ~/.vaultone/models.yaml:
-    {"provider": "ollama" | "llamacpp" | ..., "base_url", "model", "think"}. Unknown: Ollama."""
+    {"provider": "ollama" | "llamacpp" | ..., "base_url", "model", "think"}. Unknown: Ollama.
+    EYES without an entry of its own is the model chosen at setup: a new install has no other, and the studio asked a server that wasn't there."""
     import yaml
 
-    from .instructions import vaultone_home
+    from .instructions import read_text, vaultone_home
     path = os.path.join(home or vaultone_home(), "models.yaml")
     try:
-        m = (yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}).get("models", {}).get(alias) or {}
-    except (OSError, yaml.YAMLError):
+        doc = yaml.safe_load(read_text(path)) or {}
+        models = doc.get("models") or {}
+        m = models.get(alias) or {}
+        if not m and alias == EYES and (main := models.get(doc.get("default")) or {}).get("provider") in ("ollama", "llamacpp"):
+            m = main
+    except (OSError, yaml.YAMLError, AttributeError):
         m = {}
-    return {"provider": m.get("provider", "ollama"), "base_url": m.get("base_url", OLLAMA),
+    return {"provider": m.get("provider", "ollama"), "base_url": m.get("base_url") or (LLAMA if m.get("provider") == "llamacpp" else OLLAMA),
             "model": m.get("model", alias), "think": m.get("think"), "sampling": m.get("sampling") or {}}
 
 
+EYES = "qwen4:35b-a3b-q4_K_M"     # the model that looks at pictures and clips, by its name in models.yaml
+NO_EYES = "This needs a model on this PC that can look at pictures, and {model} doesn't answer. `vaultone setup` gets one that fits."
 THINK_ROOM = 4000        # tokens a reasoning model may spend before its answer
 
 
@@ -421,6 +434,8 @@ def see(alias: str, prompt: str, images: list[bytes], side: int = 768, max_token
     m, h = local_model(alias), http or httpx.Client(timeout=900)
     pics = [image_b64(i, side) for i in images]
     if m["provider"] == "llamacpp":
+        from . import engine
+        engine.ensure(m["base_url"])
         content = [{"type": "text", "text": prompt}] + [
             {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + p}} for p in pics]
         body = {**m["sampling"], "model": m["model"], "max_tokens": max_tokens, "temperature": temperature,
@@ -450,6 +465,10 @@ def _asked(h: httpx.Client, url: str, body: dict) -> dict:
             h = httpx.Client(timeout=h.timeout)
             unload_llms()                       # the chat may have left another model in the memory
             continue
+        except httpx.ConnectError as e:
+            raise httpx.ConnectError(NO_EYES.format(model=body["model"])) from e
+        if r.status_code == 404:
+            raise httpx.HTTPStatusError(NO_EYES.format(model=body["model"]), request=r.request, response=r)
         r.raise_for_status()
         return r.json()
 

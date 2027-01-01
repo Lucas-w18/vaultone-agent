@@ -274,7 +274,12 @@ def cmd_serve(args) -> int:
 def _check_sandbox(project, con) -> None:
     """With the OS sandbox on, name the agents whose folder it can't open: their bash would fail."""
     from . import sandbox
-    cfg = sandbox.load(project.home)
+    from .models import ConfigError
+    try:
+        cfg = sandbox.load(project.home)
+    except ConfigError as e:
+        con.print(f"[yellow]{e}[/]")
+        return
     if not cfg:
         return
     agents = [a for a in project.agents()[0].values() if a.workspace and not a.isolated and a.mode == "agent"
@@ -693,7 +698,13 @@ def main(argv: list[str] | None = None) -> int:
         argv.insert(0, "--workspace")
     if argv and argv[0] in MAKERS:
         import importlib
-        return importlib.import_module("." + MAKERS[argv[0]], __package__).main(argv[1:])
+
+        import httpx
+        try:
+            return importlib.import_module("." + MAKERS[argv[0]], __package__).main(argv[1:])
+        except httpx.HTTPError as e:             # no model that sees: one sentence says what to do
+            print(e, file=sys.stderr)
+            return 1
     args = _parser().parse_args(argv)
     for stream in (sys.stdout, sys.stderr):      # cp1252 consoles/log files: never crash on a stray arrow
         with contextlib.suppress(AttributeError, ValueError):

@@ -40,6 +40,7 @@ from pathlib import Path
 import yaml
 
 from .inbox import USER_NAMES
+from .instructions import read_text
 from .loop import MODES
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
@@ -204,8 +205,7 @@ def parse(path: str, *, text: str | None = None) -> Agent:
     if name in USER_NAMES:
         raise ValueError(f"the name {name!r} is taken: it is how agents address you")
     if text is None:
-        with open(path, encoding="utf-8-sig") as f:
-            text = f.read()
+        text = read_text(path)
     meta, body = _read_front(text)
     known = {"model", "mode", "permissions", "tools", "workspace", "every", "task", "memory", "isolated",
              "name", "description", "on", True, "at"}

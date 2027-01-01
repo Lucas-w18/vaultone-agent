@@ -346,3 +346,9 @@ def test_note_index_skips_unaddressable_files(tmp_path):
     notes.write(str(tmp_path), "trip", "add", "June itinerary", None)
     (tmp_path / "memory" / "Trip Plans.md").touch()
     assert "trip: June itinerary" in notes.index(str(tmp_path))
+
+
+def test_an_answer_counts_although_the_handoff_log_cannot_be_written(project, monkeypatch):
+    s = Session.create(project.sessions_dir, "fake", "SYS", "chat")
+    monkeypatch.setattr(s, "append_handoff", lambda *a: (_ for _ in ()).throw(PermissionError("in use")))
+    assert s.run_turn(FakeClient([Response(text="posted")]), None, "post it", handoff_path=project.handoff_path).text == "posted"

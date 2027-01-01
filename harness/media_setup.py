@@ -186,11 +186,12 @@ def install_comfy(home: str, gpu: str, say=print) -> str:
     if not os.path.isfile(uv):
         raise OSError("this step needs uv: https://docs.astral.sh/uv/getting-started/installation/")
     say(f"Getting ComfyUI {release['tag_name']} and PyTorch (several GB)")
-    got = engine.fetch(f"https://github.com/Comfy-Org/ComfyUI/archive/refs/tags/{release['tag_name']}.tar.gz", os.path.join(at, "comfyui.tar.gz"), say=say)
-    engine._unpack(got, at)
-    os.remove(got)
-    os.replace(next(os.path.join(at, d) for d in os.listdir(at) if d.startswith("ComfyUI-")), os.path.join(at, "ComfyUI"))
-    for cmd in ([uv, "venv", "--python", "3.12", os.path.join(at, "venv")],
+    if not os.path.isdir(os.path.join(at, "ComfyUI")):       # there when the packages below stopped halfway: unpacked over it, every new try failed
+        got = engine.fetch(f"https://github.com/Comfy-Org/ComfyUI/archive/refs/tags/{release['tag_name']}.tar.gz", os.path.join(at, "comfyui.tar.gz"), say=say)
+        engine._unpack(got, at)
+        os.remove(got)
+        os.replace(next(os.path.join(at, d) for d in os.listdir(at) if d.startswith("ComfyUI-")), os.path.join(at, "ComfyUI"))
+    for cmd in ([uv, "venv", "--allow-existing", "--python", "3.12", os.path.join(at, "venv")],
                 [uv, "pip", "install", "--python", os.path.join(at, "venv"), "--torch-backend", "auto", "torch", "torchvision", "torchaudio", "-r", os.path.join(at, "ComfyUI", "requirements.txt")]):
         if subprocess.run(cmd).returncode:
             raise OSError("installing ComfyUI's Python packages failed (the messages above say why)")
@@ -253,5 +254,5 @@ def main(cfg: dict | None, args: list[str], say=print, home: str = "") -> int:
         state = "ok     " if not n else ("MISSING" if n == total else f"{total - n}/{total}    ")
         say(f"  {state} {s['name']:10} {s['what']}  [{s['license']}]")
     say("\nGet what suits this PC:  vaultone media setup")
-    say("Or pieces by name:  python -m harness media get <piece> ...   (e.g. images wan14 qwen_edit music)")
+    say("Or pieces by name:  vaultone media get <piece> ...   (e.g. images wan14 qwen_edit music)")
     return 0

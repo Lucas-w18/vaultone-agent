@@ -226,3 +226,20 @@ def test_an_edit_of_the_same_length_in_the_same_second_is_committed(repo):  # no
     assert text(repo, "show", "HEAD:a") == "again"
     with pytest.raises(ValueError, match="nothing to commit|no changes"):
         ship.commit(repo, "three", ["a"], ["a"])
+
+
+def test_the_first_commit_of_a_new_project(gw, tmp_path):  # noqa: F811
+    new = tmp_path / "new"
+    new.mkdir()
+    git(new, "init", "-q")
+    for key, value in (("user.name", "T"), ("user.email", "t@example.com")):
+        git(new, "config", key, value)
+    (new / "a").write_text("one\n")
+    (new / "b").write_text("two\n")
+    sid = gw.create("codex", "agent", folder=str(new)).session.id
+    assert cloud_chat.action(gw, sid, "changes")["files"] == ["A a", "A b"]
+    assert cloud_chat.action(gw, sid, "commit", {"message": "First", "files": ["a"]})["ok"]
+    assert text(new, "show", "--format=", "--name-only") == "a" and cloud_chat.action(gw, sid, "changes")["files"] == ["A b"]
+    git(new, "checkout", "-q", "--orphan", "empty")
+    with pytest.raises(GatewayError, match="with a commit"):
+        gw.create("codex", "agent", folder=str(new), copy=True)

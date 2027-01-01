@@ -19,6 +19,7 @@ from pathlib import Path
 from delegation.plug import hook_line
 
 from . import helper_hook, wall
+from .gpu import file_lock
 from .helper_apps import APPS, Unchecked, _plain, consume, program
 from .helper_questions import ask as _ask
 from .helper_questions import listening
@@ -194,13 +195,14 @@ def _linked(path):
 def _check_copy(copy):
     if _linked(copy) or not copy.is_dir():
         raise ValueError("Missing or linked copy.")
-    for root, dirs, files in copy.walk():
-        for name in dirs + files:
-            path = root / name
-            if path.is_junction() or (path.is_symlink() and not path.resolve().is_relative_to(copy)):
-                raise ValueError(f"Link outside the copy: {path}")
-        if root == copy and ".git" in dirs:
-            dirs.remove(".git")
+    todo = [copy]
+    while todo:
+        with os.scandir(todo.pop()) as entries:
+            for e in entries:
+                if e.is_junction() or (e.is_symlink() and not Path(e.path).resolve().is_relative_to(copy)):
+                    raise ValueError(f"Link outside the copy: {e.path}")
+                if e.is_dir(follow_symlinks=False) and Path(e.path) != copy / ".git":
+                    todo.append(e.path)
 
 
 def _changes(folder, job, keep=False):
@@ -293,14 +295,19 @@ def _start(root, project, task, name):
     (folder / "steps.jsonl").touch()
     copy = folder / "copy"
     job = dict(app=name, task=task, project=str(project), rules=str(rules), base=base, state="running", started=time.time(), tokens={}, final="")
+    with file_lock(str(folder / "lock")):
+        return _work(folder, job, project, copy, exe)
+
+
+def _work(folder, job, project, copy, exe):
     _save(folder, job)
     try:
         _git(project, "clone", "--no-hardlinks", "--single-branch", "--no-tags", "-q", "--", str(project), str(copy))
         _git(copy, "remote", "remove", "origin")
-        if _git(copy, "rev-parse", "HEAD").decode().strip() != base:
+        if _git(copy, "rev-parse", "HEAD").decode().strip() != job["base"]:
             raise ValueError("Project HEAD changed during clone.")
         _check_copy(copy)
-        job["state"] = _run(folder, job, APPS[name](folder), exe)
+        job["state"] = _run(folder, job, APPS[job["app"]](folder), exe)
         if job["state"] == "done":
             job["changes"] = _changes(folder, job)
     except KeyboardInterrupt:
@@ -312,6 +319,15 @@ def _start(root, project, task, name):
         job["ended"] = time.time()
         _save(folder, job)
     return int(job["state"] != "done")
+
+
+def _gone(folder):
+    """Its program was ended or the PC went off: such a job said "running" for ever and its copy could not be thrown away (12-31)."""
+    try:
+        with file_lock(str(folder / "lock"), timeout=0):
+            return True
+    except TimeoutError:
+        return False
 
 
 def _retry(function, path, exc):
@@ -333,6 +349,8 @@ def main(home, project, action, ident, app="codex"):
             if _linked(folder):
                 raise ValueError("Linked helper folder.")
             job = json.loads((folder / "job.json").read_bytes())
+            if job["state"] == "running" and _gone(folder):
+                job["state"] = "stopped"
             print(folder.name, job.get("app", "codex"), job["state"], job["project"], job["task"])
             if action == "show":
                 for line in (folder / "steps.jsonl").read_bytes().splitlines():

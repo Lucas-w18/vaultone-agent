@@ -21,7 +21,7 @@ from pathlib import Path
 
 import httpx
 
-from ..media import LLAMA
+from ..media import llama_servers
 from ..state import _atomic_write
 
 MEDIA_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
@@ -252,10 +252,10 @@ def _comfy(url: str) -> bool:
 
 
 def system(home: str, ollama: str = "http://127.0.0.1:11434", comfy: str = "http://127.0.0.1:8188",
-           llama: str = LLAMA) -> dict:
+           llama: list[str] | None = None) -> dict:
     with ThreadPoolExecutor(4) as ex:                 # ask all at once
         gpu, up = ex.submit(_gpu), ex.submit(_comfy, comfy)
-        models = [ex.submit(_llama, llama), ex.submit(_ollama, ollama)]
+        models = [*(ex.submit(_llama, url) for url in (llama_servers(home) if llama is None else llama)), ex.submit(_ollama, ollama)]
         out: dict = {"gpu": gpu.result(), "time": time.time(), "comfyui": up.result()}
         found = [m.result() for m in models]
         out["engine"], out["loaded_models"] = any(m is not None for m in found), [x for m in found for x in m or []]

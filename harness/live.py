@@ -6,6 +6,7 @@ events here as they happen (one small file per job, restarted each run), and
 make_ad writes the stage it is at into its work folder."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -31,7 +32,7 @@ class Recorder:
         self.path = path(home, job)
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         self._lock = threading.Lock()
-        with open(self.path, "w", encoding="utf-8") as f:
+        with contextlib.suppress(OSError), open(self.path, "w", encoding="utf-8") as f:
             f.write(json.dumps({"kind": "start", "ts": time.time()}) + "\n")
 
     def __call__(self, kind: str, data: dict) -> None:
@@ -49,7 +50,7 @@ class Recorder:
             return
         else:
             data = {k: _clip(v, 700) if isinstance(v, str) else v for k, v in (data or {}).items()}
-        with self._lock, open(self.path, "a", encoding="utf-8") as f:
+        with contextlib.suppress(OSError), self._lock, open(self.path, "a", encoding="utf-8") as f:      # a view: it must not end the run it shows
             f.write(json.dumps({"kind": kind, "ts": time.time(), **data}, ensure_ascii=False) + "\n")
 
     def end(self, stop: str, text: str = "") -> None:

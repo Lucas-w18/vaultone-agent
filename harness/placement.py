@@ -216,8 +216,9 @@ def sheet(home: str, name: str, run, upload) -> str:
     back = real[1] if len(real) > 1 else guess if os.path.isfile(guess) else ""                            # no back is better than a wrong one
     pictures = [front, *([got(back)] if back else [])]
     masks = [run(wf.cutout_mask(upload(x, f"product-{i}.png"))) for i, x in enumerate(pictures)]
+    page = lay_out(*(one(x) for pair in zip(pictures, masks, strict=True) for x in pair))      # before the file is opened: an empty sheet counted as made
     with open(to, "wb") as out:
-        out.write(lay_out(*(one(x) for pair in zip(pictures, masks, strict=True) for x in pair)))
+        out.write(page)
     return to
 
 

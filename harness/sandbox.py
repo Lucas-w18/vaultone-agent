@@ -25,6 +25,8 @@ import subprocess
 import time
 
 from . import shell
+from .instructions import read_text
+from .models import ConfigError
 
 GRACE = 20             # seconds the connection may take on top of the command's own limit
 
@@ -33,11 +35,11 @@ def load(home: str) -> dict | None:
     p = os.path.join(home, "sandbox.json")
     if not os.path.isfile(p):
         return None
-    with open(p, encoding="utf-8") as f:
-        cfg = json.load(f)
-    cfg.setdefault("bash", "C:/Program Files/Git/bin/bash.exe")
-    cfg.setdefault("known_hosts", os.path.join(os.path.dirname(cfg["key"]), "sandbox_known_hosts"))
-    return cfg
+    try:
+        cfg = json.loads(read_text(p))
+        return {"bash": "C:/Program Files/Git/bin/bash.exe", "known_hosts": os.path.join(os.path.dirname(cfg["key"]), "sandbox_known_hosts"), "user": cfg["user"], **cfg}
+    except (ValueError, LookupError, TypeError) as e:              # no commands then: without the sandbox they would run as the person
+        raise ConfigError(f"{p} can't be used ({type(e).__name__}: {e}). Correct it, or take it away to run commands without the sandbox.") from None
 
 
 def _ssh(cfg: dict) -> list[str]:

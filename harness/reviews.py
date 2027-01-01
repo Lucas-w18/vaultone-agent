@@ -104,20 +104,4 @@ def cloud_off(home: str) -> bool:
     return time.time() < started + 86400
 
 
-def best_score(home: str, video: str) -> float | None:
-    """Prefer human verdicts over model reviews. Local trials and A/B notes never authorize use."""
-    path = os.path.join(home, "reviews", ad_id(video) + ".jsonl")
-    if not os.path.isfile(path):
-        return None
-    latest = {}
-    with open(path, encoding="utf-8") as f:
-        for row in (json.loads(line) for line in f if line.strip()):
-            kind, score = row.get("kind"), row.get("score")
-            if kind in ("eye", "astra") and score is not None:
-                latest[kind] = score
-    score = latest.get("eye", latest.get("astra"))
-    # An invalid new verdict must not reveal an older passing score.
-    if isinstance(score, (float, int)) and not isinstance(score, bool) and 1 <= score <= 10:
-        return float(score)
-    return None
 

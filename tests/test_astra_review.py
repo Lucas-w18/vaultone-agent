@@ -6,8 +6,6 @@ import subprocess
 
 import pytest
 
-from harness import reviews
-
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 spec = importlib.util.spec_from_file_location("astra_review", os.path.join(HERE, "harness", "builtin_skills", "ad-review", "scripts", "astra_review.py"))
 ar = importlib.util.module_from_spec(spec)
@@ -41,4 +39,3 @@ def test_the_weakest_mark_is_the_score_and_the_whole_question_arrives(tmp_path, 
     assert ar.main() == rc
     cmd, ask = asked[0]
     assert cmd.count("-i") == 3 and cmd[-1] == "-" and "Grandpa hates it." in ask and "The last 2 pictures" in ask and '"product": 0' in ask
-    assert reviews.best_score(str(tmp_path), str(v)) == (4 if not rc else None)

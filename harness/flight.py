@@ -1,6 +1,6 @@
 """Pictures become one endless camera flight: into a window, an eye or a flower of the first and out into the next, without a cut.
 
-  python -m harness.flight OUT.mp4 one.jpg two.jpg three.jpg ... [--loop] [--music "slow waltz, music box"] [--seconds 4]
+  vaultone flight OUT.mp4 one.jpg two.jpg three.jpg ... [--loop] [--music "slow waltz, music box"] [--seconds 4]
 
 The local model looks at two neighbours and names the door between them; the video model gets both pictures, the first as its first frame and the second as its last, and
 flies. A take that cheats with a cut is measured and filmed again. Every step leaves a file in OUT's folder of the same name, so changing one picture films only its two flights.

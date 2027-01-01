@@ -230,7 +230,12 @@ class Gateway:
                 threading.Thread(target=self._start_again, daemon=True).start()
 
         proj = self._proj(s.model)
-        goal.work(model, live, proj.home, proj.handoff_path, event, finish, notify_home=self.project.home)
+        try:
+            goal.work(model, live, proj.home, proj.handoff_path, event, finish, notify_home=self.project.home)
+        except Exception as e:  # its last save failed: the chat said "working" until a restart
+            if live.working:
+                live.emit("error", {"error": f"{type(e).__name__}: {e}"})
+                self._finish(live, {"stop": "error", "reason": str(e), "text": ""})
 
     # ── models / sessions ────────────────────────────────────────────────────
     def models(self) -> list[dict]:
@@ -495,14 +500,14 @@ class Gateway:
         if live.cloud:
             cloud_chat.switch(live, "bypass", {"on": on}, permission="full" if on else "edits")
             return
-        if self._agent(live.session.model) is not None:
+        if live.session.model.startswith("@"):     # also one that was deleted while its chat stood open: its switch gave the main chat full access
             live.auto = on
             live.emit("bypass", {"on": on})
             return
         path = os.path.join(self.project.home, "full_access.json")
         _atomic_write(path, json.dumps({"enabled": on}))
         for chat in list(self._live.values()):
-            if not chat.cloud and self._agent(chat.session.model) is None:
+            if not chat.cloud and not chat.session.model.startswith("@"):
                 chat.dispatcher, chat.auto = self._dispatcher([chat], None), on
                 chat.emit("bypass", {"on": on})
         if on:                                     # the question on the screen is why it was switched on

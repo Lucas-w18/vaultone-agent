@@ -20,6 +20,8 @@ import sys
 import tomllib
 from dataclasses import dataclass, field
 
+from delegation.rules import read_text
+
 TEXTS = (("Claude Code", ".claude/CLAUDE.md"), ("Codex", ".codex/AGENTS.md"), ("Gemini", ".gemini/GEMINI.md"))
 
 
@@ -73,8 +75,7 @@ def _servers(user: str) -> list[tuple[str, dict]]:
 
 def _known_text(home: str) -> str:
     try:
-        with open(os.path.join(home, "AGENTS.md"), encoding="utf-8") as f:
-            return f.read()
+        return read_text(os.path.join(home, "AGENTS.md"))
     except OSError:
         return ""
 

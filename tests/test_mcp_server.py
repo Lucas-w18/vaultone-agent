@@ -115,6 +115,52 @@ def test_real_process_with_our_own_client(home, before):
 def test_two_tools_whose_names_differ_by_a_dot_are_both_reached(tmp_path):
     from types import SimpleNamespace
     hub = Hub(str(tmp_path / "none.json"))
-    hub.servers["office"] = SimpleNamespace(tools=[{"name": "report.daily"}, {"name": "report_daily"}], call=lambda tool, args: tool, start=lambda: None)
+    hub.servers["office"] = SimpleNamespace(tools=[{"name": "report.daily"}, {"name": "report_daily"}], call=lambda tool, args: tool, start=lambda: None, alive=lambda: True)
     names = [s["name"] for s in hub.specs(["office"])]
     assert names == [s["name"] for s in hub.specs(["office"])] and [hub.call(n, {}) for n in names] == ["report.daily", "report_daily"]
+
+
+SERVER = """
+import json, os, sys
+print('123'); print('["starting"]')
+for line in sys.stdin:
+    m = json.loads(line)
+    if m.get("method") == "tools/call" and m["params"]["arguments"].get("crash"):
+        os._exit(1)
+    if "id" in m:
+        print(json.dumps({"id": m["id"], "result": {"tools": [{"name": "t"}], "content": [{"type": "text", "text": "here"}]}}), flush=True)
+"""
+
+
+def test_a_connector_that_crashed_is_started_again(tmp_path):
+    (tmp_path / "mcp.json").write_text(json.dumps({"mcpServers": {"x": {"command": sys.executable, "args": ["-c", SERVER]}}}))
+    hub = Hub(str(tmp_path / "mcp.json"))
+    try:
+        name = hub.specs(["x"])[0]["name"]
+        with pytest.raises(Exception, match="exited"):
+            hub.call(name, {"crash": True})
+        hub.servers["x"].proc.wait(5)
+        assert hub.call(name, {}) == "here"
+    finally:
+        hub.stop()
+
+
+def test_a_remote_connector_whose_session_ended_begins_a_new_one():
+    import httpx
+
+    from harness.mcp import HttpServer, MCPError
+    sessions = iter(["one", "two"])
+
+    def answer(r):
+        m = json.loads(r.content)
+        if m["method"] == "initialize":
+            return httpx.Response(200, json={"id": m["id"], "result": {}}, headers={"mcp-session-id": next(sessions)})
+        if m["method"] == "tools/call" and r.headers["mcp-session-id"] == "one":
+            return httpx.Response(404)
+        return httpx.Response(200, json={"id": m.get("id"), "result": {"tools": [{"name": "t"}], "content": [{"type": "text", "text": "here"}]}})
+    hub = Hub("none")
+    hub.servers["x"] = HttpServer("x", "http://x.test", http=httpx.Client(transport=httpx.MockTransport(answer)))
+    name = hub.specs(["x"])[0]["name"]
+    with pytest.raises(MCPError, match="404"):
+        hub.call(name, {})
+    assert hub.call(name, {}) == "here"

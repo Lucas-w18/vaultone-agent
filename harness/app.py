@@ -24,7 +24,7 @@ from .inbox import DIR as INBOX_DIR
 from .inbox import Mailbox
 from .instructions import Loaded, find_repo_root, load_identity, load_instructions, read_text, vaultone_home
 from .media import config as media_config
-from .models import ModelClient, Registry
+from .models import ConfigError, ModelClient, Registry
 from .notes import DIR as NOTES_DIR
 from .notes import index as notes_index
 from .prompt import build_chat_prompt, build_system_prompt, listing
@@ -91,7 +91,10 @@ class Project:
         from .setup import load_keys, workspace_for  # noqa: PLC0415
         load_keys(home)                                # <home>/.env from `harness setup`
         ws = os.path.realpath(os.path.expanduser(workspace or workspace_for(home) or os.path.join(home, "workspace")))
-        os.makedirs(ws, exist_ok=True)
+        try:
+            os.makedirs(ws, exist_ok=True)
+        except OSError:
+            raise ConfigError(f"The work folder {ws} can't be opened. Connect its drive, or name another folder: workspace.txt in {home}, or `workspace:` in the agent's file.") from None
         if not models_path:
             personal = os.path.join(home, "models.yaml")
             models_path = personal if os.path.isfile(personal) else os.path.join(DEFAULTS_DIR, "models.yaml")

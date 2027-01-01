@@ -14,11 +14,11 @@ from __future__ import annotations
 import json
 import os
 import re
-from pathlib import Path
 
 import yaml
 
 from ..agents import ISOLATED_TOOLS, NAME_RE, Agent, after_cycle, parse, triggers
+from ..instructions import read_text
 from ..state import _atomic_write
 
 FILE_TOOLS = ("read_file", "view_image", "write_file", "edit_file", "list_dir", "glob", "grep", "load_skill", "memory_read",
@@ -73,7 +73,7 @@ def view(a: Agent) -> dict:
 def _front(path: str) -> dict:
     """The front matter of an agent file as written ({} if unreadable)."""
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        text = read_text(path)
         return yaml.safe_load(text.split("---", 2)[1]) or {} if text.startswith("---") else {}
     except (OSError, IndexError, yaml.YAMLError):
         return {}

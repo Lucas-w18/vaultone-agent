@@ -17,28 +17,14 @@ from __future__ import annotations
 
 import os
 import re
-import time
 from dataclasses import dataclass, field
+
+from delegation.rules import read_text as read_text
 
 FALLBACKS = ("CLAUDE.md", "GEMINI.md", ".cursorrules", os.path.join(".github", "copilot-instructions.md"))
 MAX_IMPORT_HOPS = 4
 MAX_FILE_CHARS = 60_000
 _IMPORT_RE = re.compile(r"(?<![\w`/])@((?:~[/\\]|\.{1,2}[/\\]|/)?[\w.\-][\w./\\\-]*)")
-
-
-def read_text(path: str) -> str:
-    """A file somebody may have made by hand. Windows PowerShell's `echo KEY=1 > .env` writes UTF-16, and every command died of it (12-30).
-    Windows also refuses a file in the instant it is replaced, and a reader that took that for "empty" saved the empty one: it is asked again."""
-    for wait in (0.01, 0.05, 0.2, None):
-        try:
-            with open(path, "rb") as f:
-                raw = f.read()
-            break
-        except PermissionError:
-            if wait is None or os.path.isdir(path):
-                raise
-            time.sleep(wait)
-    return raw.decode("utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig", "replace").replace("\r\n", "\n")
 
 
 def vaultone_home() -> str:

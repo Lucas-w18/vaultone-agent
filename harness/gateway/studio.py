@@ -15,6 +15,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -197,7 +198,7 @@ def plainly(e: Exception) -> str:
         return "The AI model on this PC stopped answering. Try again."
     if isinstance(e, FileNotFoundError) and e.filename:
         return f"A file this needs is not there: {os.path.basename(str(e.filename))}"
-    return str(e) if isinstance(e, StudioError) else f"{type(e).__name__}: {e}"
+    return str(e) if isinstance(e, (StudioError, httpx.ConnectError, httpx.HTTPStatusError)) else f"{type(e).__name__}: {e}"
 
 
 class Studio:
@@ -545,6 +546,8 @@ class Studio:
     def _make_game(self, job: dict) -> list[dict]:
         """The coding model writes it with the godot-games skill (headless, in <workspace>/games/<job id>/game);
         then this checks it, runs its bot and exports the web build, sending errors back to the model once."""
+        if not shutil.which(GODOT):                      # said first: the model wrote for an hour before anybody looked (12-31)
+            raise StudioError(f"games need Godot 4 (godotengine.org, free): put it at {GODOT}, or name it in VAULTONE_GODOT")
         d = os.path.join(self.workspace_of(job["to"]), "games", job["id"])
         game = os.path.join(d, "game")
         os.makedirs(d, exist_ok=True)
@@ -696,8 +699,6 @@ class Studio:
 
     def _make_animation(self, job: dict) -> list[dict]:
         """The coding model draws the whole video in code with the code-video skill, in <workspace>/animations/<job id>."""
-        import shutil
-
         from .. import media, paths
         o, ws = job["opts"], self.workspace_of(job["to"])
         d = os.path.join(ws, "animations", job["id"])
@@ -769,11 +770,16 @@ class Studio:
             raise StudioError(f"the crew's plan was not usable ({e}); try again") from None
         return {"brief": b, "sheet": crew.sheet(b)}
 
+    def _coder(self) -> str | None:
+        """The coding model, or the usual one where there is no such name: on a new install every game and animation failed at it (12-31)."""
+        from ..models import Registry
+        return GAME_MODEL if GAME_MODEL in Registry.load(os.path.join(self.home, "models.yaml")).models else None
+
     def _agent(self, workspace: str, task: str) -> str:
         import subprocess
         import sys
         r = subprocess.run([sys.executable, "-m", "harness", "--home", self.home, "--workspace", workspace, "run",
-                            "--model", GAME_MODEL, "--yes", "--step-cap", "150", "--json", task],
+                            *(["--model", model] if (model := self._coder()) else []), "--yes", "--step-cap", "150", "--json", task],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=6 * 3600,
                            env={**os.environ, "VAULTONE_GPU_SOON": "1"})          # asked for in the app: before the agents on a schedule
         try:
@@ -832,7 +838,7 @@ class Studio:
         from ..gpu import model_turn
         from ..models import Registry
         reg = Registry.load(os.path.join(self.home, "models.yaml"))
-        client = reg.client("stack-code" if "stack-code" in reg.models else None)
+        client = reg.client(self._coder())
         client.cfg = dataclasses.replace(client.cfg, max_tokens=max(PLAN_TOKENS, client.cfg.max_tokens))
         with model_turn(self.home, timeout=1800, who="Studio", doing="The film crew is planning", owner=True):
             client.activate()

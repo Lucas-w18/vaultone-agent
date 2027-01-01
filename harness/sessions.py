@@ -364,15 +364,17 @@ class Session:
             if c["decision"] == "ask-denied" and c["reason"].startswith(WANTS):
                 self._write({"type": "wish", "tool": c["tool"], "words": c["reason"][len(WANTS):], "ts": now()})
         if handoff_path:
-            self.append_handoff(handoff_path, user_text, res, calls)
+            with contextlib.suppress(OSError):   # a log: failing here, a finished answer became an error and a scheduled agent did it all again
+                self.append_handoff(handoff_path, user_text, res, calls)
         return res
 
     def close(self, state_path: str, last: RunResult | None = None) -> None:
         """Session end: rewrite the state.md snapshot (model, session, last stop)."""
         from .state import write_snapshot
-        write_snapshot(state_path, model=self.model, session=self.id,
-                       stop=last.stop_reason if last else "no turns",
-                       reason=(last.reason if last else "") or "")
+        with contextlib.suppress(OSError):       # a summary for people: failing here, a scheduled agent did its work again
+            write_snapshot(state_path, model=self.model, session=self.id,
+                           stop=last.stop_reason if last else "no turns",
+                           reason=(last.reason if last else "") or "")
         self._write({"type": "close", "ts": now()})
 
     def append_handoff(self, path: str, task: str, res: RunResult, calls: list[dict]) -> None:

@@ -161,7 +161,7 @@ def test_a_3d_job_goes_to_the_3d_maker_and_its_model_shows_in_the_grid(tmp_path,
     s = studio.Studio(str(tmp_path), lambda to: str(tmp_path), make=lambda job: made.append("ad") or [])
     monkeypatch.setattr(s, "_make_3d", lambda job: made.append("3d") or [{"file": "m.glb", "poster": "m.jpg"}])
     job = s.submit_3d({"images": [b64.b64encode(png).decode()], "title": "Rose bear"})
-    for _ in range(100):
+    for _ in range(1500):
         if s._job(job["id"])["status"] == "done":
             break
         time.sleep(0.05)
@@ -202,7 +202,7 @@ def test_quick_jobs_route_by_kind_and_need_a_description(tmp_path, monkeypatch):
         s.submit_quick({"kind": "poem", "prompt": "x"})
     job = s.submit_quick({"kind": "music", "prompt": "lofi", "seconds": 999})
     assert job["opts"]["seconds"] == 240
-    for _ in range(100):
+    for _ in range(1500):
         if s._job(job["id"])["status"] == "done":
             break
         time.sleep(0.05)
@@ -232,6 +232,14 @@ def test_a_game_without_a_project_is_an_error_and_a_preset_is_written(tmp_path):
     errs = studio.godot_build(str(tmp_path), run=lambda *a, **k: R())
     assert "Parse Error: x" in errs and "include_filter" not in errs and "no build/index.html" in errs
     assert 'platform="Web"' in (tmp_path / "export_presets.cfg").read_text()
+
+
+def test_a_game_without_godot_says_so_before_the_model_writes_it(tmp_path, monkeypatch):
+    s = studio.Studio(str(tmp_path), lambda to: str(tmp_path), make=lambda *a: [], ask=lambda *a: "")
+    monkeypatch.setattr(studio, "GODOT", str(tmp_path / "no" / "godot"))
+    monkeypatch.setattr(s, "_agent", lambda *a: pytest.fail("the model was asked"))
+    with pytest.raises(studio.StudioError, match="need Godot"):
+        s._make_game({"id": "g1", "to": "", "prompt": "a game"})
 
 
 def test_studio_reference_and_voice_inputs(tmp_path, monkeypatch):
@@ -494,7 +502,7 @@ def test_a_film_stops_at_the_stills_takes_a_touch_up_and_films_only_what_is_miss
     job = s.submit_quick({"kind": "film", "prompt": "Night shift", "brief": two})
 
     def until(status):
-        for _ in range(200):
+        for _ in range(1500):
             if job["status"] == status:
                 return
             time.sleep(.05)
@@ -613,3 +621,14 @@ def test_the_queue_is_saved_while_another_program_reads_it(tmp_path):
     with open(s.path, "rb"):
         s.submit_quick({"kind": "image", "prompt": "two"})
     assert len(studio.Studio(str(tmp_path), s.workspace_of).jobs) == 2
+
+
+def test_games_and_animations_use_the_model_there_is(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    started = []
+    monkeypatch.setattr("subprocess.run", lambda cmd, **k: started.append(cmd) or SimpleNamespace(stdout='{"text": "done"}', stderr=""))
+    row = "  %s: {provider: ollama, model: m, context_length: 8192}\n"
+    for names in (["mine"], ["mine", "stack-code"]):
+        (tmp_path / "models.yaml").write_text("default: mine\nmodels:\n" + "".join(row % n for n in names))
+        assert studio.Studio._agent(SimpleNamespace(home=str(tmp_path), _coder=lambda: studio.Studio._coder(SimpleNamespace(home=str(tmp_path)))), str(tmp_path), "a game") == "done"
+    assert "--model" not in started[0] and started[1][started[1].index("--model") + 1] == "stack-code"

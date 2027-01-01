@@ -28,7 +28,7 @@ HINT = ("[timed out after {t}s and stopped. If it needs longer, set timeout (sec
 
 
 def folder() -> str:
-    d = os.path.join(tempfile.gettempdir(), "vaultone-output")
+    d = os.path.join(tempfile.gettempdir(), "vaultone-output" + ("" if os.name == "nt" else f"-{os.getuid()}"))      # on a shared computer the folder was the first user's
     os.makedirs(d, exist_ok=True)
     with contextlib.suppress(OSError):
         for e in os.scandir(d):

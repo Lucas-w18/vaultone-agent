@@ -419,8 +419,8 @@ of the pipeline stays the same.
 | LTX-2.3 Union Control, works with LTX-2.5 (films: camera, places and sizes come from the 3D plan) + the [ComfyUI-LTXVideo](https://github.com/Lightricks/ComfyUI-LTXVideo) nodes in `custom_nodes` | `loras/ltx-2.3-22b-ic-lora-union-control-ref0.5.safetensors` | [LTX-2 Community](https://huggingface.co/Lightricks/LTX-2.3-22b-IC-LoRA-Union-Control): free under $10M revenue a year |
 | FLUX 3 Klein (films: the same face and clothes in every still) | `diffusion_models/flux3-image-klein-bf16.safetensors`, `text_encoders/qwen3vl_4b_bf16.safetensors`, `vae/flux2-vae.safetensors` | Own licence with a revenue limit, and its pictures must not train other models: read it at [black-forest-labs](https://huggingface.co/black-forest-labs/flux-3-image-klein-comfy) before enabling. Off by default: `"flux3": true` in `<home>/media.json` or `VAULTONE_FLUX3=on` |
 | Qwen3-TTS 1.7B VoiceDesign | `C:/ai/qwen-tts/models/` (own venv: `C:/ai/qwen-tts/venv`, Python 3.11) | Apache-2.0 |
-| Ming-3.0-tts 0.5B (optional voice) | `C:/models/owned/hf/inclusionAI__Ming-3.0-tts-0.5B`, code `C:/ai/ming-tts` (own `.venv`, Python 3.11, torch 2.7.1 cu128) | MIT |
-| Whisper small.en (faster-whisper, line timing for Ming) | `C:/models/owned/hf/whisper` | MIT |
+| Ming-3.0-tts 0.5B (optional voice) | `C:/ai/models/hf/inclusionAI__Ming-3.0-tts-0.5B`, code `C:/ai/ming-tts` (own `.venv`, Python 3.11, torch 2.7.1 cu128) | MIT |
+| Whisper small.en (faster-whisper, line timing for Ming) | `C:/ai/models/hf/whisper` | MIT |
 | Parakeet TDT 0.6B v3, int8 ONNX (talking to the app) | `C:/ai/parakeet` | CC-BY-4.0, by NVIDIA |
 | Kokoro-82M (fallback voice) | `C:/ai/kokoro` | Apache-2.0 |
 | SyncNet v2 + S3FD face detector (lip-sync check) | `C:/ai/syncnet` (own CPU venv; docs/SETUP-MEDIA.md) | MIT |

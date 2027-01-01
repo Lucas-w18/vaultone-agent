@@ -215,6 +215,13 @@ def rules(e: dict, p: dict, used: list[dict], wished: str = "") -> list[str]:
         if o["big"] and {norm(w) for w in str(o["big"]).split() if len(norm(w)) > 2} & {norm(w[0]) for w in said(e, s)}:
             bad.append(f"the narrator already says {o['big']}: a big word tells something new")
         o["stamp"] = str(o.get("stamp") or "").upper().strip()
+    try:
+        for x in (p.get("score") or {}).get("points") or []:
+            if len(x) == 4:
+                int(x[0]), int(x[2]), int(x[3])
+    except (TypeError, ValueError, AttributeError):
+        p["score"] = None
+        bad.append("a score is null, or its points are [shot, word, left, right] with whole numbers")
     # a day and a clock, nothing else, and only where time really jumps; the score has the same place
     if p.get("score") or len({o["stamp"] for o in p["shots"]}) < 2 or not all(re.fullmatch(STAMP, o["stamp"]) for o in p["shots"]):
         for o in p["shots"]:
@@ -256,6 +263,7 @@ def rules(e: dict, p: dict, used: list[dict], wished: str = "") -> list[str]:
         i = int(o["shot"]) if isinstance(o, dict) and str(o.get("shot", "")).isdigit() else 0
         if not 1 < i < n or when(e, e["shots"][i - 1], o.get("at")) is None or not 0 < len(str(o.get("name") or "")) <= 16 or not 0 < len(str(o.get("fact") or "")) <= 34:
             bad.append("a spot needs a shot that is not the first or the last, a word of its line, a name of at most 14 letters and a fact of 2 to 5 words")
+            p["spot"] = None                             # the best of four plans may still have it, and it can't be drawn
         elif p["shots"][i - 1]["thing"] or p["shots"][i - 1]["big"]:
             bad.append(f"shot {i} has the spot and something else: keep the better one")
         elif p.get("card"):
@@ -264,6 +272,7 @@ def rules(e: dict, p: dict, used: list[dict], wished: str = "") -> list[str]:
     if c:
         if c.get("kind") not in KINDS or not c.get("title") or len(c.get("lines") or []) < 2 or not str(c.get("after", "")).isdigit() or not 0 < int(c["after"]) < n:
             bad.append(f"the card needs kind {', '.join(KINDS)}, a title, its lines, and the shot it comes after, not the last")
+            p["card"] = None                             # kept in plan.json, it ended the edit at every new try (12-31)
         elif c["kind"] == "chat" and not (len(c["lines"]) <= 3 and all(re.match(r"[<>] ?\S", str(x)) and len(str(x)) <= 40 for x in c["lines"])):
             bad.append("a chat has 2 or 3 short messages, each begins with < or >")
         elif c["kind"] in ("lock", "receipt") and not all(":" in str(x) for x in c["lines"]):
@@ -633,6 +642,8 @@ class Edit:
                     bad = [b for b in bad if not b.startswith("the hook")]
             except ValueError as x:
                 p, bad = None, [str(x)]
+            except (TypeError, AttributeError, KeyError):        # "card": "none"
+                p, bad = None, ["that was not the form asked for: null where there is nothing, an object or a list where the form has one"]
             gone = lost(e, p, blind) if p and not bad else []
             score = (len(bad), len(gone))
             if p and len(p.get("shots") or []) == len(e["shots"]) and (best is None or score < best[0]):

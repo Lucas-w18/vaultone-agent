@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import gzip
+import hashlib
 import importlib
 import json
 import os
@@ -35,7 +36,6 @@ MAX_BODY = 64 * 1024
 
 def _app_version() -> str:
     """Changes whenever the page's files change: an open phone app reloads itself."""
-    import hashlib
     h = hashlib.sha256()
     for n in sorted(os.listdir(STATIC_DIR)):
         if n.endswith((".js", ".css", ".html")):
@@ -57,9 +57,6 @@ TERMINAL_CSP = CSP.replace("style-src 'self'", "style-src 'self' 'unsafe-inline'
 GAME_CSP = ("sandbox allow-scripts allow-pointer-lock; default-src 'self'; "
             "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; "
             "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob:; worker-src 'self' blob:; "
-            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-# A tool the agent wrote shows the owner's records, so it gets less than a game: nothing may be loaded or sent.
-TOOL_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 STATIC = {"/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/home.js": ("home.js", "text/javascript; charset=utf-8"),
@@ -195,7 +192,13 @@ class _Handler(BaseHTTPRequestHandler):
     def _public_get(self, path: str, logged_in: bool) -> bool:
         if path in STATIC:
             name, ctype = STATIC[path]
-            self._send(200, _static(name), ctype)
+            body = _static(name)
+            tag = f'W/"{hashlib.sha256(body).hexdigest()[:16]}"'
+            keep = {"ETag": tag, "Cache-Control": "no-cache"}      # asked each time, sent only when changed: every open of the app loaded all of it
+            if self.headers.get("If-None-Match") == tag:
+                self._headers(304, ctype, None, keep)
+            else:
+                self._send(200, body, ctype, keep)
         elif path == "/":
             self._page(logged_in)
         elif path == "/terminal" and logged_in:
@@ -329,12 +332,12 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         if length is not None:
             self.send_header("Content-Length", str(length))
-        self.send_header("Cache-Control", "no-store")
+        extra = {"Cache-Control": "no-store", **(extra or {})}
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "same-origin")
         self.send_header("Content-Security-Policy", csp)
-        for k, v in (extra or {}).items():
+        for k, v in extra.items():
             self.send_header(k, v)
         self.end_headers()
 

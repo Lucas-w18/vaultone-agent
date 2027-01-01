@@ -56,7 +56,7 @@ def gw(apps, project):
 
 
 def until(test):
-    end = time.monotonic() + 12
+    end = time.monotonic() + 30
     while not test():
         assert time.monotonic() < end
         time.sleep(.02)

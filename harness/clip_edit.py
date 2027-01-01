@@ -1,6 +1,6 @@
 """Somebody's own videos and a short wish become a finished vertical video: watched, scripted, voiced, cut, and then given to the phone edit.
 
-  python -m harness.clip_edit FOLDER "what it should be" clip1.mp4 clip2.mov ... [--seconds 25] [--voice male]
+  vaultone clip FOLDER "what it should be" clip1.mp4 clip2.mov ... [--seconds 25] [--voice male]
 
 The local model watches every clip as a strip of pictures with their times on them, and writes the lines with the moment each one stands over. Lengths come from the recorded
 voice, never from the model. Every step leaves a file in FOLDER/run; a step whose file is there is skipped, so a changed script.json is cut anew without watching again.
@@ -58,6 +58,16 @@ def times(seconds: float) -> list[float]:
     """When to look: every half second in a short clip, evenly over a long one."""
     n = max(2, min(PER_SHEET * SHEETS, math.ceil(seconds * 2)))
     return [round(seconds * (i + .5) / n, 2) for i in range(n)]
+
+
+def timed(moments) -> list[dict]:
+    """The moments whose times and place are numbers: "0:05" ended an edit at its last step."""
+    def numbers(m) -> bool:
+        try:
+            return all(math.isfinite(float(m.get(k) or 0)) for k in ("from", "to", "x"))
+        except (TypeError, ValueError, AttributeError):
+            return False
+    return [m for m in moments if numbers(m)] if isinstance(moments, list) else []
 
 
 def faults(s: dict, long: list[float], least: int, most: int) -> list[str]:
@@ -167,7 +177,14 @@ class Cut:
             c = self.measure(clip)
             c["words"] = self.heard(c)
             said = f'In it is said: "{" ".join(w[0] for w in c["words"])}"' if c["words"] else "Nobody speaks in it."
-            c |= phone_edit.answer(media.see(self.model, CLIP.format(seconds=c["seconds"], said=said[:3000], ask=self.ask), self.sheets(c), side=1200, max_tokens=2500, temperature=1.0, system=WATCH))
+            for left in (1, 0):
+                try:
+                    got = phone_edit.answer(media.see(self.model, CLIP.format(seconds=c["seconds"], said=said[:3000], ask=self.ask), self.sheets(c), side=1200, max_tokens=2500, temperature=1.0, system=WATCH))
+                    c = {**got, "moments": timed(got.get("moments")), **c}       # what was measured counts more than what the model says of it
+                    break
+                except (ValueError, AttributeError):
+                    if not left:
+                        raise
             seen.append(c)
         self.save("clips.json", seen)
         return seen

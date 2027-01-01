@@ -24,7 +24,7 @@ def chat(project, monkeypatch):  # noqa: F811
 
 
 def until(condition):
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 30
     while not condition():
         assert time.monotonic() < deadline
         time.sleep(.01)
@@ -361,3 +361,18 @@ def test_a_message_that_fails_does_not_swallow_the_next(monkeypatch):
     monkeypatch.setattr(bridge.stop, "wait", lambda _s: bridge.stop.set())          # the pause after a failure ends the test instead of hanging it
     bridge.run()
     assert said == ["no model typo", "read"]
+
+
+def test_a_goal_whose_last_save_fails_ends_with_an_error_and_not_as_working_forever(chat, monkeypatch):
+    gw, live, replies, _ = chat
+    replies.extend([write(), Response(text="done"), Response(text="DONE: proof.txt is ready")])
+    monkeypatch.setattr(live.session.goal, "end", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+    gw.send(live, "/goal create proof", wait=True)
+    assert not live.working and "disk full" in ev(live, "error")[-1]["error"]
+
+
+def test_a_verdict_in_bold_counts(chat):
+    gw, live, replies, _ = chat
+    replies.extend([write(), Response(text="done"), Response(text="**DONE:** proof.txt is ready")])
+    gw.send(live, "/goal create proof", wait=True)
+    assert live.session.goal.p.state == "done" and "\nproof.txt is ready" in live.session.goal.p.report

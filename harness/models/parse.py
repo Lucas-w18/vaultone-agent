@@ -127,6 +127,8 @@ def tidy_args(schema: dict, args):
             out[name] = out.pop(other)
     for name in list(out):
         spec = props.get(name)
+        if spec is True:                         # JSON Schema for "anything"
+            continue
         if spec is None:
             if name in REMARKS and schema.get("additionalProperties") is False:
                 del out[name]
@@ -153,7 +155,7 @@ def tidy_args(schema: dict, args):
 def takes(schema: dict) -> str:
     """One line on what a tool expects, for the error of a call that got it wrong."""
     need = schema.get("required") or ()
-    return ", ".join(f"{n} ({s.get('type', 'any')}, {'required' if n in need else 'optional'})"
+    return ", ".join(f"{n} ({s.get('type', 'any') if isinstance(s, dict) else 'any'}, {'required' if n in need else 'optional'})"
                      for n, s in (schema.get("properties") or {}).items())
 
 

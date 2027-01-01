@@ -59,3 +59,8 @@ def test_a_giant_and_a_child_have_their_own_height():
 def test_but_and_so_glued_to_every_line_is_sent_back():
     d = json.loads(_said("Never open that.", "But it burns.", "So he runs.", "But he falls.", "So he hides.", "", "But it was fake.", "So he laughs."))
     assert any("Too many lines begin" in x for x in story.weak(d)) and not any("Too many" in x for x in story.weak(json.loads(GOOD)))
+
+
+def test_a_viewer_who_answers_in_words_when_it_was_guessed_does_not_end_the_story():
+    for said, line in (("never", 0), ("line 2", 2), ([3], 3), (None, 0)):
+        assert story.scroll(json.loads(GOOD), lambda q, said=said: _viewer([70] * 8, guessed_at=said))["guessed"] == line

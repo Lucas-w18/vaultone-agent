@@ -16,7 +16,9 @@ import subprocess
 
 import httpx
 
-VLM = os.environ.get("VAULTONE_QA_MODEL", "qwen4:35b-a3b-q4_K_M")   # any Ollama model that can see; 8B ones miss limbs
+from .media import EYES
+
+VLM = os.environ.get("VAULTONE_QA_MODEL", EYES)   # any Ollama model that can see; 8B ones miss limbs
 
 STILL = ("This is an AI-generated photo for a product ad. It should show: {scene}\n"
          "Inspect it the way a sharp-eyed viewer would:\n"

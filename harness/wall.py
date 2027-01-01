@@ -11,9 +11,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+ENV = re.compile(r"\.env(?:[.:]|$)", re.I)
+
 
 def _env(path):
-    return any(re.match(r"^\.env(?:[.:]|$)", p.rstrip(" "), re.I) for p in path.parts)
+    return any(ENV.match(p.rstrip(" ")) for p in path.parts)
 
 
 def environment():
@@ -71,15 +73,19 @@ def validate(home, chat):
 
 def _inside(root, hidden):
     # Name-only walk. Neither the scanner nor a recursive search may follow a junction out.
-    for parent, dirs, files in root.walk():
-        for name in dirs.copy() + files:
-            path = parent / name
-            if _env(path) or path.is_symlink() or path.is_junction() or path in hidden:
-                if name in dirs:
-                    dirs.remove(name)
-                yield path
-            elif name == ".git" and name in dirs:
-                dirs.remove(name)
+    # The listing already says what is a link: asking the disk again for every file took 4 s before each message in a project of 112,000 files (12-31).
+    hidden, todo = {os.path.normcase(p) for p in hidden}, [str(root)]
+    while todo:
+        try:
+            with os.scandir(todo.pop()) as found:
+                entries = list(found)
+        except OSError:
+            continue
+        for e in entries:
+            if ENV.match(e.name.rstrip(" ")) or e.is_symlink() or e.is_junction() or os.path.normcase(e.path) in hidden:
+                yield Path(e.path)
+            elif e.name != ".git" and e.is_dir(follow_symlinks=False):
+                todo.append(e.path)
 
 
 def room(home, chat):

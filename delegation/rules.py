@@ -16,7 +16,9 @@ them (`*`, `mcp_*`), in any case; Claude Code's own names count as ours.
 from __future__ import annotations
 
 import difflib
+import os
 import re
+import time
 from dataclasses import dataclass
 
 DECISIONS = ("do", "ask", "never")
@@ -97,6 +99,24 @@ def unread(text: str) -> list[str]:
     return out
 
 
+def read_text(path: str) -> str:
+    """A file somebody may have made by hand. Windows PowerShell's `echo KEY=1 > .env` writes UTF-16, and every command died of it (12-30).
+    Windows also refuses a file in the instant it is replaced, and a reader that took that for "empty" saved the empty one: it is asked again."""
+    for wait in (0.01, 0.05, 0.2, None):
+        try:
+            with open(path, "rb") as f:
+                raw = f.read()
+            break
+        except PermissionError:
+            if wait is None or os.path.isdir(path):
+                raise
+            time.sleep(wait)
+    try:
+        text = raw.decode("utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig")
+    except UnicodeDecodeError:                   # saved by an old Windows editor: one such note and no chat answered any more (12-31)
+        text = raw.decode("cp1252", "replace")
+    return text.replace("\r\n", "\n")
+
+
 def parse_file(path: str) -> list[Rule]:
-    with open(path, encoding="utf-8") as f:
-        return parse(f.read())
+    return parse(read_text(path))

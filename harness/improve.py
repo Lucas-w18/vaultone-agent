@@ -25,6 +25,8 @@ import os
 import re
 import time
 
+from delegation.rules import read_text
+
 from . import evals, friction
 from .gpu import model_turn
 from .state import _atomic_write
@@ -223,9 +225,8 @@ def _log(d: str, row: dict) -> dict:
 
 def _read(path: str) -> str:
     try:
-        with open(path, encoding="utf-8") as f:
-            return f.read().strip()
-    except OSError:
+        return read_text(path).strip()
+    except FileNotFoundError:                   # only then: taken for empty, an AGENTS.md that could not be read was written over
         return ""
 
 

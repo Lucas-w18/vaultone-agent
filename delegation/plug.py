@@ -8,7 +8,7 @@ import shutil
 import sys
 
 from .hook import HOOKED, judge, rules_file
-from .rules import unread
+from .rules import read_text, unread
 
 STARTER = """# DELEGATION.md: what an AI agent may do in this project. Plain code checks every call against it.
 # One rule per line, `tool: pattern`, * stands for anything. The strictest rule wins. Change it as you like.
@@ -79,9 +79,8 @@ def on(project: str, apps: list[str], which=shutil.which) -> int:
     rules = rules_file(project)
     if os.path.isfile(rules):
         print(f"rules     {rules} (yours, unchanged)")
-        with open(rules, encoding="utf-8-sig") as f:
-            for line in unread(f.read()):
-                print(f"  NOT A RULE, holds nothing back: {line}")
+        for line in unread(read_text(rules)):
+            print(f"  NOT A RULE, holds nothing back: {line}")
     else:
         rules = os.path.join(project, "DELEGATION.md")
         with open(rules, "w", encoding="utf-8") as f:

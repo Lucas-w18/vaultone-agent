@@ -5,6 +5,7 @@ import pytest
 
 from harness import cli
 from harness.instructions import read_text
+from harness.models import ConfigError
 
 
 @pytest.fixture
@@ -79,3 +80,63 @@ def test_a_run_that_waits_for_the_graphics_card_says_so(home, monkeypatch, capsy
     with pytest.raises(TimeoutError):
         cli.main(["run", "hi"])
     assert "busy (A film)" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("encoding", ["cp1252", "utf-16"])
+def test_files_saved_by_an_old_windows_editor(home, encoding):
+    from harness.app import Project
+    from harness.scheduler import load_prompt_jobs
+    for name, text in {"memory/shop.md": "# Café prices", "agents/cook.md": "You run a café.", "DELEGATION.md": "## Do\n- bash: echo café\n",
+                       "schedule.yaml": "jobs:\n  - name: tea\n    every: 1d\n    prompt: café\n"}.items():
+        (home / name).parent.mkdir(exist_ok=True)
+        (home / name).write_bytes(text.encode(encoding))
+    p = Project.at(str(home))
+    assert "shop: Café prices" in p.system_prompt(p.skills(), "agent")
+    assert p.agents()[0]["cook"].role == "You run a café."
+    assert "tea" in [j.name for j in load_prompt_jobs(p)]
+    assert p.dispatcher(p.skills()).gate.check("bash", {"command": "echo café"}) == "do"
+
+
+def test_two_agents_add_to_one_note_at_once(home):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from harness import notes
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda i: notes.write(str(home), "shop", "add", f"fact {i}", None), range(24)))
+    assert sorted(notes.read(str(home), "shop").split()) == sorted(f"fact {i}".split()[j] for i in range(24) for j in (0, 1))
+
+
+def test_the_app_starts_with_a_broken_sandbox_or_phone_file(home, capsys):
+    """Each of these ended `vaultone serve` with a traceback (12-31)."""
+    from rich.console import Console
+
+    from harness import cli, notify, sandbox
+    from harness.app import Project
+    project = Project.at(str(home))
+    for text in ("{", "[]", "3", '{"user": "x"}'):
+        (home / "sandbox.json").write_text(text)
+        cli._check_sandbox(project, Console())
+        assert "can't be used" in " ".join(capsys.readouterr().out.split())
+        with pytest.raises(ConfigError, match="can't be used"):               # and no command runs as the person instead
+            sandbox.load(str(home))
+    for text in ("3", '{"telegram": 3}'):
+        (home / "notify.json").write_text(text)
+        assert notify.config(str(home)) == {}
+
+
+def test_a_work_folder_on_a_drive_that_is_not_there(home):
+    from harness.app import Project
+    (home / "file").write_text("")
+    (home / "workspace.txt").write_text(str(home / "file" / "work"))
+    with pytest.raises(ConfigError, match="Connect its drive"):
+        Project.at(str(home))
+
+
+@pytest.mark.parametrize("maker, work", [("clip", "clip_edit.Cut"), ("flight", "flight.Flight")])
+def test_a_maker_without_a_model_says_so_in_one_sentence(maker, work, monkeypatch, capsys):
+    import httpx
+
+    def none(*a):
+        raise httpx.ConnectError("get a model")
+    monkeypatch.setattr(f"harness.{work}", none)
+    assert cli.main([maker, "out", *(["a wish"] if maker == "clip" else []), __file__]) == 1 and capsys.readouterr().err == "get a model\n"

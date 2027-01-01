@@ -231,7 +231,7 @@ def add_context(home: str, about: str = "", style: str = "", folder: str = "") -
 
 def workspace_for(home: str) -> str | None:
     p = os.path.join(home, "workspace.txt")
-    return open(p, encoding="utf-8").read().strip() or None if os.path.exists(p) else None
+    return read_text(p).strip() or None if os.path.exists(p) else None
 
 
 # ---- the wizard -------------------------------------------------------------------------------------------
@@ -496,7 +496,7 @@ def setup(home: str, opts: dict, ask=input, say=print) -> int:
         if where == 0:
             path = os.path.join(home, "DELEGATION.md")
             if not os.path.exists(os.path.join(home, "models.yaml")):             # a model that is there stays
-                _write(path, preset(Path(path).read_text(encoding="utf-8"), "cautious"))
+                _write(path, preset(read_text(path), "cautious"))
                 write_models(home, model_entry("llamacpp", NO_MODEL, engine.address(home), None))
             opts["app"] = True
             say(f"\nReady. In the app: open {apps[0].split()[0]}, pick a project, and write what you want.\n"
@@ -539,7 +539,7 @@ def setup(home: str, opts: dict, ask=input, say=print) -> int:
             return 1
     path = os.path.join(home, "DELEGATION.md")
     if not yes or opts.get("permissions") or not os.path.isfile(os.path.join(home, "models.yaml")):
-        _write(path, preset(Path(path).read_text(encoding="utf-8"), level))
+        _write(path, preset(read_text(path), level))
     add_context(home, about, opts.get("style") or "", opts.get("folder") or "")
     if not keep_model:
         entry = model_entry(provider, model, base_url, key_env)

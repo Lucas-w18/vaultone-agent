@@ -327,9 +327,9 @@ class OpenAIProvider(Provider):
                 part["name"] += f.get("name") or ""
                 part["arguments"] += f.get("arguments") or ""
             thinking.append(delta.get("reasoning_content") or delta.get("reasoning") or "")
-            if delta.get("content"):
-                text.append(delta["content"])
-                on_delta(delta["content"])
+            if said := self._text(delta.get("content")):
+                text.append(said)
+                on_delta(said)
         if not ended:
             with contextlib.suppress(ValueError):          # a server that can't stream sends the whole answer as one JSON: that is no cut (12-31)
                 r = self._one_json(json.loads("\n".join(plain)))
@@ -340,6 +340,13 @@ class OpenAIProvider(Provider):
         calls = [ToolCall(p["name"], _args_dict(p["arguments"] or "{}"), p["id"] or ToolCall("", {}).id)
                  for p in parts.values()]
         return self._finish("".join(text), "".join(thinking), calls, self._usage(usage, timings), cut=ended == "length")
+
+    @staticmethod
+    def _text(content) -> str:
+        """Some servers (Mistral) send the text in parts, as requests may."""
+        if isinstance(content, list):
+            return "".join(p.get("text") or "" for p in content if isinstance(p, dict))
+        return content or ""
 
     @staticmethod
     def _usage(u: dict, timings: dict | None = None) -> dict:
@@ -365,7 +372,7 @@ class OpenAIProvider(Provider):
                           c.get("id") or ToolCall("", {}).id)
                  for c in msg.get("tool_calls") or []]
         thinking = msg.get("reasoning_content") or msg.get("reasoning") or ""
-        return self._finish(msg.get("content") or "", thinking, calls, self._usage(d.get("usage") or {}, d.get("timings")),
+        return self._finish(self._text(msg.get("content")), thinking, calls, self._usage(d.get("usage") or {}, d.get("timings")),
                             cut=d["choices"][0].get("finish_reason") == "length")
 
     # When the OpenAI-compatible server is Ollama's /v1, keep the one-model rule.
@@ -545,6 +552,8 @@ class AnthropicProvider(Provider):
         system_parts, out = [], []
 
         def push(role, blocks):
+            if not blocks:                       # the API refuses empty text: after one empty reply every later request failed
+                return
             if out and out[-1]["role"] == role:
                 out[-1]["content"].extend(blocks)
             else:
@@ -555,10 +564,8 @@ class AnthropicProvider(Provider):
             if role == "system":
                 system_parts.append(m.get("content") or "")
             elif role == "user":
-                blocks = [{"type": "text", "text": m.get("content") or ""}]
+                blocks = [{"type": "text", "text": m["content"]}] if (m.get("content") or "").strip() else []
                 if self.cfg.vision and m.get("images"):
-                    if not m.get("content"):
-                        blocks = []
                     blocks.extend({"type": "image", "source": {"type": "base64", "media_type": _image_type(i), "data": i}}
                                   for i in m["images"])
                 push("user", blocks)
@@ -571,12 +578,12 @@ class AnthropicProvider(Provider):
                     push("assistant", m["provider_raw"])   # replay unchanged (thinking blocks)
                     continue
                 blocks = []
-                if m.get("content"):
+                if (m.get("content") or "").strip():
                     blocks.append({"type": "text", "text": m["content"]})
                 for c in m.get("tool_calls") or []:
                     args = c["arguments"] if isinstance(c["arguments"], dict) else {}
                     blocks.append({"type": "tool_use", "id": c["id"], "name": c["name"], "input": args})
-                push("assistant", blocks or [{"type": "text", "text": ""}])
+                push("assistant", blocks)
         return "\n\n".join(p for p in system_parts if p), out
 
     def complete(self, messages, tools):

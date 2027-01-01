@@ -277,7 +277,16 @@ class Scheduler:
                 if self.reload:                           # pick up new/changed schedules without a restart
                     with contextlib.suppress(Exception):  # a bad edit keeps the last good job list
                         self.jobs = self.reload()
-                for rec in self.tick():
+                try:
+                    ran = self.tick()
+                except Exception:                         # one write refused by a virus scanner ended the schedule of every agent until the next start (12-31)
+                    if once:
+                        raise
+                    from .report import keep_error
+                    keep_error(os.path.dirname(self.state_path), "the schedule")
+                    self._nap(max_sleep)
+                    continue
+                for rec in ran:
                     if on_run:
                         with contextlib.suppress(Exception):  # showing a result must never stop the schedule
                             on_run(rec)
@@ -431,11 +440,10 @@ def load_prompt_jobs(project, path: str | None = None) -> list[Job]:
     path = path or os.path.join(project.home, "schedule.yaml")
     data = {}
     if os.path.isfile(path):
-        with open(path, encoding="utf-8") as f:
-            try:
-                data = yaml.safe_load(f) or {}
-            except yaml.YAMLError as e:
-                raise ValueError(f"{path}: invalid YAML at {getattr(e, 'problem_mark', 'unknown location')}") from e
+        try:
+            data = yaml.safe_load(read_text(path)) or {}
+        except yaml.YAMLError as e:
+            raise ValueError(f"{path}: invalid YAML at {getattr(e, 'problem_mark', 'unknown location')}") from e
         if not isinstance(data, dict) or not isinstance(data.get("jobs") or [], list):
             raise ValueError(f"{path}: expected a mapping with a list of jobs")
     agents, _ = project.agents()
@@ -483,8 +491,7 @@ HEARTBEAT_EVERY = "1h"
 def _heartbeat(path: str) -> tuple[str, str]:
     """(every, checklist) from HEARTBEAT.md; checklist is "" if it has only comments/blank lines."""
     import re
-    with open(path, encoding="utf-8") as f:
-        text = f.read()
+    text = read_text(path)
     every = HEARTBEAT_EVERY
     m = re.match(r"\A---\s*\n(.*?)\n---\s*\n", text, re.S)
     if m:

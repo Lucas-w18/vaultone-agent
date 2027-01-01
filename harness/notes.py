@@ -10,6 +10,10 @@ from __future__ import annotations
 import os
 import re
 
+from .gpu import file_lock
+from .instructions import read_text
+from .state import _atomic_write
+
 DIR = "memory"
 ALWAYS = {"memory": "MEMORY.md", "user": "USER.md"}
 MAX_CHARS = 20_000             # of one file
@@ -35,8 +39,7 @@ def topics(home: str) -> list[str]:
 def _text(path: str) -> str:
     if not os.path.isfile(path):
         return ""
-    with open(path, encoding="utf-8") as f:
-        return f.read()
+    return read_text(path)
 
 
 def about(home: str, topic: str) -> str:
@@ -77,6 +80,12 @@ def read(home: str, target: str) -> str:
 
 def write(home: str, target: str, action: str, content: str | None, old_text: str | None) -> str:
     path = _path(home, target)
+    os.makedirs(os.path.join(home, DIR), exist_ok=True)
+    with file_lock(os.path.join(home, DIR, ".lock")):          # two agents adding at once: one of the two was lost
+        return _change(home, path, target, action, content, old_text)
+
+
+def _change(home: str, path: str, target: str, action: str, content: str | None, old_text: str | None) -> str:
     before = _text(path)
     if action == "add":
         if not content:
@@ -90,7 +99,5 @@ def write(home: str, target: str, action: str, content: str | None, old_text: st
         after = before.replace(old_text, (content or "") if action == "replace" else "", 1)
     if len(after) > MAX_CHARS:
         raise ValueError(f"{target} would exceed {MAX_CHARS} characters; remove something first")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write(after)
+    _atomic_write(path, after)
     return f"{target} updated ({action})"

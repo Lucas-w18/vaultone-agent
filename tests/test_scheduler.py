@@ -442,3 +442,18 @@ def test_a_zone_without_summer_time_has_a_next_time(monkeypatch):
     monkeypatch.setattr(time, "mktime", mac)
     now = time.time()
     assert now < next_at("07:30", now) <= now + 90000
+
+
+def test_a_refused_write_does_not_end_the_schedule_of_every_agent(tmp_path, monkeypatch):
+    ran, refused = [], []
+    s = Scheduler([Job("a", 0.001, lambda: ran.append(1) or "x")], str(tmp_path / "s.json"), str(tmp_path / "log.jsonl"))
+    log = s._log
+
+    def once_locked(rec):
+        if not refused:
+            refused.append(rec)
+            raise PermissionError("in use by another program")
+        log(rec)
+    monkeypatch.setattr(s, "_log", once_locked)
+    s.run_forever(stop=lambda: len(ran) >= 2, max_sleep=.01)
+    assert len(ran) == 2 and "PermissionError" in (tmp_path / "errors.log").read_text(encoding="utf-8")

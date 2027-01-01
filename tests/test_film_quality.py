@@ -32,10 +32,10 @@ def test_of_two_spoken_takes_the_one_with_the_better_lips_stays(tmp_path, monkey
     monkeypatch.setattr(film, "SPEAK", 1)                         # what the editor sends back is another matter than the first round
     import json
     b = crew.read(json.dumps({"cast": [{"id": "a", "look": "x"}], "place": {"look": "a bar"}, "shots": [{"size": "close-up", "who": ["a"], "line": "Hello there", "action": "x", "seconds": 3}]}))
-    for second, kept in ((9.0, b"take2"), (1.0, b"take1")):
-        d = tmp_path / str(second)
+    for one, second, kept in ((3.0, 9.0, b"take2"), (3.0, 1.0, b"take1"), (None, 1.0, b"take1")):      # None: refused for its picture, its lips not measured
+        d = tmp_path / f"{one}-{second}"
         film.Film.begin(str(d), b, False)
-        f, made, scores = film.Film(str(d), {}, "ffmpeg", comfy=type("C", (), {"stop": lambda s: None, "start": lambda s: None})()), [], [3.0, second]
+        f, made, scores = film.Film(str(d), {}, "ffmpeg", comfy=type("C", (), {"stop": lambda s: None, "start": lambda s: None})()), [], [*([one] if one else [None, None]), second]
         f._up = True
         f.write("still1.png", b"x")
         monkeypatch.setattr(media, "available_models", lambda cfg: set())
@@ -43,10 +43,10 @@ def test_of_two_spoken_takes_the_one_with_the_better_lips_stays(tmp_path, monkey
         monkeypatch.setattr(f, "run", lambda g, made=made: made.append(1) or f"take{len(made)}".encode())
         f._comfy.upload = lambda data, name: name
         monkeypatch.setattr(f, "_ff", lambda *a: b"")
-        monkeypatch.setattr(f, "_lips", lambda n, scores=scores: {"conf": scores.pop(0), "offset": 0})
+        monkeypatch.setattr(f, "_lips", lambda n, scores=scores: {"conf": v, "offset": 0} if (v := scores.pop(0)) else None)
         monkeypatch.setattr(f, "score", lambda: None)
         monkeypatch.setattr(f, "cut", lambda: None)
-        monkeypatch.setattr(qa, "ask", lambda pics, q: {"ok": True, "problem": ""})
+        monkeypatch.setattr(qa, "ask", lambda pics, q, one=one: {"ok": bool(one), "problem": ""})
         monkeypatch.setattr(qa, "unload", lambda: None)
         monkeypatch.setattr(media, "unload_llms", lambda: None)
         assert not lipsync.good({"conf": 1.0, "offset": 0})

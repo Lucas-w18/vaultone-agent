@@ -7,9 +7,11 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
+import os
 import tempfile
 from pathlib import Path
 
+from ..instructions import read_text
 from ..setup import SECTIONS, parse, set_rule
 from ..state import _atomic_write
 
@@ -47,7 +49,7 @@ def _state(rules: dict[str, list[str]], tool: str, glob: str) -> str:
 
 
 def view(home: str) -> dict:
-    _, rules = parse(Path(home, "DELEGATION.md").read_text(encoding="utf-8"))
+    _, rules = parse(read_text(os.path.join(home, "DELEGATION.md")))
     rows, wide = [], 0
     for label, tools in things().items():
         states = {_state(rules, t, g) for t, g in tools.items()}
@@ -63,7 +65,7 @@ def change(home: str, label: str, to: str) -> dict:
     if tools is None or to not in ("do", "ask", "never"):
         raise ValueError("unknown rule")
     path = Path(home, "DELEGATION.md")
-    text = path.read_text(encoding="utf-8")
+    text = read_text(str(path))
     for tool, glob in tools.items():
         text = set_rule(text, tool, glob, to)
     _save(path, text)
@@ -71,7 +73,7 @@ def change(home: str, label: str, to: str) -> dict:
 
 
 def _save(path: Path, text: str) -> None:
-    before = path.read_text(encoding="utf-8")
+    before = read_text(str(path))
     if text != before:
         path.with_suffix(".md.bak").write_text(before, encoding="utf-8", newline="\n")
         _atomic_write(str(path), text)
@@ -94,7 +96,7 @@ def always(gate, tool: str, args: dict) -> tuple[str, str] | None:
     if "path" in args and "command" not in args:
         glob = glob.replace("\\", "/")
     try:
-        text = Path(gate.rules_path).read_text(encoding="utf-8")
+        text = read_text(gate.rules_path)
         with tempfile.TemporaryDirectory() as d:             # asked of the real gate, not guessed
             trial = Path(d, "rules.md")
             trial.write_text(set_rule(text, tool, glob, "do"), encoding="utf-8")
@@ -105,7 +107,7 @@ def always(gate, tool: str, args: dict) -> tuple[str, str] | None:
 
 
 def allow(path: str, tool: str, glob: str) -> None:
-    _save(Path(path), set_rule(Path(path).read_text(encoding="utf-8"), tool, glob, "do"))
+    _save(Path(path), set_rule(read_text(path), tool, glob, "do"))
 
 
 def forget(home: str, rule: str) -> dict:
@@ -113,7 +115,7 @@ def forget(home: str, rule: str) -> dict:
     path, part, kept = Path(home, "DELEGATION.md"), "", []
     if rule not in view(home)["allowed"]:
         raise ValueError("that rule is not there any more")
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in read_text(str(path)).splitlines():
         if line.startswith("## "):
             part = line[3:].strip()
         if not (part == "Do" and line.strip().startswith("-") and line.strip()[1:].strip() == rule):

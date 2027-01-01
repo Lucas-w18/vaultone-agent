@@ -294,8 +294,8 @@ class Goal:
                                  {"role": "user", "content": f"Goal: {p.target}\nEvidence:\n{evidence}"}], [])
         if reply.error:
             return "waiting", reply.error + ". Reply to retry.", bool(diff)
-        verdict, _, why = reply.text.strip().partition(":")
-        why = why.strip()[:1200]
+        verdict, _, why = reply.text.strip().lstrip("*# ").partition(":")      # some models answer **DONE:** and never got done
+        verdict, why = verdict.strip("* "), why.lstrip("* ").strip()[:1200]
         if verdict.upper() == "DONE" and why and evidence.strip():
             return "done", why + "\n" + (proof if p.command else "Checked against the files and what the tools said."), bool(diff)
         if verdict.upper() in ("OWNER", "NEEDS THE OWNER") and why:

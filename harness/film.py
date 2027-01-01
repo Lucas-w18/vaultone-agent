@@ -1733,7 +1733,7 @@ class Film:
                         continue
                     # the lips only decide when they fail in one of the two: the score likes a mouth wide open, and it kept a shout over a deadpan line (12-28)
                     fit = [v.get("words", 1) >= .9 and v.get("conf", 9) >= spoken.MEETS for v in (lips.get(i, {}), said.get(i, {}))]
-                    first = self._first_was_better(i) if all(fit) else i in said and self._spoken(lips[i]) >= self._spoken(said[i])
+                    first = self._first_was_better(i) if all(fit) else i in said and self._spoken(lips.get(i, {})) >= self._spoken(said[i])
                     if first:
                         for a, b in (("", ".second"), (".refused", "")):
                             os.replace(self.path(f"shot{i + 1}{a}.mp4"), self.path(f"shot{i + 1}{b}.mp4"))

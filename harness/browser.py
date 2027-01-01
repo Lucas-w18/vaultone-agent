@@ -154,6 +154,8 @@ class Browser:
             out = f"error: {e}"
         except Exception as e:
             out = f"error: browser: {type(e).__name__}: {str(e).splitlines()[0][:300] if str(e) else ''}"
+            if self._page is None or "crashed" in str(e) or "has been closed" in str(e):
+                self._pool.submit(self._close)               # it didn't start, or died: kept, it failed every later call too
         self._last = time.monotonic()
         self._arm_idle()
         return out

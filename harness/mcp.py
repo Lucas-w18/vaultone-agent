@@ -24,6 +24,8 @@ from collections.abc import Iterable
 
 import httpx
 
+from .instructions import read_text
+
 PROTOCOL = "2025-06-18"
 TIMEOUT = 60.0
 _NAME = re.compile(r"[^a-zA-Z0-9_-]")
@@ -88,6 +90,9 @@ class Server:
     def _notify(self, method: str) -> None:
         raise NotImplementedError
 
+    def alive(self) -> bool:
+        return True
+
     def stop(self) -> None:
         pass
 
@@ -100,7 +105,6 @@ class StdioServer(Server):
         self.command, self.args = command, list(args or [])
         self.env, self.cwd = dict(env or {}), cwd
         self.proc = None
-        self.lines: queue.Queue = queue.Queue()
 
     def start(self) -> None:
         env = dict(os.environ, **{k: str(v) for k, v in self.env.items()})
@@ -108,13 +112,18 @@ class StdioServer(Server):
                                      stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
                                      env=env, cwd=self.cwd, bufsize=1,
                                      shell=os.name == "nt" and not os.path.splitext(self.command)[1])
-        threading.Thread(target=self._read, daemon=True, name=f"mcp-{self.name}").start()
+        self.lines: queue.Queue = queue.Queue()
+        threading.Thread(target=self._read, args=(self.proc.stdout, self.lines), daemon=True, name=f"mcp-{self.name}").start()
         super().start()
 
-    def _read(self) -> None:
-        for line in self.proc.stdout:
-            self.lines.put(line)
-        self.lines.put(None)
+    @staticmethod
+    def _read(out, lines: queue.Queue) -> None:
+        for line in out:
+            lines.put(line)
+        lines.put(None)
+
+    def alive(self) -> bool:
+        return self.proc.poll() is None
 
     def _send(self, msg: dict) -> None:
         self.proc.stdin.write(json.dumps(msg) + "\n")
@@ -136,7 +145,7 @@ class StdioServer(Server):
                 reply = json.loads(line)
             except ValueError:
                 continue                              # servers sometimes log to stdout
-            if reply.get("id") == msg["id"]:
+            if isinstance(reply, dict) and reply.get("id") == msg["id"]:
                 return reply                          # anything else: notifications, or requests we do not serve
 
     def stop(self) -> None:
@@ -151,7 +160,14 @@ class HttpServer(Server):
         super().__init__(name)
         self.url, self.headers = url, {k: str(v) for k, v in (headers or {}).items()}
         self.http = http or httpx.Client(timeout=TIMEOUT, follow_redirects=True)
-        self.session = ""
+        self.session, self.ended = "", False
+
+    def start(self) -> None:
+        self.session, self.ended = "", False
+        super().start()
+
+    def alive(self) -> bool:
+        return not self.ended
 
     def _post(self, msg: dict) -> httpx.Response:
         headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json",
@@ -160,6 +176,7 @@ class HttpServer(Server):
             headers["Mcp-Session-Id"] = self.session
         r = self.http.post(self.url, content=json.dumps(msg), headers=headers)
         if r.status_code >= 400:
+            self.ended = r.status_code == 404 and bool(self.session)      # the protocol's word for: this session is over, begin a new one
             raise MCPError(f"{self.name}: HTTP {r.status_code} on {msg.get('method')}")
         self.session = r.headers.get("mcp-session-id", self.session)
         return r
@@ -199,8 +216,7 @@ class Hub:
         if not os.path.isfile(config_path):
             return
         try:
-            with open(config_path, encoding="utf-8") as f:
-                cfg = json.load(f).get("mcpServers") or {}
+            cfg = json.loads(read_text(config_path)).get("mcpServers") or {}
         except (OSError, ValueError, AttributeError) as e:
             self.warnings.append(f"mcp.json unreadable: {e}")
             return
@@ -248,7 +264,11 @@ class Hub:
 
     def call(self, name: str, args: dict) -> str:
         sname, tool = self.route[name]
-        return self.servers[sname].call(tool, args)
+        server = self.servers[sname]
+        with self._starting:                          # one that crashed or was restarted stayed gone until VaultOne was started again (12-31)
+            if not server.alive():
+                server.start()
+        return server.call(tool, args)
 
     def stop(self) -> None:
         for s in self.servers.values():

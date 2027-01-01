@@ -243,6 +243,11 @@ def test_a_product_sheet_is_made_of_the_photo_and_says_when_the_back_is_a_guess(
             return png(mask)
         drawn.append(g)
         return png(im if len(drawn) < 2 else Image.linear_gradient("L").resize((400, 400)))
+    with pytest.raises(OSError):
+        placement.sheet(home, "bear", lambda g: run(g) if not any(n["class_type"] == "RemoveBackground" for n in g.values()) else b"no picture", lambda b, n: n)
+    assert not os.path.exists(os.path.join(d, "sheet.png"))                                   # an empty one was taken for finished ever after
+    drawn.clear()
+    os.remove(os.path.join(d, "back.guess.png"))
     s = Image.open(placement.sheet(home, "bear", run, lambda b, n: n)).convert("RGB")
     assert s.size == (1536, 864) and s.getpixel((330, 430)) == (200, 0, 0) == s.getpixel((890, 430)) and s.getpixel((690, 5)) == GREY != s.getpixel((1320, 430))
     assert len(drawn) == 2 and os.path.isfile(os.path.join(d, "back.guess.png")) and not os.path.isfile(os.path.join(d, "back.png"))

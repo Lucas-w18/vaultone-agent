@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import httpx
 
 OK, WARN, FAIL = "ok", "warn", "fail"
-MIN_PYTHON = (3, 11)
+MIN_PYTHON = (3, 12)
 MIN_FREE_GB = 20
 TIMEOUT = 5
 
