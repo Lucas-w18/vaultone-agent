@@ -11,6 +11,7 @@ Adds, on top of the wire adapters:
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import os
 import time
@@ -123,8 +124,7 @@ class ModelClient:
             self.activate()
         tools = tools or []
         msgs = list(messages)
-        last_errs: list[str] = []
-        for attempt in range(1, MAX_RETRIES + 2):
+        for attempt in itertools.count(1):          # ends at the latest after MAX_RETRIES more
             t0 = time.monotonic()
             try:
                 heard = on_delta or ((lambda _: None) if interruptible() else None)
@@ -137,7 +137,6 @@ class ModelClient:
             except ModelError as e:
                 if not any(m in str(e) for m in BROKEN_CALL_ERRORS) or attempt > MAX_RETRIES:
                     return Response(error=str(e), attempts=attempt)
-                last_errs = ["the tool call was malformed"]
                 msgs = msgs + [{"role": "user", "content": "Your last tool call was malformed and was NOT executed. "
                                           "Call the tool again with valid JSON arguments, or answer in plain text."}]
                 continue
@@ -145,18 +144,17 @@ class ModelClient:
             r.usage = dict(r.usage or {}, seconds=round(time.monotonic() - t0, 2))
             if r.error or not r.tool_calls:
                 return r
-            last_errs = validate_calls(r.tool_calls, tools)
-            if not last_errs or attempt > MAX_RETRIES:       # still wrong: the tool says so in the conversation, and
+            errs = validate_calls(r.tool_calls, tools)
+            if not errs or attempt > MAX_RETRIES:       # still wrong: the tool says so in the conversation, and
                 return r                                     # the model works on from there. A run never ends on it
             msgs = msgs + [{"role": "user", "content":
                             "Your last tool call was invalid and was NOT executed:\n- "
-                            + "\n- ".join(last_errs)
+                            + "\n- ".join(errs)
                             + (f"\nThe reply was cut off at the limit of {self.cfg.max_tokens} tokens. Write a long file in parts: "
                                "write_file for the first, then write_file with append: true." if r.cut else "")
                             + "\nCall the tool again with arguments that match its schema exactly, "
                               "or answer in plain text without a tool call."}]
-        return Response(text=r.text, error=f"malformed tool call after {MAX_RETRIES + 1} attempts: "
-                                           + "; ".join(last_errs), attempts=MAX_RETRIES + 1)
+        return None
 
 
 # ── registry ────────────────────────────────────────────────────────────────

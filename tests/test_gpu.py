@@ -227,6 +227,31 @@ def test_the_line_goes_by_what_the_work_is_for_and_then_by_who_came_first(tmp_pa
     assert order == ["owner", "film 1", "film 2", "agent 1", "agent 2", "self-test"]
 
 
+def test_clock_rollback_does_not_extend_a_finished_chat(tmp_path):
+    import os
+
+    path = lock_path(str(tmp_path)) + ".owner"
+    with open(path, "w"):
+        pass
+    future = time.time() + 3600
+    os.utime(path, (future, future))
+    assert not gpu._lingers(str(tmp_path))
+
+
+def test_dead_waiter_after_a_clock_rollback(tmp_path, monkeypatch):
+    import os
+
+    home = str(tmp_path)
+    monkeypatch.setenv("VAULTONE_HOME", home)
+    dead = gpu._Place(lock_path(home), "owner", time.time())
+    future = time.time() + 3600
+    os.utime(os.path.join(dead.folder, dead.name), (future, future))
+    turn = {"home": home, "kind": "agent"}
+    assert not gpu.ahead(turn) and not gpu.chat_waits()
+    place = gpu._Place(lock_path(home), "agent", time.time())
+    assert place.first()
+
+
 def test_a_film_goes_before_an_agent_that_waited_an_hour_and_a_dead_waiter_holds_nobody(tmp_path):
     import os
 

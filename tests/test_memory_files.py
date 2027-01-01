@@ -74,6 +74,15 @@ def test_a_failed_summary_changes_nothing(tmp_path):
     assert p.read_text(encoding="utf-8") == text and not (tmp_path / "journal.archive.md").exists()
 
 
+def test_cut_summary_leaves_journal_intact(tmp_path):
+    p = tmp_path / "journal.md"
+    p.write_text(journal(60), encoding="utf-8")
+    client = Summarizer()
+    client.complete = lambda messages: Response(text="half", cut=True)
+    assert "not condensed" in mf.condense(str(p), client)
+    assert p.read_text(encoding="utf-8") == journal(60)
+
+
 def test_small_journals_and_other_files_are_left_alone(tmp_path):
     (tmp_path / "journal.md").write_text(journal(5), encoding="utf-8")
     (tmp_path / "self.md").write_text(journal(60), encoding="utf-8")

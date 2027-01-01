@@ -62,12 +62,16 @@ def run_chat(client: ModelClient, messages: list[dict], *,
         r = client.stream(view, lambda t: emit("delta", {"text": t}))
     else:
         r = client.complete(view, list(CHAT_TOOLS))
-    if r.error:
-        emit("error", {"error": r.error})
-        return RunResult("error", r.text, messages, 1, r.error)
-    if r.tool_calls:
-        emit("notice", {"text": f"chat mode: the model tried to call {len(r.tool_calls)} tool(s); "
-                                "nothing was run. Switch to agent mode for actions."})
+    if r.tool_calls and not r.error:
+        notice = (f"chat mode: the model tried to call {len(r.tool_calls)} tool(s); "
+                  "nothing was run. Switch to agent mode for actions.")
+        emit("notice", {"text": notice})
+        if not r.text.strip():
+            return RunResult("blocked", "", messages, 1, notice)
+    if r.error or not r.text.strip():
+        reason = r.error or "The model returned an empty reply."
+        emit("error", {"error": reason})
+        return RunResult("error", r.text, messages, 1, reason)
     messages.append({"role": "assistant", "content": r.text})
     emit("assistant", {"text": r.text, "thinking": r.thinking, "calls": [], "usage": r.usage})
     return RunResult("done", r.text, messages, 1)
@@ -238,22 +242,25 @@ def run(client: ModelClient, messages: list[dict], dispatcher: Dispatcher, *,
         if not r.tool_calls and review and step < step_cap:
             ask, review = review(), None
             if ask:
+                said = []
                 messages.append({"role": "user", "content": ask})
                 continue
         if not r.tool_calls:
             text = "".join([*said, r.fragment or r.text]).strip()
             if last_refusal:
                 return RunResult("blocked", text, messages, step, last_refusal, dispatcher.log)
+            if not text and before is None:          # nothing said and nothing done; work that ends without a word is done
+                reason = "The model returned an empty reply."
+                emit("error", {"error": reason})
+                return RunResult("error", text, messages, step, reason, dispatcher.log)
             return RunResult("done", text, messages, step, "", dispatcher.log)
         said = []
-        for call in r.tool_calls:
+        for i, call in enumerate(r.tool_calls, 1):
             res = dispatcher.execute(call)
             now = (call.name, json.dumps(call.arguments, sort_keys=True, default=str), res.content)
             before, same = now, same + 1 if now == before else 1
             if same >= SAME_AGAIN and res.decision not in REFUSED:
                 res.content += SAME_NOTE.format(n=same)
-            emit("tool", {"call": call.as_dict(), "decision": res.decision, "content": res.content,
-                          "is_error": res.is_error})
             messages.append({"role": "tool", "tool_call_id": call.id, "name": call.name,
                              "content": res.content, "is_error": res.is_error,
                              **({"images": res.images} if res.images else {})})
@@ -263,11 +270,14 @@ def run(client: ModelClient, messages: list[dict], dispatcher: Dispatcher, *,
             elif not res.is_error:
                 last_refusal, refusals_in_row, told = "", 0, False
                 nudged = False       # it went on: an empty reply much later is a new one, and ended runs half done
-        if step == step_cap - WRAP_UP and messages[-1]["role"] == "tool":   # unattended runs lose unsaved work
-            messages[-1]["content"] += WRAP_UP_NOTE.format(n=WRAP_UP)
-        if refusals_in_row >= REFUSALS_NOTE and not told and messages[-1]["role"] == "tool":
-            told = True
-            messages[-1]["content"] += LEAVE_IT.format(n=refusals_in_row)
+            if i == len(r.tool_calls):  # the tool event saves the result, including any reminder for the next step
+                if step == step_cap - WRAP_UP:
+                    messages[-1]["content"] += WRAP_UP_NOTE.format(n=WRAP_UP)
+                if refusals_in_row >= REFUSALS_NOTE and not told:
+                    told = True
+                    messages[-1]["content"] += LEAVE_IT.format(n=refusals_in_row)
+            emit("tool", {"call": call.as_dict(), "decision": res.decision, "content": res.content,
+                          "is_error": res.is_error})
         if refusals_in_row >= MAX_CONSECUTIVE_REFUSALS:
             return RunResult("blocked", "", messages, step,
                              f"{refusals_in_row} refused actions in a row; last: {last_refusal}", dispatcher.log)

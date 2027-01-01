@@ -22,6 +22,7 @@ unless the agent has `permissions: auto` (every Ask approved; Nevers still refus
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -42,7 +43,7 @@ _UNIT = {"": 1, "s": 1, "m": 60, "h": 3600, "d": DAY}
 
 
 def parse_every(v) -> float:
-    if isinstance(v, (int, float)) and v > 0:
+    if type(v) in (int, float) and v > 0:
         return float(v)
     m = _EVERY.match(str(v))
     if not m or float(m.group(1)) <= 0:
@@ -311,7 +312,9 @@ class _Open:
     """The run that is going on right now, as a small file. It is still there after a crash or a power cut, and says which session to go on with.
     Once only: a task that brings the program down must not do so on every start."""
     def __init__(self, home: str, name: str):
-        self.path = os.path.join(home, "running", "".join(c if c.isalnum() or c in "-_" else "_" for c in name) + ".json")
+        # Punctuation, case on Windows and the suffix of a duplicate job all distinguish sessions.
+        key = name.replace("@", "_") if re.fullmatch(r"@?[a-z0-9][a-z0-9_-]*", name) else "." + hashlib.sha256(name.encode()).hexdigest()
+        self.path = os.path.join(home, "running", key + ".json")
 
     def cut_off(self) -> str:
         """The session to go on with, or ''."""
@@ -338,14 +341,14 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
     answer (unless it is HEARTBEAT_OK) or its failure goes into the daily digest,
     or to the phone at once if urgent. prompt may be a function (read at run time)."""
     from .sessions import Session
-    going = _Open(project.home, name)
 
     def fn():
         from .gpu import LongTurn
+        going = _Open(project.home, job.name)
         tell = notify.send if urgent else notify.later
         try:
             with LongTurn(project.home, who=name) as turn:
-                out, text = run(turn)
+                out, text = run(turn, going)
             going.end()
         except Exception as e:                           # it failed and is over; a crash or a stopped program never gets here
             going.end()
@@ -355,7 +358,7 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
             tell(project.home, name, text)
         return out
 
-    def run(turn):
+    def run(turn, going):
         proj = project.for_agent(agent)
         skills = proj.skills()
         client = proj.client(model or (agent.model if agent else None))
@@ -414,7 +417,7 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
         return f"{res.stop_reason}: {text}{kept}{saw}", text
 
     def woken(last):
-        return bool(going.cut_off()) or bool(agent and inbox.wake_asked(project.home, agent.name, last))
+        return bool(_Open(project.home, job.name).cut_off()) or bool(agent and inbox.wake_asked(project.home, agent.name, last))
 
     def dispatcher():
         if agent and agent.mode == "chat":

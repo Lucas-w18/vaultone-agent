@@ -134,6 +134,8 @@ class Turn(cloud.Turn):
                     self.usage = result.get("usage") or self.usage
                     if result["stopReason"] == "cancelled":
                         self.stopped.set()
+                    elif result["stopReason"] != "end_turn":
+                        raise ValueError(f"Agent stopped early ({result['stopReason']}).")
             finally:
                 timeout.cancel()
                 with contextlib.suppress(OSError, sp.TimeoutExpired):

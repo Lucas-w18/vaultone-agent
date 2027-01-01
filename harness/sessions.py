@@ -92,9 +92,9 @@ def compact(client: ModelClient, messages: list[dict], keep_tail: int = KEEP_TAI
     r = client.complete([*messages, {"role": "user", "content": SUMMARY_INSIDE}], specs) if specs else None
     if r is None or r.error or r.tool_calls or r.cut or not r.text.strip():
         r = _from_copy(client, old)
-    if r.error or not r.text.strip():
+    if r.error or r.cut or not r.text.strip():
         summary = (f"[{len(old)} earlier messages were dropped to fit the context window; "
-                   f"summarization failed: {r.error or 'empty summary'}]")
+                   f"summarization failed: {r.error or ('summary cut off' if r.cut else 'empty summary')}]")
         reason = "truncated (summary failed)"
     else:
         summary = r.text.strip()
@@ -158,18 +158,23 @@ class Session:
 
     # ── persistence ──────────────────────────────────────────────────────────
     def _write(self, obj: dict) -> None:
-        with open(self.path, "a", encoding="utf-8") as f:
+        with open(self.path, "x" if obj["type"] == "meta" else "a", encoding="utf-8") as f:
             f.write(json.dumps(obj, ensure_ascii=False) + "\n")
 
     @classmethod
     def create(cls, sessions_dir: str, model: str, system_prompt: str, mode: str = "agent",
                workspace: str = "", *, cloud: dict | None = None) -> Session:
         """`workspace`: the folder a terminal chat was started in, for `vaultone --continue`."""
-        s = cls(sessions_dir, model, mode=mode)
+        while True:
+            s = cls(sessions_dir, model, mode=mode)
+            try:
+                s._write({"type": "meta", "id": s.id, "model": model, "created": now(), "mode": mode,
+                          **({"cloud": cloud} if cloud else {}),
+                          **({"workspace": workspace} if workspace else {})})
+                break
+            except FileExistsError:  # two chats picked the same four digits in one second
+                continue
         s.cloud = cloud
-        s._write({"type": "meta", "id": s.id, "model": model, "created": now(), "mode": mode,
-                  **({"cloud": cloud} if cloud else {}),
-                  **({"workspace": workspace} if workspace else {})})
         s.messages = [{"role": "system", "content": system_prompt}]
         return s
 
@@ -232,8 +237,12 @@ class Session:
     @staticmethod
     def latest(sessions_dir: str, workspace: str) -> str | None:
         """The id of the last terminal chat in this folder."""
-        for name in sorted(os.listdir(sessions_dir), reverse=True) if os.path.isdir(sessions_dir) else []:
-            if name.endswith(".jsonl"):
+        if not os.path.isdir(sessions_dir):
+            return None
+        with os.scandir(sessions_dir) as entries:
+            files = [(e.stat().st_mtime_ns, e.name) for e in entries if e.name.endswith(".jsonl")]
+        for _, name in sorted(files, reverse=True):
+            with contextlib.suppress(FileNotFoundError):
                 with open(os.path.join(sessions_dir, name), "rb") as f:
                     first = f.readline()
                 with contextlib.suppress(ValueError, AttributeError):
@@ -254,7 +263,8 @@ class Session:
         if newest is not None:
             files.sort(key=lambda f: f[1], reverse=True)
         for name, updated in files[:newest]:
-            out.append(dict(_row(os.path.join(sessions_dir, name), *sizes[name]), updated=updated))
+            with contextlib.suppress(FileNotFoundError):  # deleted since scandir
+                out.append(dict(_row(os.path.join(sessions_dir, name), *sizes[name]), updated=updated))
         return out
 
     def set_model(self, model: str) -> None:
@@ -332,7 +342,7 @@ class Session:
                 self.compactions += 1
                 self._write({"type": "snapshot", "messages": self.messages[1:], "reason": data.get("reason", ""), "ts": now()})
                 saved = len(self.messages)
-            if kind in ("thinking", "assistant"):    # before a call runs, not only after: whoever goes on must know that it may have been sent
+            if kind in ("thinking", "assistant", "tool"):  # a stop in the next call must not lose this result
                 save()
             if on_event:
                 on_event(kind, data)
@@ -381,7 +391,7 @@ class Session:
         """Append-only. The harness writes it; the model cannot (it is outside
         the workspace, so the gate's built-in rule blocks model writes)."""
         if os.path.isfile(path) and os.path.getsize(path) > HANDOFF_MAX:      # whole and unchanged, beside the new one; search_sessions finds what was said
-            old = os.path.join(os.path.dirname(path), "history", f"HANDOFF-{now()[:19].replace(':', '')}.md")
+            old = os.path.join(os.path.dirname(path), "history", f"HANDOFF-{now()[:19].replace(':', '')}-{secrets.token_hex(4)}.md")
             os.makedirs(os.path.dirname(old), exist_ok=True)
             os.replace(path, old)
         new = not os.path.isfile(path) or os.path.getsize(path) == 0

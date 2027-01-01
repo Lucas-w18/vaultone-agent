@@ -209,6 +209,18 @@ def test_unchecked_stops_immediately(project, task):
     assert cli.main(["helper", "keep", folder.name]) == 1
 
 
+def test_stop_before_watching_closes_the_helpers_pipes(project, tmp_path):
+    from harness.helper_apps import Codex
+
+    for name in ("copy", "checks", "questions"):
+        (tmp_path / name).mkdir()
+    job = dict(app="codex", rules=str(project / "DELEGATION.md"))
+    exe = [sys.executable, "-c", "import sys; sys.stdin.read()"]
+    with helper.process(tmp_path, job, Codex(tmp_path), exe, lambda _: "n") as proc:
+        pass  # stopped just after launch
+    assert proc.poll() is not None and proc.stdin.closed and proc.stdout.closed and proc.stderr.closed
+
+
 def test_interrupt_stops_child(project, monkeypatch):
     events = helper._events
 

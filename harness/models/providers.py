@@ -146,6 +146,13 @@ class Provider:
             raise ModelError(f"{self.cfg.name}: non-JSON reply: {r.text[:200]}") from e
 
     def _finish(self, text: str, thinking: str, calls, usage, raw=None, cut: bool = False) -> Response:
+        seen = set()
+        for c in calls:
+            if not isinstance(c.name, str):
+                c.name = ""                                    # an unknown tool: the model is told and calls again
+            if not isinstance(c.id, str) or not c.id or c.id in seen:
+                c.id = ToolCall("", {}).id                     # two calls under one id: each result needs its own
+            seen.add(c.id)
         if self.cfg.thinking == "think_tags":
             text, tagged = split_think_tags(text, strip=False)
             thinking = "\n\n".join(x for x in (thinking, tagged) if x)
@@ -203,8 +210,8 @@ class OllamaProvider(Provider):
         for line in self._stream_lines(f"{self.cfg.base_url}/api/chat", self._body(messages, tools, True)):
             try:
                 d = json.loads(line)
-            except ValueError:
-                continue
+            except ValueError as e:
+                raise ModelError(f"{self.cfg.name}: invalid JSON in the reply stream") from e
             if d.get("error"):
                 raise ModelError(f"{self.cfg.name}: {d['error']}")
             m = d.get("message") or {}
@@ -223,6 +230,8 @@ class OllamaProvider(Provider):
 
     def complete(self, messages, tools):
         d = self._post(f"{self.cfg.base_url}/api/chat", self._body(messages, tools))
+        if d.get("error"):
+            raise ModelError(f"{self.cfg.name}: {d['error']}")
         msg = d.get("message") or {}
         return self._finish(msg.get("content", ""), msg.get("thinking", ""), self._calls(msg), _ollama_usage(d),
                             cut=d.get("done_reason") == "length")
@@ -307,13 +316,15 @@ class OpenAIProvider(Provider):
                 plain.append(line)
                 continue
             data = line[5:].strip()
+            if not data:
+                continue
             if data == "[DONE]":
                 ended = ended or "stop"
                 break
             try:
                 d = json.loads(data)
-            except ValueError:
-                continue
+            except ValueError as e:
+                raise ModelError(f"{self.cfg.name}: invalid JSON in the reply stream") from e
             if d.get("error"):
                 raise ModelError(f"{self.cfg.name}: {str(d['error'])[:500]}")
             usage, timings = d.get("usage") or usage, d.get("timings") or timings
@@ -404,7 +415,7 @@ class LlamaCppProvider(OpenAIProvider):
     (chat template switch), and keeps one model loaded like the Ollama provider."""
 
     best: dict[str, dict[str, float]] = {}      # model -> the fastest it has read and written here, tokens a second
-    eased = 0.0                                 # when a slow model was last given room
+    eased = float("-inf")                       # when a slow model was last given room
     pictures = False                            # whether this request shows the model pictures
 
     def _finish(self, *args, **kw) -> Response:

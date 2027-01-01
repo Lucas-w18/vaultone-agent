@@ -81,6 +81,10 @@ assert msg["method"] == "session/prompt" and msg["params"]["sessionId"] == sid
 text = msg["params"]["prompt"][0]["text"]
 if text == "die":
     sys.exit(4)
+if text in ("refusal", "max_tokens", "max_turn_requests"):
+    chunk("partial")
+    reply(stopReason=text)
+    sys.exit()
 if text == "partial":
     chunk("answer so far")
     sys.exit(4)
@@ -262,6 +266,14 @@ def test_broken_agent(chat, bad, why):
     assert done["stop"] == "error" and why in done["reason"]
     assert not ev(live, "ask")
     assert turn(gw, live, "again")["text"] == "loaded again"
+
+
+@pytest.mark.parametrize("reason", ["refusal", "max_tokens", "max_turn_requests"])
+def test_incomplete_acp_turn_is_not_done(chat, reason):
+    gw, live = chat
+    result = turn(gw, live, reason)
+    assert result["stop"] != "done" and reason in result["reason"]
+    assert result["text"] == "partial"
 
 
 def test_partial_answer_survives_a_broken_pipe(chat):

@@ -12,6 +12,12 @@
   An installation of ComfyUI that stopped halfway goes on when you start it again.
 - **One odd answer of a model ends nothing.** The story writer, the film, the phone editor and the clip editor ask again or go on without it. They used to stop, some of them after an hour of work.
 - A message to Claude Code or Codex starts at once in a large project: checking what they may see took 4 seconds in a folder with 112,000 files, now 0.6.
+- **A connector (MCP) that hangs, floods or dies no longer holds a chat up**, and one with a broken tool list leaves the others alone.
+- Nothing is lost when two things happen at once: two agents that edit one file, two chats that start in the same second, and a stop right after a tool ran.
+  A reply that arrives damaged or a summary that was cut off is said, instead of quietly losing words.
+- A scheduled job that was interrupted goes on with its own chat, never with that of a job with a similar name. `every: yes` is refused; it ran every second.
+- After the clock was set back, a program that had died no longer keeps the graphics card's line waiting. In the first minutes after the computer starts, the phone hears of questions too.
+- `vaultone --continue` opens the chat you used last in that folder, and a skill saved by Windows Notepad is found.
 - A brand-new project can be committed from the app, an ended helper job can be removed, and a browser or connector that died is started again.
 - The studio list no longer wipes what you are typing when it refreshes. Text files in older encodings are read everywhere, and a file that can't be read is never written over.
 - Two tasks started together in one folder both get an undo point, and a task that waits for the graphics card says so. `vaultone scout` without internet says that, not "nothing new".

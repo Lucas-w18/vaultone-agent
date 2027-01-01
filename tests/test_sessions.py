@@ -14,11 +14,86 @@ from tests.test_loop import FakeClient
 REPO = Path(__file__).resolve().parents[1]
 
 
+def test_stop_when_showing_a_result_keeps_it_on_resume(project):
+    s = Session.create(project.sessions_dir, "fake", "sys")
+    shown, on_disk = [], []
+
+    def stop(kind, data):
+        if kind == "tool":
+            shown.append(data["content"])
+            on_disk.extend(m["content"] for m in Session.resume(project.sessions_dir, s.id, "sys").messages if m["role"] == "tool")
+            raise KeyboardInterrupt
+
+    client = FakeClient([Response(tool_calls=[ToolCall("list_dir", {})])])
+    with pytest.raises(KeyboardInterrupt):
+        s.run_turn(client, project.dispatcher(project.skills(), approve=lambda *_: True), "list", on_event=stop)
+    result, = [m for m in Session.resume(project.sessions_dir, s.id, "sys").messages if m["role"] == "tool"]
+    assert shown == [result["content"]] == on_disk
+
+
+def test_tool_wrap_up_survives_immediate_save(project):
+    s = Session.create(project.sessions_dir, "fake", "sys")
+    d = project.dispatcher(project.skills(), approve=lambda *_: True)
+    client = FakeClient([Response(tool_calls=[ToolCall("list_dir", {})]), Response(text="done")])
+    s.run_turn(client, d, "list", step_cap=4)
+    assert Session.resume(project.sessions_dir, s.id, "sys").messages == s.messages
+
+
+def test_retrying_a_partial_batch_does_not_double_a_result(project, monkeypatch):
+    s = Session.create(project.sessions_dir, "fake", "sys")
+    dispatcher = project.dispatcher(project.skills(), approve=lambda *_: True)
+    client = FakeClient([Response(tool_calls=[ToolCall("list_dir", {}, ident) for ident in ("a", "b")])])
+    write = s._write
+
+    def fail_once(record):
+        if record.get("message", {}).get("tool_call_id") == "b":
+            monkeypatch.setattr(s, "_write", write)
+            raise OSError("busy")
+        write(record)
+
+    monkeypatch.setattr(s, "_write", fail_once)
+    with pytest.raises(OSError, match="busy"):
+        s.run_turn(client, dispatcher, "list")
+    assert _well_formed(Session.resume(project.sessions_dir, s.id, "sys").messages)
+
+
+def test_partial_summary_is_not_presented_as_complete():
+    msgs = [{"role": "system", "content": "sys"}] + [{"role": "user", "content": str(i)} for i in range(5)]
+    shorter, why = compact(FakeClient([Response(text="half", cut=True)]), msgs, keep_tail=1)
+    assert "failed" in why and "half" not in shorter[1]["content"]
+
+
 @pytest.fixture()
 def project(tmp_path, monkeypatch):
     monkeypatch.setenv("VAULTONE_HOME", str(tmp_path / "home"))
     shutil.copy(REPO / "DELEGATION.md", tmp_path / "DELEGATION.md")
     return Project.at(str(tmp_path), models_path=str(REPO / "models.yaml"))
+
+
+def test_simultaneous_session_id_collision_keeps_chats_separate(tmp_path, monkeypatch):
+    from harness import sessions
+    stamp = sessions.datetime.now()
+    monkeypatch.setattr(sessions, "datetime", type("Clock", (), {"now": lambda *a: stamp}))
+    suffixes = iter(["abcd", "abcd", "1234"])
+    monkeypatch.setattr(sessions.secrets, "token_hex", lambda _: next(suffixes))
+    first = Session.create(str(tmp_path), "one", "sys")
+    second = Session.create(str(tmp_path), "two", "sys")
+    assert first.id != second.id
+    assert Session.resume(str(tmp_path), first.id, "sys").model == "one"
+
+
+def test_session_deleted_between_listing_and_open_is_skipped(tmp_path, monkeypatch):
+    from harness import sessions
+    keep = Session.create(str(tmp_path), "one", "sys")
+    gone = Session.create(str(tmp_path), "two", "sys")
+
+    def row(path, *args):
+        if path == gone.path:
+            os.unlink(path)
+        return _row(path, *args)
+
+    monkeypatch.setattr(sessions, "_row", row)
+    assert [r["id"] for r in Session.list(str(tmp_path))] == [keep.id]
 
 
 def test_save_and_resume_roundtrip(project):
@@ -76,6 +151,15 @@ def test_resume_survives_torn_last_line(project):
     assert again.messages[1]["content"] == "hi"
     again._write({"type": "message", "message": {"role": "user", "content": "next"}})
     assert "next" in json.dumps(Session.resume(project.sessions_dir, s.id, "SYS").messages)
+
+
+def test_continue_uses_the_last_active_chat_in_that_folder(tmp_path):
+    chats = [Session.create(tmp_path, "fake", "sys", workspace="work") for _ in range(2)]
+    first, last = sorted(chats, key=lambda s: s.id, reverse=True)
+    os.utime(first.path, (100, 100))
+    os.utime(last.path, (200, 200))
+    Session.create(tmp_path, "fake", "sys", workspace="elsewhere")
+    assert Session.latest(tmp_path, "work") == last.id
 
 
 def test_torn_utf8_keeps_chats_readable(tmp_path):
@@ -306,6 +390,17 @@ def test_notes_name_their_neighbours_and_a_dead_link_is_found(tmp_path):
     assert notes.faults(home) == ["film links to lost, which does not exist", "nothing links to alone and it links to nothing"]
 
 
+def test_two_handoff_rotations_in_the_same_second(project, monkeypatch):
+    from harness import sessions
+    monkeypatch.setattr(sessions, "HANDOFF_MAX", 1)
+    monkeypatch.setattr(sessions, "now", lambda: "2026-01-01T12:00:00")
+    s = Session.create(project.sessions_dir, "fake", "sys")
+    for task in ("first", "second", "third"):
+        s.append_handoff(project.handoff_path, task, RunResult("done", "ok", [], 1), [])
+    archived = (Path(project.handoff_path).parent / "history").glob("HANDOFF-*.md")
+    assert len(list(archived)) == 2
+
+
 def test_a_long_handoff_is_filed_whole_and_a_new_one_begins(project, monkeypatch):
     from harness import sessions
     p, home = project.handoff_path, os.path.dirname(project.handoff_path)
@@ -345,6 +440,8 @@ def test_note_index_skips_unaddressable_files(tmp_path):
     from harness import notes
     notes.write(str(tmp_path), "trip", "add", "June itinerary", None)
     (tmp_path / "memory" / "Trip Plans.md").touch()
+    (tmp_path / "memory" / "folder.md").mkdir()
+    assert notes.topics(str(tmp_path)) == ["trip"]
     assert "trip: June itinerary" in notes.index(str(tmp_path))
 
 

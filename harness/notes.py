@@ -33,7 +33,10 @@ def _path(home: str, target: str) -> str:
 
 def topics(home: str) -> list[str]:
     d = os.path.join(home, DIR)
-    return sorted(n[:-3] for n in os.listdir(d) if n.endswith(".md") and TOPIC.fullmatch(n[:-3])) if os.path.isdir(d) else []
+    if not os.path.isdir(d):
+        return []
+    with os.scandir(d) as entries:
+        return sorted(e.name[:-3] for e in entries if e.name.endswith(".md") and TOPIC.fullmatch(e.name[:-3]) and e.is_file())
 
 
 def _text(path: str) -> str:

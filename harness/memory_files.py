@@ -139,7 +139,7 @@ def condense(path: str, client) -> str | None:
 def _ask(client, messages) -> str:
     """The model's reply as notes (headings flattened so they never read as entries), or ''."""
     r = client.complete(messages)
-    if getattr(r, "error", None):
+    if getattr(r, "error", None) or getattr(r, "cut", False):
         return ""
     return re.sub(r"^(#{1,6}\s*|---\s*$)", "", (getattr(r, "text", "") or "").strip(), flags=re.M).strip()
 

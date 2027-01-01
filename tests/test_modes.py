@@ -76,6 +76,13 @@ def test_chat_mode_streams_and_never_calls_complete():
     assert deltas == ["he", "llo"] and res.text == "hello" and c.tools_seen == []
 
 
+def test_empty_chat_reply_reports_an_error():
+    events = []
+    res = run_chat(RecordingClient(Response(text=" ")), [{"role": "user", "content": "hi"}],
+                   on_event=lambda kind, data: events.append(kind))
+    assert res.stop_reason == "error" and res.reason and events[-1] == "error"
+
+
 def test_chat_view_strips_agent_tool_traffic():
     msgs = [{"role": "system", "content": "S"}, {"role": "user", "content": "do it"},
             {"role": "assistant", "content": "", "tool_calls": [{"id": "1", "name": "bash", "arguments": {}}]},
@@ -129,6 +136,11 @@ def _http(body: str, sink: list):
         sink.append(json.loads(req.content))
         return httpx.Response(200, text=body)
     return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_ollama_error_body_is_not_an_empty_success():
+    c = ModelClient(_cfg(), http=_http('{"error":"model unloaded"}', []))
+    assert "model unloaded" in c.complete([{"role": "user", "content": "hi"}]).error
 
 
 def test_ollama_stream():
@@ -199,3 +211,29 @@ def test_ollama_stream_returns_tool_calls():
 def test_a_stream_that_breaks_off_is_an_error_and_not_an_answer(body):
     c = ModelClient(_cfg(provider="openai", base_url="http://h/v1"), http=_http(body, []))
     assert c.complete([{"role": "user", "content": "hi"}], on_delta=lambda t: None).error
+
+
+@pytest.mark.parametrize("provider, body", [
+    ("openai", _sse(_piece(content="a"), done=False) + 'data: {"choices":\n\n' + _sse(_piece(content="c"))),
+    ("ollama", '{"message":{"content":"a"}}\n{"message":\n{"message":{"content":"c"},"done":true}\n')])
+def test_a_broken_middle_chunk_is_not_dropped(provider, body):
+    c = ModelClient(_cfg(provider=provider, base_url="http://localhost"), http=_http(body, []))
+    assert c.stream([{"role": "user", "content": "hi"}], lambda _: None).error
+
+
+def test_two_calls_under_one_id_both_run_and_each_result_has_its_own():
+    call = {"id": "same", "function": {"name": "read_file", "arguments": '{"path":"a"}'}}
+    body = json.dumps({"choices": [{"message": {"tool_calls": [call, call]}}]})
+    c = ModelClient(_cfg(provider="openai", base_url="http://localhost"), http=_http(body, []))
+    calls = c.complete([{"role": "user", "content": "hi"}], [TOOL]).tool_calls
+    assert len(calls) == 2 and calls[0].id == "same" != calls[1].id
+
+
+@pytest.mark.parametrize("field, value", [("name", []), ("name", None), ("id", ["a"])])
+def test_bad_tool_identifiers_end_nothing(field, value):
+    call = {"id": "1", "function": {"name": "read_file", "arguments": '{"path":"a"}'}}
+    (call if field == "id" else call["function"])[field] = value
+    sent, body = [], json.dumps({"choices": [{"message": {"tool_calls": [call]}}]})
+    c = ModelClient(_cfg(provider="openai", base_url="http://localhost"), http=_http(body, sent))
+    r = c.complete([{"role": "user", "content": "hi"}], [TOOL])
+    assert not r.error and isinstance(r.tool_calls[0].id, str) and (r.tool_calls[0].name == "read_file") is (field == "id")

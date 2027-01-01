@@ -61,7 +61,7 @@ class Checkpoints:
         return p.stdout
 
     def _init(self) -> None:
-        if not os.path.isdir(self.store):
+        if not os.path.isfile(os.path.join(self.store, "HEAD")):
             os.makedirs(self.store, exist_ok=True)
             subprocess.run([self.git_exe, "init", "--bare", "-q", self.store], check=True,
                            capture_output=True, stdin=subprocess.DEVNULL)

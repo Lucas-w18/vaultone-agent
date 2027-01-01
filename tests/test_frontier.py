@@ -93,6 +93,15 @@ def test_search_sessions(tmp_path):
 
 # ── checkpoints ──────────────────────────────────────────────────────────────
 @pytest.mark.skipif(not shutil.which("git"), reason="git not installed")
+def test_checkpoint_recovers_after_interrupted_init(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    cp = Checkpoints(str(ws), str(tmp_path))
+    os.makedirs(cp.store)  # stopped after mkdir, before git init
+    assert cp.mark("before turn: edit")
+
+
+@pytest.mark.skipif(not shutil.which("git"), reason="git not installed")
 def test_checkpoint_undo(tmp_path):
     ws, home = tmp_path / "ws", tmp_path / "home"
     ws.mkdir()
@@ -178,6 +187,48 @@ def test_mcp_tools_go_through_gate(tmp_path):
         assert d.execute(ToolCall("mcp__calc__add", {"a": 2})).is_error      # schema checked
     finally:
         hub.stop()
+
+
+def test_mcp_bad_tool_list_does_not_break_the_other_connectors(tmp_path):
+    from harness.mcp import StdioServer
+    hub = Hub(str(tmp_path / "none"))
+    broken = FAKE_SERVER.replace('"name": "add"', '"name": None')
+    hub.servers["bad"] = StdioServer("bad", sys.executable, ["-c", broken])
+    hub.servers["ok"] = StdioServer("ok", sys.executable, ["-c", FAKE_SERVER])
+    try:
+        assert [s["name"] for s in hub.specs(["bad", "ok"])] == ["mcp__ok__add"]
+        assert hub.warnings and "bad" in hub.warnings[0]
+    finally:
+        hub.stop()
+
+
+def test_mcp_stop_reaps_and_closes_the_pipes():
+    from harness.mcp import StdioServer
+    server = StdioServer("calc", sys.executable, ["-c", FAKE_SERVER])
+    try:
+        server.start()
+    finally:
+        server.stop()
+    assert server.proc.returncode is not None
+    assert server.proc.stdin.closed and server.proc.stdout.closed
+
+
+def test_mcp_noise_does_not_extend_the_deadline(monkeypatch):
+    from harness import mcp
+    server = mcp.StdioServer("noisy", "unused")
+    server._send = lambda msg: None
+    elapsed = 0
+    monkeypatch.setattr(time, "monotonic", lambda: elapsed)
+
+    class Noise:
+        def get(self, timeout):
+            nonlocal elapsed
+            elapsed += mcp.TIMEOUT / 2
+            return "noise" if elapsed <= mcp.TIMEOUT else '{"id":1,"result":{}}'
+
+    server.lines = Noise()
+    with pytest.raises(mcp.MCPError, match="no answer"):
+        server.request("tools/list", {})
 
 
 
@@ -590,6 +641,31 @@ def test_sandbox_names_the_folders_it_cannot_open(tmp_path, monkeypatch):
     assert seen["input"].count("cd '") == 2                       # missing folders are not asked about
     monkeypatch.setattr(sandbox.subprocess, "run", lambda *x, **k: P(255, err="refused"))
     assert sandbox.closed(cfg, [str(a)]) == [str(a)]               # unreachable: nothing is open
+
+
+def test_sandbox_quotes_apostrophes_in_folder_names(tmp_path, monkeypatch):
+    import shlex
+
+    from harness import sandbox
+    folder = tmp_path / "O'Brien Büro"
+    folder.mkdir()
+    cfg = {"user": "agent", "key": "k", "known_hosts": "kh", "bash": "bash"}
+    scripts = []
+
+    def check(cmd, input, **kw):
+        scripts.append(input)
+        return sandbox.subprocess.CompletedProcess(cmd, 0, "")
+
+    def execute(cmd, timeout, stdin, **kw):
+        scripts.append(stdin)
+        return 255, "", str(tmp_path / "none")
+
+    monkeypatch.setattr(sandbox.subprocess, "run", check)
+    monkeypatch.setattr(sandbox.shell, "execute", execute)
+    sandbox.closed(cfg, [str(folder)])
+    sandbox.run(cfg, str(folder), "pwd", 5)
+    for script in scripts:
+        assert shlex.split(script.splitlines()[0])[:2] == ["cd", folder.as_posix()]
 
 # ── browser ─────────────────────────────────────────────────────────────────
 def _site(tmp_path):

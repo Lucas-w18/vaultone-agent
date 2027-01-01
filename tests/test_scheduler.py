@@ -25,6 +25,13 @@ def test_parse_every():
             parse_every(bad)
 
 
+def test_yaml_boolean_is_not_a_one_second_interval(tmp_path):
+    p = tmp_path / "schedule.yaml"
+    p.write_text("jobs:\n- {name: report, every: yes, prompt: work}\n")
+    with pytest.raises(ValueError, match="interval"):
+        load_prompt_jobs(Project.at(str(tmp_path)), str(p))
+
+
 def test_runs_when_due_and_persists_across_restart(tmp_path):
     clock, ran = Clock(), []
     jobs = [Job("a", 60, lambda: ran.append("a") or "did a"), Job("b", 3600, lambda: ran.append("b"))]
@@ -423,6 +430,23 @@ def test_run_soon_during_scheduler_save(tmp_path, monkeypatch):
         runs = s.tick()
         phone.result()
     assert [r["job"] for r in runs + s.tick()] == ["one", "two"]
+
+
+@pytest.mark.parametrize("first,second", [("one", "one"), ("one two", "one.two")])
+def test_only_the_interrupted_job_resumes(tmp_path, monkeypatch, first, second):
+    p = tmp_path / "schedule.yaml"
+    p.write_text(json.dumps({"jobs": [{"name": name, "every": "1h", "prompt": task}
+                                      for name, task in [(first, "one"), (second, "two")]]}))
+    jobs = load_prompt_jobs(Project.at(str(tmp_path)), str(p))[:2]
+
+    class Crash(FakeClient):
+        def complete(self, messages, tools=None):
+            raise SystemExit
+
+    monkeypatch.setattr(Project, "client", lambda *args: Crash([]))
+    with pytest.raises(SystemExit):
+        jobs[1].fn()
+    assert [j.woken(time.time()) for j in jobs] == [False, True]
 
 
 def test_two_jobs_of_one_name_each_get_a_clock(tmp_path):

@@ -381,6 +381,9 @@ def test_the_phone_hears_of_a_question_and_the_end(gw, repo, monkeypatch):
     monkeypatch.setattr(cloud_chat.notify, "send", lambda home, title, text, **kw: told.append(title))
     live = gw.create("claude", "agent", folder=str(repo))
     monkeypatch.setattr(gw, "_ask", lambda *a: True)
+    with monkeypatch.context() as m:                         # the clock starts at 0 with the computer: for 45 seconds somebody "had the chat open"
+        m.setattr("harness.gateway.core.time.monotonic", lambda: 10.0)
+        assert not live.listeners()
     live.cloud.ask(dict(tool="Bash", target="git push", reason="Ask"))
     gw.send(live, "hello", wait=True)
     until(lambda: len(told) == 2)

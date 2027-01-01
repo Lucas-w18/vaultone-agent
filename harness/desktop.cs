@@ -299,9 +299,12 @@ public static partial class Desktop {
         // Compare full, uncut state after the human wait. Invoke the original element, never a replacement by index.
         // A busy window looks different for a moment after it moved: look again, with the same whole comparison, before giving up.
         for (var tries = 1; ; tries++) {
-            var now = new Reading(r.window, prior.branch);
-            if (now.Same(prior) && Automation.Compare(prior.elements[r.index].element, now.elements[r.index].element))
-                return Act(r, prior.elements[r.index]);
+            var same = false;
+            try {
+                var now = new Reading(r.window, prior.branch);
+                same = now.Same(prior) && Automation.Compare(prior.elements[r.index].element, now.elements[r.index].element);
+            } catch (Exception) { }                  // a busy window can fail to answer at all: that is no answer yet. Only looking is repeated, never the press
+            if (same) return Act(r, prior.elements[r.index]);
             if (tries == 4) return new {error=Stale};
             System.Threading.Thread.Sleep(170);
         }

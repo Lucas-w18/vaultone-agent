@@ -132,6 +132,28 @@ for line in sys.stdin:
 """
 
 
+def test_connector_that_stops_reading_cannot_block_a_large_request(monkeypatch):
+    import time
+
+    from harness import mcp
+    server = SERVER + '''
+    if m["method"] == "tools/list":
+        import time
+        time.sleep(2)
+        break
+'''
+    connector = mcp.StdioServer("stuck", sys.executable, ["-c", server])
+    try:
+        connector.start()
+        monkeypatch.setattr(mcp, "TIMEOUT", .1)
+        start = time.monotonic()
+        with pytest.raises(mcp.MCPError, match="no answer"):
+            connector.call("t", {"text": "x" * 1_000_000})
+        assert time.monotonic() - start < 1.5
+    finally:
+        connector.stop()
+
+
 def test_a_connector_that_crashed_is_started_again(tmp_path):
     (tmp_path / "mcp.json").write_text(json.dumps({"mcpServers": {"x": {"command": sys.executable, "args": ["-c", SERVER]}}}))
     hub = Hub(str(tmp_path / "mcp.json"))
@@ -139,8 +161,10 @@ def test_a_connector_that_crashed_is_started_again(tmp_path):
         name = hub.specs(["x"])[0]["name"]
         with pytest.raises(Exception, match="exited"):
             hub.call(name, {"crash": True})
-        hub.servers["x"].proc.wait(5)
+        failed = hub.servers["x"].proc
+        failed.wait(5)
         assert hub.call(name, {}) == "here"
+        assert failed.stdin.closed and failed.stdout.closed
     finally:
         hub.stop()
 

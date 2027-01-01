@@ -142,7 +142,7 @@ class Skill:
         if os.path.relpath(target, root).replace("\\", "/").split("/")[0].lower() == TRIALS:
             raise PermissionError("the trials of a skill are not for the one who uses it")
         with open(target, encoding="utf-8", errors="replace") as f:
-            return f.read()[:60_000]
+            return f.read(60_000)
 
     def render(self) -> str:
         res = self.resources()
@@ -192,7 +192,7 @@ def _skill_files(root: str):
 
 
 def load_skill_dir(skill_md: str, trusted: bool, warnings: list | None = None) -> Skill:
-    with open(skill_md, encoding="utf-8", errors="replace") as f:
+    with open(skill_md, encoding="utf-8-sig", errors="replace") as f:
         meta, body = split_frontmatter(f.read())
     d = os.path.dirname(os.path.realpath(skill_md))
     errs, warns = validate(meta, os.path.basename(d))

@@ -20,10 +20,12 @@ import queue
 import re
 import subprocess
 import threading
+import time
 from collections.abc import Iterable
 
 import httpx
 
+from . import shell
 from .instructions import read_text
 
 PROTOCOL = "2025-06-18"
@@ -61,6 +63,8 @@ class Server:
                                     "clientInfo": {"name": "vaultone", "version": "0.1"}})
         self._notify("notifications/initialized")
         self.tools = self.request("tools/list", {}).get("tools", [])
+        if not isinstance(self.tools, list) or any(not isinstance(t, dict) or not isinstance(t.get("name"), str) or not t["name"] for t in self.tools):
+            raise MCPError(f"{self.name}: invalid tools/list response")
 
     def request(self, method: str, params: dict) -> dict:
         with self.lock:
@@ -107,10 +111,12 @@ class StdioServer(Server):
         self.proc = None
 
     def start(self) -> None:
+        if self.proc:
+            self.stop()
         env = dict(os.environ, **{k: str(v) for k, v in self.env.items()})
         self.proc = subprocess.Popen([self.command, *self.args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
-                                     env=env, cwd=self.cwd, bufsize=1,
+                                     env=env, cwd=self.cwd, bufsize=1, start_new_session=os.name != "nt",
                                      shell=os.name == "nt" and not os.path.splitext(self.command)[1])
         self.lines: queue.Queue = queue.Queue()
         threading.Thread(target=self._read, args=(self.proc.stdout, self.lines), daemon=True, name=f"mcp-{self.name}").start()
@@ -126,17 +132,30 @@ class StdioServer(Server):
         return self.proc.poll() is None
 
     def _send(self, msg: dict) -> None:
-        self.proc.stdin.write(json.dumps(msg) + "\n")
-        self.proc.stdin.flush()
+        # A full pipe blocks the write itself, before we ever wait for a reply.
+        timer = threading.Timer(TIMEOUT, shell._stop, [self.proc])
+        timer.start()
+        try:
+            self.proc.stdin.write(json.dumps(msg) + "\n")
+            self.proc.stdin.flush()
+        except OSError as e:
+            raise MCPError(f"{self.name}: no answer to {msg['method']}: {e}") from e
+        finally:
+            timer.cancel()
+            timer.join()
 
     def _notify(self, method: str) -> None:
         self._send({"jsonrpc": "2.0", "method": method})
 
     def _exchange(self, msg: dict) -> dict:
+        deadline = time.monotonic() + TIMEOUT
         self._send(msg)
         while True:
             try:
-                line = self.lines.get(timeout=TIMEOUT)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise queue.Empty
+                line = self.lines.get(timeout=remaining)
             except queue.Empty:
                 raise MCPError(f"{self.name}: no answer to {msg['method']} in {TIMEOUT:.0f}s") from None
             if line is None:
@@ -149,8 +168,10 @@ class StdioServer(Server):
                 return reply                          # anything else: notifications, or requests we do not serve
 
     def stop(self) -> None:
-        if self.proc and self.proc.poll() is None:
-            self.proc.terminate()
+        if self.proc:
+            with self.proc:
+                if self.proc.poll() is None:
+                    shell._stop(self.proc)  # a launcher can leave its child holding both pipes
 
 
 class HttpServer(Server):

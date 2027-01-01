@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vaultone"
-version = "0.4.1"
+version = "0.5.0"
 description = "A personal AI workspace on your computer: persistent agents, a studio for film, images, music and games, clear permissions, any local or cloud model"
 readme = "README.md"
 keywords = ["agent", "ai-agent", "llm", "ollama", "local-llm", "permissions", "harness", "comfyui"]

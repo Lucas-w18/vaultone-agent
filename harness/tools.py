@@ -19,6 +19,7 @@ import os
 import re
 import shlex
 import shutil
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,6 +36,7 @@ from .models.types import ToolCall
 from .repomap import SKIP_DIRS
 
 MAX_OUTPUT = 20_000
+WRITING = threading.Lock()         # one file tool at a time: two agents edited one old text, and the first change was gone
 PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
 LIST_LIMIT = 500
 GLOB_SCAN_LIMIT = 20_000
@@ -688,8 +690,9 @@ class Dispatcher:
                 from . import web
                 return ToolResult(_clip(web.UNTRUSTED.format(url=name.split("__")[1]) + self.mcp.call(name, args)), False, decision)
             tool = getattr(self, "_t_" + name)
-            if name in ("write_file", "edit_file") and memory_files.is_journal(str(args.get("path") or "")):
-                with memory_files.journal_lock(self._path(args["path"])):
+            if name in ("write_file", "edit_file"):
+                journal = memory_files.is_journal(str(args.get("path") or ""))
+                with WRITING, memory_files.journal_lock(self._path(args["path"])) if journal else contextlib.nullcontext():
                     out = tool(**args)
             else:
                 out = tool(**args)
@@ -800,7 +803,7 @@ class Dispatcher:
         ap = self._path(path)
         with open(ap, encoding="utf-8", newline="") as f:
             before = f.read()
-        if "\r\n" in before and "\r\n" not in old_string:    # read_file shows a Windows file without its \r
+        if "\r\n" in before:    # read_file shows a Windows file without its \r
             old_string, new_string = (x.replace("\r\n", "\n").replace("\n", "\r\n") for x in (old_string, new_string))
         n = before.count(old_string)
         if not old_string or n == 0:

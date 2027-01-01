@@ -62,8 +62,13 @@ class Goal:
         with contextlib.suppress(OSError, ValueError, TypeError):
             return Progress(**json.loads(path.read_text(encoding="utf-8")))
 
-    def save(self):
-        _atomic_write(str(self.path), json.dumps(asdict(self.p), ensure_ascii=False))
+    def save(self, *, release_on_error=False):
+        try:
+            _atomic_write(str(self.path), json.dumps(asdict(self.p), ensure_ascii=False))
+        except BaseException:
+            if release_on_error:
+                self.release()
+            raise
 
     def claim(self):
         # A second gateway or a terminal can open the same saved chat.
@@ -120,7 +125,7 @@ class Goal:
             if not self.active and not self.claim():
                 return False, self.status()
             p.state = "stopped"
-            self.save()
+            self.save(release_on_error=not running)
             return not running, "Stopping the goal."
         if self.session.mode == "chat":
             return False, "Use /mode agent to work on a goal with tools."
@@ -132,7 +137,7 @@ class Goal:
             p.images.extend(images or [])
             p.voice |= voice
             p.state, p.report = "running", ""
-            self.save()
+            self.save(release_on_error=not running)
             return not running, "I'll take that into the next round."
         if not self.claim():
             return False, self.status()
@@ -142,7 +147,7 @@ class Goal:
         with contextlib.suppress(ValueError):
             hours = max(.001, float(os.getenv("VAULTONE_GOAL_HOURS", HOURS)))
         self.p = Progress(arg, source, self.session.model, time.time() + hours * 3600, turns, images=images or [])
-        self.save()
+        self.save(release_on_error=True)
         return True, ""
 
     def guard(self):
@@ -186,7 +191,7 @@ class Goal:
                     p.repeats = 0 if changed else p.repeats + 1
                     p.missing = why
                     if p.repeats < 3:
-                        self.save()
+                        self.save(release_on_error=True)
                         continue
                     verdict, why = "stalled", "Three checks without progress. " + why
                 try:

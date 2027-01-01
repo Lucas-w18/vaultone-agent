@@ -112,7 +112,7 @@ class Live:
         self.base = 0                         # id of events[0] after trimming
         self.auto = False                     # approve every Ask (agent permissions: auto, or /auto on)
         self.voice = False                    # hands-free turns must always ask, even in auto mode
-        self.seen = 0.0                       # last time a phone was waiting for events
+        self.seen = float("-inf")             # last time a phone was waiting for events
         self.card = None
         self.refresh_agent = False
         self.working = False                  # a message in this chat is being answered, or stands in line

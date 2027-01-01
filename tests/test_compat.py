@@ -103,6 +103,13 @@ def test_validation_lenient_on_cosmetic_strict_on_identity():
     assert len(line) <= len("- long-desc: ") + 203          # index is short; load_skill has the rest
 
 
+def test_skill_with_windows_bom(tmp_path):
+    skill = tmp_path / "note"
+    skill.mkdir()
+    (skill / "SKILL.md").write_bytes(b"\xef\xbb\xbf---\r\nname: note\r\ndescription: Notes\r\n---\r\nRead")
+    assert discover([(str(tmp_path), False)]).get("note").body == "Read"
+
+
 def test_bad_allowed_tools_is_strict(tmp_path):
     d = tmp_path / "s" / "bad-tools"
     d.mkdir(parents=True)
@@ -119,6 +126,17 @@ def test_search_dirs_order_and_trust(tmp_path):
     assert any(n.endswith(".hermes/skills") for n in names) and any(n.endswith(".pi/agent/skills") for n in names)
     assert [t for _, t in dirs] == [True, False, False, False, False, False, False, True, True]
     assert names[-1].endswith("harness/builtin_skills")                 # shipped with the harness, last
+
+
+def test_large_skill_resource_only_reads_the_part_it_returns(monkeypatch):
+    import builtins
+    from unittest.mock import mock_open
+
+    skill = local_skillset().get("good-skill")
+    opened = mock_open(read_data="a" * 100_000)
+    monkeypatch.setattr(builtins, "open", opened)
+    assert len(skill.read_resource("big.txt")) == 60_000
+    opened.return_value.read.assert_called_once_with(60_000)
 
 
 def test_progressive_disclosure():

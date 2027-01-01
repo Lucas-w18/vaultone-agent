@@ -78,6 +78,45 @@ def test_append_preserves_utf16(env, encoding):
     assert p.read_bytes() == "\ufeffone\ntwo\r\nthree".encode(encoding)
 
 
+def test_concurrent_edits_to_different_lines_both_stick(tmp_path, monkeypatch):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from harness import tools
+    p = tmp_path / "text.txt"
+    p.write_bytes(b"a\nb\n")
+    writing, second_done = threading.Event(), threading.Event()
+    write = tools._write_text
+
+    def slow(path, content):
+        if content == "A\nb\n":
+            writing.set()
+            second_done.wait(.5)
+        write(path, content)
+
+    monkeypatch.setattr(tools, "_write_text", slow)
+
+    def edit(letter):
+        d = Dispatcher(str(tmp_path), None, jail=str(tmp_path))
+        return d.execute(call("edit_file", path=p.name, old_string=letter, new_string=letter.upper()))
+
+    with ThreadPoolExecutor() as pool:
+        first = pool.submit(edit, "a")
+        assert writing.wait(3)
+        second = edit("b")
+        second_done.set()
+        assert not first.result().is_error and not second.is_error
+    assert p.read_bytes() == b"A\nB\n"
+
+
+def test_edit_preserves_crlf_when_old_string_includes_it(tmp_path):
+    p = tmp_path / "a.txt"
+    p.write_bytes(b"a\r\nb\r\n")
+    d = Dispatcher(str(tmp_path), None, jail=str(tmp_path))
+    r = d.execute(call("edit_file", path=p.name, old_string="a\r\nb", new_string="x\ny"))
+    assert not r.is_error and p.read_bytes() == b"x\r\ny\r\n"
+
+
 def test_glob_literal_base(env):
     _, ws, d, _ = env
     for folder in ("build[1]", "build1"):
@@ -222,8 +261,22 @@ def test_empty_reply_mid_task_gets_one_nudge(env):
     res = run(fc, [{"role": "user", "content": "x"}], d)
     assert res.stop_reason == "done" and res.text == "all saved"
     assert "reply was empty" in fc.seen[2][-1]["content"]
-    res = run(FakeClient([Response(text=""), Response(text="")]), [{"role": "user", "content": "x"}], d)
-    assert res.stop_reason == "done" and res.steps == 2                  # only one nudge per turn
+
+
+def test_second_empty_reply_is_an_error(env):
+    res = run(FakeClient([Response(), Response()]), [{"role": "user", "content": "x"}], env[2])
+    assert res.stop_reason == "error" and res.reason and res.steps == 2  # only one nudge per turn
+
+
+def test_work_that_ends_without_a_word_is_done(env):
+    res = run(FakeClient([Response(tool_calls=[call("list_dir", path=".")]), Response(), Response()]), [{"role": "user", "content": "x"}], env[2])
+    assert res.stop_reason == "done" and not res.reason
+
+
+def test_review_replaces_the_whole_draft_including_its_cut_prefix(env):
+    fc = FakeClient([Response(text="draft ", cut=True), Response(text="end"), Response(text="corrected")])
+    res = run(fc, [{"role": "user", "content": "x"}], env[2], review=lambda: "check again")
+    assert res.text == "corrected"
 
 
 def test_loop_warns_before_the_step_cap(env):

@@ -34,6 +34,43 @@ def write(text="ready"):
     return Response(tool_calls=[ToolCall("write_file", {"path": "proof.txt", "content": text})])
 
 
+def test_failed_initial_save_releases_the_goal(tmp_path, monkeypatch):
+    s = Session.create(str(tmp_path), "fake", "sys")
+
+    def fail(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(goals, "_atomic_write", fail)
+    with pytest.raises(OSError, match="disk full"):
+        s.goal.request("finish", "terminal")
+    other = Session.resume(str(tmp_path), s.id, "sys").goal
+    try:
+        assert not s.goal.active and other.claim()
+    finally:
+        other.release()
+        s.goal.release()
+
+
+def test_failed_save_between_rounds_releases_the_goal(tmp_path, monkeypatch):
+    import contextlib
+    from types import SimpleNamespace
+
+    s = Session.create(str(tmp_path), "fake", "sys")
+    goal = s.goal
+    assert goal.request("finish", "terminal")[0]
+    monkeypatch.setattr(goal, "round", lambda *args: None)
+    monkeypatch.setattr(goal, "check", lambda *args: ("not yet", "unfinished", False))
+    card = SimpleNamespace(next_step=lambda client: None)
+
+    def fail(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(goals, "_atomic_write", fail)
+    with pytest.raises(OSError, match="disk full"):
+        goal.work(lambda: contextlib.nullcontext((card, None)), SimpleNamespace(dispatcher=None), str(tmp_path), None, None, None)
+    assert not goal.active
+
+
 def test_command_is_fixed_and_rerun_through_gate(chat, monkeypatch):
     gw, live, replies, sent = chat
     answers = iter(["[exit 1] missing", "[exit 0] passed"])

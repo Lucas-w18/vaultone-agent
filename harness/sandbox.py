@@ -52,12 +52,16 @@ def _ssh(cfg: dict) -> list[str]:
 NO_WS = "__vaultone_no_workspace__"
 
 
+def _quote(path: str) -> str:
+    return "'" + path.replace("'", "'\"'\"'") + "'"
+
+
 def closed(cfg: dict, folders: list[str]) -> list[str]:
     """The folders the sandbox account cannot open (one SSH call). Unreachable sandbox = all of them."""
     folders = [f for f in dict.fromkeys(folders) if f and os.path.isdir(f)]
     if not folders:
         return []
-    script = "".join(f"cd '{f.replace(chr(92), '/')}' 2>/dev/null || echo 'CLOSED {f}'\n" for f in folders)
+    script = "".join(f"cd {_quote(f.replace(chr(92), '/'))} 2>/dev/null || echo {_quote('CLOSED ' + f)}\n" for f in folders)
     try:
         p = subprocess.run(_ssh(cfg) + [f"& '{cfg['bash']}' -s"], input=script, capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=30)
@@ -72,7 +76,7 @@ def run(cfg: dict, workspace: str, command: str, timeout: int) -> str:
     """Run one command as the sandbox account. The script goes on stdin, so no quoting survives two shells badly; the
     exit code comes back in the text, because the PowerShell in between reports every failure as 1."""
     started, mark = time.monotonic(), f"__vaultone_{secrets.token_hex(6)}"
-    script = f"cd '{workspace.replace(chr(92), '/')}' || {{ echo {NO_WS}; exit 97; }}\n{shell.wrapped(command, timeout, mark)}"
+    script = f"cd {_quote(workspace.replace(chr(92), '/'))} || {{ echo {NO_WS}; exit 97; }}\n{shell.wrapped(command, timeout, mark)}"
     remote = f"& '{cfg['bash']}' -s"                 # the account's login shell is PowerShell
     code, text, path = shell.execute(_ssh(cfg) + [remote], timeout + GRACE, stdin=script, last=mark)
     with contextlib.suppress(OSError):

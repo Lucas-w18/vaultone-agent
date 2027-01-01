@@ -153,13 +153,13 @@ def process(folder, job, app, exe, ask, **options):
         if not _probe(command, folder, app, env):
             raise Unchecked
         group = dict(creationflags=sp.CREATE_NEW_PROCESS_GROUP) if os.name == "nt" else dict(start_new_session=True)
-        proc = sp.Popen([*exe, *app.argv(command, **options)], cwd=app.workspace, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE,
-                        encoding="utf-8", errors="replace", env=env, **group)
-        try:
-            yield proc
-        finally:
-            if proc.poll() is None:
-                stop(proc)
+        with sp.Popen([*exe, *app.argv(command, **options)], cwd=app.workspace, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE,
+                      encoding="utf-8", errors="replace", env=env, **group) as proc:
+            try:
+                yield proc
+            finally:
+                if proc.poll() is None:
+                    stop(proc)
 
 
 def stop(proc):

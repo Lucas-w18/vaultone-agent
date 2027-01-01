@@ -162,6 +162,7 @@ def test_an_edit_stopped_halfway_is_cut_again_whole(tmp_path, monkeypatch):
     c, cuts = _cut(tmp_path, monkeypatch), []
     monkeypatch.setattr(clip_edit.gpu, "model_turn", lambda *a, **k: contextlib.nullcontext())
     monkeypatch.setattr(media, "unload_llms", lambda: None)
+    monkeypatch.setattr(clip_edit.qa, "VLM", "before")       # the edit sets it for its own process; here it stayed for every test after this one
     c.save("clips.json", [])
     c.save("script.json", {"hook": "h", "shots": [{"say": "one"}]})
     for name in ("shot1.mp4", "music.mp3"):                  # stopped at shot 2: no brief yet

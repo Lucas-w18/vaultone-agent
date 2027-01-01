@@ -66,6 +66,13 @@ def lock_path(home: str | None = None) -> str:
 
 
 # ── the line ─────────────────────────────────────────────────────────────────
+def _fresh(path: str, seconds: float) -> bool:
+    # A clock rollback left a dead waiter's timestamp an hour in the future.
+    with contextlib.suppress(OSError):
+        return abs(time.time() - os.path.getmtime(path)) < seconds
+    return False
+
+
 class _Place:
     """A place in the line for the model: a small file whose name sorts by when its turn comes. A waiter keeps it fresh;
     one that died goes stale and is passed over."""
@@ -86,7 +93,7 @@ class _Place:
             if other >= self.name:
                 return True
             with contextlib.suppress(OSError):   # it left just now
-                if time.time() - os.path.getmtime(os.path.join(self.folder, other)) < WAITING_FRESH:
+                if _fresh(os.path.join(self.folder, other), WAITING_FRESH):
                     return False
                 os.remove(os.path.join(self.folder, other))
         return True
@@ -105,9 +112,8 @@ def ahead(turn: dict | None = None) -> bool:
     folder = lock_path(mine["home"]) + ".line"
     with contextlib.suppress(OSError):
         for name in os.listdir(folder) if stops else ():
-            with contextlib.suppress(OSError):
-                if name.rsplit("-", 1)[-1] in stops and time.time() - os.path.getmtime(os.path.join(folder, name)) < WAITING_FRESH:
-                    return True
+            if name.rsplit("-", 1)[-1] in stops and _fresh(os.path.join(folder, name), WAITING_FRESH):
+                return True
     return False
 
 
@@ -273,13 +279,11 @@ def chat_waits() -> bool:
     folder = lock_path(_held["home"] if _held else None) + ".line"
     if paused(_held["home"] if _held else None) or not os.path.isdir(folder):
         return False
-    return any(n.endswith("-owner") for n in os.listdir(folder))
+    return any(n.endswith("-owner") and _fresh(os.path.join(folder, n), WAITING_FRESH) for n in os.listdir(folder))
 
 
 def _lingers(home: str | None) -> bool:
-    with contextlib.suppress(OSError):
-        return time.time() - os.path.getmtime(lock_path(home) + ".owner") < LINGER
-    return False
+    return _fresh(lock_path(home) + ".owner", LINGER)
 
 
 def _note(turn: dict, on: bool = True) -> None:
@@ -368,11 +372,7 @@ class LongTurn:
 
     def next_step(self, client) -> None:
         """Between two steps: let one waiter in, then make sure our model is the loaded one again."""
-        try:
-            wanted = time.time() - os.path.getmtime(self._waiting) < WAITING_FRESH
-        except OSError:
-            wanted = False
-        if wanted:
+        if _fresh(self._waiting, WAITING_FRESH):
             with self.released():
                 time.sleep(self.GAP)
             client.activate()
@@ -405,10 +405,7 @@ def model_turn(home: str | None = None, *, timeout: float = 3600.0, poll: float 
     place = _Place(path, kind, since or came)
 
     def may() -> bool:
-        first = place.first()
-        with contextlib.suppress(OSError):
-            return first and (not spare or time.time() - os.path.getmtime(path + ".wanted") >= QUIET)
-        return first
+        return place.first() and not (spare and _fresh(path + ".wanted", QUIET))
     over, seen, began = threading.Event(), [], 0.0
     try:
         with file_lock(path, timeout=timeout, poll=poll, on_wait=on_wait, on_poll=waiting, may=may if timeout else None,
