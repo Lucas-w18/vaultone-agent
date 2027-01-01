@@ -70,6 +70,12 @@ public class Paperwork : Form {
             var command = File.ReadAllText(path);
             if (command == "change") field.Text = "Changed";
             else if (command == "move") { Left += 30; Width += 50; }
+            else if (command == "blink") {
+                send.Enabled = false;
+                var back = new Timer {Interval=250};
+                back.Tick += delegate { back.Stop(); send.Enabled = true; };
+                back.Start();
+            }
             else if (command == "branch") {
                 var group = new Panel { AccessibleName="Section" };
                 group.Controls.Add(new Label {Text="Section"});
@@ -284,6 +290,15 @@ def test_move_and_resize(form, tmp_path):
     window = number(call(form, "list"), "Paperwork")
     page = call(form, "read", window=window)
     change(tmp_path, "move")
+    result = call(form, "press", ref=number(page, "Send"))
+    assert not result.is_error, result.content
+    wait_for(lambda: (tmp_path / "sent").exists())
+
+
+def test_a_window_that_settles_again_is_not_given_up(form, tmp_path):
+    # a window that had just moved looked different for a moment on a slow computer, and the press was refused (12-31)
+    page = call(form, "read", window=number(call(form, "list"), "Paperwork"))
+    change(tmp_path, "blink")
     result = call(form, "press", ref=number(page, "Send"))
     assert not result.is_error, result.content
     wait_for(lambda: (tmp_path / "sent").exists())

@@ -296,11 +296,15 @@ public static partial class Desktop {
             last = new Reading(r.window, r.index < 0 ? null : prior.elements[r.index]);
             return new {last.controls, last.cut, last.omitted};
         }
-        var now = new Reading(r.window, prior.branch);
         // Compare full, uncut state after the human wait. Invoke the original element, never a replacement by index.
-        if (!now.Same(prior) || !Automation.Compare(prior.elements[r.index].element, now.elements[r.index].element))
-            return new {error=Stale};
-        return Act(r, prior.elements[r.index]);
+        // A busy window looks different for a moment after it moved: look again, with the same whole comparison, before giving up.
+        for (var tries = 1; ; tries++) {
+            var now = new Reading(r.window, prior.branch);
+            if (now.Same(prior) && Automation.Compare(prior.elements[r.index].element, now.elements[r.index].element))
+                return Act(r, prior.elements[r.index]);
+            if (tries == 4) return new {error=Stale};
+            System.Threading.Thread.Sleep(170);
+        }
     }
 
     public static void Serve() {
