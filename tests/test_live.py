@@ -21,6 +21,28 @@ def test_recorder_keeps_steps_compact_and_skips_tokens(tmp_path):
     assert live.Recorder(str(tmp_path), "@income") and len(live.read(str(tmp_path), "@income")) == 1   # a new run starts clean
 
 
+def test_a_named_job_does_not_replace_the_agents_live_view(tmp_path):
+    home = str(tmp_path)
+    live.Recorder(home, "@writer").end("done", "agent")
+    live.Recorder(home, "writer").end("done", "other")
+    assert live.read(home, "@writer")[-1]["text"] == "agent"
+
+
+def test_live_view_keeps_complete_steps_before_a_torn_character(tmp_path):
+    home = str(tmp_path)
+    live.Recorder(home, "@writer")("thinking", {})
+    with open(live.path(home, "@writer"), "ab") as f:
+        f.write(b'{"kind":"assistant","text":"\xe2')
+    assert live.read(home, "@writer")[-1]["kind"] == "thinking"
+
+
+def test_unfinished_progress_does_not_break_studio(tmp_path):
+    work = tmp_path / "media" / "ad-work" / "job"
+    work.mkdir(parents=True)
+    (work / "progress.json").write_text("{}")
+    assert live.latest_stage(str(tmp_path)) is None
+
+
 def test_stage_of_the_newest_ad_and_what_the_card_says(tmp_path):
     w = tmp_path / "media" / "ad-work" / "20261211-ad"
     w.mkdir(parents=True)

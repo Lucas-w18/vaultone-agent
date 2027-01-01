@@ -1,5 +1,6 @@
 """Phone gateway: bind allowlist, auth, CSRF/Origin/Host, Ask expiry, chat
 mode = zero tools, and the same built-in Nevers as the REPL."""
+import contextlib
 import http.client
 import json
 import os
@@ -625,6 +626,114 @@ def test_agent_edit_refreshes_live_chats(project, tmp_path):
     assert idle.session.mode == "chat"
 
 
+def test_failed_turn_start_leaves_chat_ready(project, monkeypatch):
+    gw, _ = make_gw(project, [])
+    live = gw.create(None, "chat")
+
+    def fail(thread):
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as m:
+        m.setattr(threading.Thread, "start", fail)
+        with pytest.raises(GatewayError):
+            gw.send(live, "hello")
+    assert not live.working and not gw.transcript(live)
+    assert not live.events
+
+
+def test_posix_shell_releases_terminal_on_exit_and_failed_spawn(monkeypatch):
+    from types import SimpleNamespace
+
+    from harness.gateway.terminal import _PosixShell
+
+    monkeypatch.setattr(_PosixShell, "resize", lambda *_: None)
+    for failed in (False, True):
+        master, child = os.pipe()
+        monkeypatch.setitem(sys.modules, "pty", SimpleNamespace(openpty=lambda: (master, child)))
+        try:
+            if failed:
+                with pytest.raises(FileNotFoundError):
+                    _PosixShell(80, 24, ".", {"SHELL": "missing-shell-for-test"})
+            else:
+                with monkeypatch.context() as m:
+                    m.setattr(subprocess, "Popen", lambda *a, **kw: SimpleNamespace(wait=lambda: None))
+                    assert _PosixShell(80, 24, ".", {"SHELL": "sh"}).read() == ""
+            for fd in (master, child):
+                with pytest.raises(OSError):
+                    os.fstat(fd)
+        finally:
+            for fd in (master, child):
+                with contextlib.suppress(OSError):
+                    os.close(fd)
+
+
+def test_shutdown_closes_phone_shell(project, monkeypatch):
+    gw, _ = make_gw(project, [])
+    stopped = threading.Event()
+    monkeypatch.setattr(gw.terminal, "close", stopped.set)
+    gw.shutdown()
+    assert stopped.is_set()
+
+
+def test_local_reconnect_during_answer_save_shows_it_once(project, monkeypatch):
+    gw, _ = make_gw(project, [Response(text="answer")])
+    live = gw.create(None, "chat")
+    write, snapshots = live.session._write, []
+
+    def capture(record):
+        write(record)
+        if record.get("message", {}).get("role") == "assistant":
+            snapshots.append(gw.describe(live))
+
+    monkeypatch.setattr(live.session, "_write", capture)
+    gw.send(live, "question", wait=True)
+    view, = snapshots
+    words = [m["text"] for m in view["transcript"]]
+    words.extend(e["data"]["text"] for e in live.wait_events(view["next_event"], 0) if e["kind"] == "assistant")
+    assert words == ["question", "answer"]
+
+
+@pytest.mark.parametrize("settings", ["rules", "schedules"])
+def test_concurrent_phone_settings_keep_both_changes(project, monkeypatch, settings):
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    from harness.gateway import cloud_chat, rules
+
+    gw, _ = make_gw(project, [])
+    if settings == "schedules":
+        gw.scheduler = SimpleNamespace(from_now=lambda _: None)
+
+        def change(sid):
+            chat = SimpleNamespace(session=SimpleNamespace(id=sid), cloud=SimpleNamespace(view=dict))
+            cloud_chat.repeat(gw, chat, {"text": sid, "at": "09:30"})
+        module, keys = cloud_chat, ("a", "b")
+    else:
+        def change(label):
+            gw.rules({"label": label, "to": "never"})
+        module, keys = rules, ("Read files", "Write and change files")
+    saving, saved = threading.Event(), threading.Event()
+    write = module._atomic_write
+
+    def pause(path, text):
+        if not saving.is_set():
+            saving.set()
+            saved.wait(.3)
+        write(path, text)
+        saved.set()
+
+    monkeypatch.setattr(module, "_atomic_write", pause)
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(change, keys[0])
+        assert saving.wait(2)
+        change(keys[1])
+        first.result()
+    if settings == "schedules":
+        assert set(cloud_chat.repeats(gw)) == set(keys)
+    else:
+        assert [t["state"] for t in gw.rules()["things"] if t["label"] in keys] == ["never", "never"]
+
+
 def test_done_snapshot_is_idle(project, monkeypatch):
     gw, _ = make_gw(project, [])
     live = gw.create(None, "chat")
@@ -727,6 +836,36 @@ def test_model_change_stays_in_original_chat():
       sid="b"; await Promise.resolve();
       return paths;
     """) == ["/api/sessions/a/model", "/api/sessions/a/mode"]
+
+
+def test_reconnecting_after_a_photo_does_not_restore_a_sent_message():
+    assert _phone("""
+      globalThis.EventSource=class {};
+      sid="a"; busy=true;
+      let last=said("look", 1);
+      logEl.querySelectorAll=()=>[last];
+      openSession=async()=>{busy=false; last=said("look"); return true;};
+      subscribe(1); es.onerror(); await es.onopen();
+      return $("text").value;
+    """) == ""
+
+
+def test_past_chats_belong_to_the_selected_coding_app():
+    assert _phone("""
+      who="codex";
+      chatRows=[{first:"other",model:"claude",folder:"repo"},{first:"mine",model:"codex",folder:"repo"}];
+      renderChats();
+      return $("chat-list").children.map(c=>c.children[0]?.textContent || c.textContent);
+    """) == ["mine"]
+
+
+def test_search_names_the_coding_app():
+    assert _phone("""
+      people=[{who:"codex",provider:"cloud",name:"Codex",ts:0}];
+      chatRows=[{id:"a",first:"a project",last:"ok",model:"codex",folder:"repo",updated:1}];
+      $("home-find").value="project"; drawHome();
+      return $("home-list").children[0].children[0].children[1].textContent;
+    """) == "Codex: ok"
 
 
 def test_send_keeps_next_draft():

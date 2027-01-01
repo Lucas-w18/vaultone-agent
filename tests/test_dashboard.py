@@ -156,6 +156,12 @@ def test_dashboard_endpoints_and_run_now(server, tmp_path, monkeypatch):
     assert any(i["file"] == "x.png" and i["agent"] == "income" for i in m["items"])
 
 
+def test_contacts_skip_a_broken_run(server, temp_home):
+    (temp_home / "schedule_log.jsonl").write_text('null\n{"job":"@income","ts":"today"}\n')
+    assert server.authed("GET", "/api/contacts").status == 200
+    assert len(dashboard.runs(str(temp_home))) == 1
+
+
 def test_hook_versions_of_one_ad_are_one_card(tmp_path):
     import json as _json
 

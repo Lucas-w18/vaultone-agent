@@ -87,8 +87,10 @@ def fetch(url: str, to: str, size: int = 0, sha256: str = "", say=print, http: h
     os.makedirs(os.path.dirname(to), exist_ok=True)
     part, http = to + ".part", http or httpx.Client(follow_redirects=True, timeout=httpx.Timeout(30, read=120))
     shown, began, first, name = 0.0, time.monotonic(), 0, os.path.basename(to)
+    restart = False
     for attempt in range(6):
-        have = os.path.getsize(part) if os.path.isfile(part) else 0
+        have = os.path.getsize(part) if not restart and os.path.isfile(part) else 0
+        restart = False
         if size and have == size:
             break
         if size and have > size:
@@ -97,6 +99,9 @@ def fetch(url: str, to: str, size: int = 0, sha256: str = "", say=print, http: h
             with http.stream("GET", url, headers={"Range": f"bytes={have}-"} if have else {}) as r:
                 if r.status_code in (401, 403, 404):          # asking again won't change it
                     raise Refused(r.status_code, f"{url.split('?')[0]} answered {r.status_code}")
+                if r.status_code == 416 and have and attempt < 5:
+                    restart = True               # the partial file can outlive a release
+                    continue
                 if r.status_code not in (200, 206):
                     raise OSError(f"{url.split('?')[0]} answered {r.status_code}")
                 have = first = have if r.status_code == 206 else 0

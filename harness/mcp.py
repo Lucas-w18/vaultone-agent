@@ -238,6 +238,8 @@ class Hub:
             return
         try:
             cfg = json.loads(read_text(config_path)).get("mcpServers") or {}
+            if not isinstance(cfg, dict):
+                raise ValueError("mcpServers must be an object keyed by server name")
         except (OSError, ValueError, AttributeError) as e:
             self.warnings.append(f"mcp.json unreadable: {e}")
             return

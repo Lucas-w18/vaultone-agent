@@ -108,6 +108,10 @@ def compact(client: ModelClient, messages: list[dict], keep_tail: int = KEEP_TAI
     return head + [note] + tail, reason
 
 
+def _record(ev) -> bool:
+    return isinstance(ev, dict) and (ev.get("type") != "message" or isinstance(ev.get("message"), dict) and "role" in ev["message"])
+
+
 @functools.lru_cache(maxsize=1024)
 def _row(path: str, _changed: int, _size: int) -> dict:
     """What a list of chats says about one. The app asks every few seconds and nearly all are as they were."""
@@ -118,6 +122,8 @@ def _row(path: str, _changed: int, _size: int) -> dict:
             try:
                 ev = json.loads(line)
             except (json.JSONDecodeError, UnicodeDecodeError):
+                continue
+            if not _record(ev):
                 continue
             if ev.get("type") in ("meta", "mode", "model"):
                 folder = ev.get("cloud", {}).get("folder", folder)
@@ -132,7 +138,11 @@ def _row(path: str, _changed: int, _size: int) -> dict:
                 if role in ("user", "assistant") and isinstance(text, str) and text.strip():
                     last = text
             elif ev.get("type") == "snapshot" and "points" in ev:            # rewound: what came after is not what this chat says last
-                last = next((m["content"] for m in reversed(ev["messages"]) if m.get("role") in ("user", "assistant") and m.get("content")), "")
+                n = len(ev["messages"])
+                if not n:
+                    first_user, scheduled = "", False
+                last = next((text for m in reversed(ev["messages"]) if m.get("role") in ("user", "assistant")
+                             and (text := m.get("display", m.get("content")))), "")
     return {"id": os.path.basename(path)[:-6], "model": model, "mode": mode, "messages": n, "first": first_user, "last": " ".join(last[:400].split()), "scheduled": scheduled,
             **({"folder": folder} if folder else {})}
 
@@ -193,6 +203,8 @@ class Session:
                     ev = json.loads(line)
                 except (json.JSONDecodeError, UnicodeDecodeError):
                     continue                      # a torn last line from a crash
+                if not _record(ev):
+                    continue
                 if ev.get("type") == "meta":
                     s.cloud = ev.get("cloud")
                     s.model, s.workspace = ev.get("model", ""), ev.get("workspace") or ""

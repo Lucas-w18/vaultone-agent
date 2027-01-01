@@ -390,7 +390,7 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
         from .checkpoints import checkpoint
         checkpoint(d.workspace, proj.home, f"{name}: {task[:200]}")
         from . import live
-        rec = live.Recorder(project.home, name)          # the phone's Live view of this run
+        rec = live.Recorder(project.home, job.name)      # the phone's Live view of this run
 
         def on_event(kind, data):
             rec(kind, data)

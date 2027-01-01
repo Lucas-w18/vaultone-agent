@@ -18,6 +18,8 @@
 - A scheduled job that was interrupted goes on with its own chat, never with that of a job with a similar name. `every: yes` is refused; it ran every second.
 - After the clock was set back, a program that had died no longer keeps the graphics card's line waiting. In the first minutes after the computer starts, the phone hears of questions too.
 - `vaultone --continue` opens the chat you used last in that folder, and a skill saved by Windows Notepad is found.
+- After a lost connection the app shows each answer once. Two phones that change settings at the same moment both keep their change, and past chats with Claude Code or Codex stand under their own name.
+- One damaged line in a saved file no longer hides the chat list, the morning digest or an agent's live view.
 - A brand-new project can be committed from the app, an ended helper job can be removed, and a browser or connector that died is started again.
 - The studio list no longer wipes what you are typing when it refreshes. Text files in older encodings are read everywhere, and a file that can't be read is never written over.
 - Two tasks started together in one folder both get an undo point, and a task that waits for the graphics card says so. `vaultone scout` without internet says that, not "nothing new".

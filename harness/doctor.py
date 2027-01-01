@@ -72,8 +72,11 @@ def _notes(home: str) -> list[Check]:
 
 def _models(models_path: str, http: httpx.Client) -> list[Check]:
     from .models import Registry
+    from .setup import NO_MODEL, _apps
     reg = Registry.load(models_path)
     enabled = {n: m for n, m in reg.models.items() if m.enabled}
+    if len(enabled) == 1 and (m := enabled.get(reg.default)) and m.model == NO_MODEL and (apps := _apps()):
+        return [Check("models.yaml", OK, f"{models_path}: using {' and '.join(apps)}")]
     out = [Check("models.yaml", OK if enabled else FAIL,
                  f"{models_path}: {len(enabled)} enabled, default {reg.default or '-'}",
                  "" if enabled else "run `vaultone setup` to add a model")]

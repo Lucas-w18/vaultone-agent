@@ -604,6 +604,12 @@ def test_the_phone_sees_what_a_running_job_is_doing(server):
     assert said["stage"] == "Finding the cuts, words and beat" == studio_.jobs[-1]["stage"]
 
 
+def test_long_queue_keeps_current_work_visible(tmp_path):
+    s = studio.Studio(str(tmp_path), lambda _: str(tmp_path))
+    s.jobs = [{"status": "running"}] + [{"status": "queued"} for _ in range(31)]
+    assert s.list()["jobs"] == s.jobs[::-1]
+
+
 def test_a_long_queue_survives_a_restart(tmp_path):
     s = studio.Studio(str(tmp_path), lambda _: str(tmp_path))
     for i in range(53):

@@ -148,11 +148,16 @@ class _PosixShell:
     def __init__(self, cols: int, rows: int, cwd: str, env: dict):
         import pty
         self._fd, child = pty.openpty()
-        self.resize(cols, rows)
-        shell = env.get("SHELL") or shutil.which("bash") or "/bin/sh"
-        self._p = subprocess.Popen([shell, "-i"], cwd=cwd, env=env, stdin=child, stdout=child, stderr=child,
-                                   start_new_session=True)
-        os.close(child)
+        try:
+            self.resize(cols, rows)
+            shell = env.get("SHELL") or shutil.which("bash") or "/bin/sh"
+            self._p = subprocess.Popen([shell, "-i"], cwd=cwd, env=env, stdin=child, stdout=child, stderr=child,
+                                       start_new_session=True)
+        except BaseException:
+            os.close(self._fd)
+            raise
+        finally:
+            os.close(child)
         self._decode = codecs.getincrementaldecoder("utf-8")(errors="replace").decode
 
     def read(self) -> str:
@@ -163,6 +168,7 @@ class _PosixShell:
                 data = b""
             if not data:
                 self._p.wait()
+                os.close(self._fd)
                 return ""
             if text := self._decode(data):
                 return text

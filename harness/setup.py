@@ -159,7 +159,7 @@ def permissions(home: str, argv: list[str], say=print) -> int:
 
 def ollama_models() -> list[str]:
     try:
-        out = subprocess.run(["ollama", "list"], capture_output=True, text=True, timeout=15).stdout
+        out = subprocess.run([_ollama() or "ollama", "list"], capture_output=True, text=True, timeout=15).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     return [ln.split()[0] for ln in out.splitlines()[1:] if ln.strip()]

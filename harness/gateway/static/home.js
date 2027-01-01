@@ -63,7 +63,7 @@ function drawHome() {
   if (q) for (const s of chatRows.filter((x) => !x.scheduled && (x.first + " " + x.last).toLowerCase().includes(q)).slice(0, 20)) {
     const row = el("button", "person old"), mid = el("span", "person-text"), top = el("span", "person-top");
     top.append(el("b", null, s.first || "(empty)"), el("time", null, shortTime(s.updated)));
-    mid.append(top, el("span", "person-line", person(s.model.startsWith("@") ? s.model : "").name + ": " + s.last));
+    mid.append(top, el("span", "person-line", person(s.model.startsWith("@") || s.folder ? s.model : "").name + ": " + s.last));
     row.appendChild(mid);
     row.dataset.key = s.id;
     row.onclick = () => openSession(s.id).catch((e) => toast(e.message));

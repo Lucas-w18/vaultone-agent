@@ -309,6 +309,20 @@ def test_a_taken_port_is_no_wall_of_errors(tmp_path, monkeypatch, capsys):
         assert cli.main(["--home", home, "app", "--no-tailscale", "--port", str(port)]) == 0 and ports[0] > port
 
 
+def test_setup_lists_the_ollama_it_found_after_install(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(su, "_ollama", lambda: "new-install/ollama")
+
+    def run(cmd, **kw):
+        if cmd != ["new-install/ollama", "list"]:
+            raise FileNotFoundError
+        return SimpleNamespace(stdout="NAME ID SIZE\nlocal:latest abc 1GB\n")
+
+    monkeypatch.setattr(su.subprocess, "run", run)
+    assert su.ollama_models() == ["local:latest"]
+
+
 def test_setup_llamacpp_without_model(tmp_path):
     home = _home(tmp_path)
     assert su.setup(home, {"yes": True, "provider": "llamacpp"}) == 0

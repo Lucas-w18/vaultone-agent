@@ -52,7 +52,7 @@ def stamp(ts: str | None) -> float:
     """A log line's local time as seconds; 0 when there is none."""
     try:
         return time.mktime(time.strptime(ts or "", "%Y-%m-%dT%H:%M:%S"))
-    except ValueError:
+    except (ValueError, TypeError, OverflowError, OSError):
         return 0.0
 
 
@@ -71,7 +71,7 @@ def runs(home: str, job: str | None = None, n: int = 30) -> list[dict]:
             r = json.loads(line)
         except ValueError:
             continue
-        if job is None or r.get("job") == job:
+        if isinstance(r, dict) and (job is None or r.get("job") == job):
             r.pop("trace", None)
             out.append(r)
             if len(out) >= n:

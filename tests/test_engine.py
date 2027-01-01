@@ -50,6 +50,15 @@ def test_a_download_goes_on_where_it_broke_off(tmp_path, monkeypatch):
     assert Path(to).read_bytes() == data and seen[0] == 0 and seen[-1] > 0 and not list(tmp_path.glob("*.part"))
 
 
+def test_stale_resume_without_size_retries_from_the_start(tmp_path, monkeypatch):
+    monkeypatch.setattr(engine.time, "sleep", lambda s: None)
+    (tmp_path / "archive.part").write_bytes(b"old release")
+    web = httpx.Client(transport=httpx.MockTransport(
+        lambda r: httpx.Response(416) if "Range" in r.headers else httpx.Response(200, content=b"new")))
+    got = engine.fetch("https://x/archive", str(tmp_path / "archive"), http=web)
+    assert Path(got).read_bytes() == b"new"
+
+
 def test_a_damaged_download_is_not_kept(tmp_path):
     with pytest.raises(OSError, match="damaged"):
         engine.fetch("https://x/m.gguf", str(tmp_path / "m.gguf"), 5, "0" * 64, http=_web(b"12345")[0])

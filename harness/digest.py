@@ -39,7 +39,7 @@ def collect(home: str, since: float) -> dict:
     """{waiting, failed, done}. A job with both good and failed runs is in both lists."""
     jobs: dict[str, dict] = {}
     for r in reversed(dashboard.runs(home, None, 500)):                  # oldest first
-        if r["job"] == NAME or time.mktime(time.strptime(r["ts"], "%Y-%m-%dT%H:%M:%S")) < int(since):
+        if not isinstance(r.get("job"), str) or r["job"] == NAME or "ok" not in r or dashboard.stamp(r.get("ts")) < int(since):
             continue
         j = jobs.setdefault(r["job"], {"job": r["job"], "runs": 0, "failures": 0, "why": "", "said": ""})
         stop, _, text = str(r.get("result", "")).partition(": ")

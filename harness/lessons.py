@@ -29,6 +29,8 @@ def of_session(path: str, runs_here) -> list[dict]:
         kind = ev.get("type")
         if kind in ("meta", "model") and ev.get("model"):
             model = str(ev["model"])
+        elif kind == "snapshot" and "points" in ev:   # a replacement prompt is not feedback on the discarded answer
+            asked, answer, tools = "", "", 0
         elif kind == "wish":
             out.append({"kind": "refused", "tool": ev.get("tool"), "wants": ev.get("words"), "model": model, "session": sid})
         elif kind == "message":

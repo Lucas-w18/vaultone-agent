@@ -7,6 +7,7 @@ make_ad writes the stage it is at into its work folder."""
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -17,7 +18,9 @@ KEEP = 400          # events kept per run (older ones are dropped from the file'
 
 
 def path(home: str, job: str) -> str:
-    return os.path.join(home, "live", re.sub(r"[^\w-]", "_", job.lstrip("@")) + ".jsonl")
+    # Keep existing agent histories. A job named "writer" used to replace @writer's last run.
+    key = job[1:] if re.fullmatch(r"@[a-z0-9_-]+", job) else "." + hashlib.sha256(job.encode()).hexdigest()
+    return os.path.join(home, "live", key + ".jsonl")
 
 
 def _clip(v, n: int) -> str:
@@ -60,10 +63,11 @@ class Recorder:
 def read(home: str, job: str) -> list[dict]:
     out = []
     try:
-        with open(path(home, job), encoding="utf-8") as f:
+        with open(path(home, job), "rb") as f:
             for line in f:
                 try:
-                    out.append(json.loads(line))
+                    if isinstance(event := json.loads(line), dict):
+                        out.append(event)
                 except ValueError:
                     continue
     except OSError:
@@ -94,7 +98,11 @@ def latest_stage(workspace: str, within: float = 4 * 3600) -> dict | None:
     if best is None or time.time() - os.path.getmtime(best) > within:
         return None
     try:
-        return {**json.load(open(best, encoding="utf-8")), "ad": os.path.basename(os.path.dirname(best))}
+        with open(best, encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict) or not isinstance(data.get("stage"), str):
+            return None
+        return {**data, "ad": os.path.basename(os.path.dirname(best))}
     except (OSError, ValueError):
         return None
 

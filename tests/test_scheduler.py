@@ -456,6 +456,18 @@ def test_two_jobs_of_one_name_each_get_a_clock(tmp_path):
     assert "a" in names and "a (2)" in names
 
 
+def test_second_job_records_under_its_own_name(tmp_path, monkeypatch):
+    from harness import live
+
+    p = tmp_path / "schedule.yaml"
+    p.write_text("jobs:\n- {name: a, every: 1h, prompt: x}\n- {name: a, every: 1h, prompt: y}\n")
+    jobs = load_prompt_jobs(Project.at(str(tmp_path)), str(p))
+    monkeypatch.setattr(Project, "client", lambda *args: FakeClient([Response(text="second")]))
+    jobs[1].fn()
+    assert live.read(str(tmp_path), "a (2)")[-1]["text"] == "second"
+    assert not live.read(str(tmp_path), "a")
+
+
 def test_a_zone_without_summer_time_has_a_next_time(monkeypatch):
     real = time.mktime
 

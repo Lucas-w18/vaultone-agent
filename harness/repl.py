@@ -105,9 +105,12 @@ def _cmd_resume(st: State, arg: str) -> str:
         return "\n".join(f"{r['id']}  {r['model']:<20} {r['messages']:>4} msgs  {r['first']}" for r in rows[:20]) \
             or "(no saved sessions)"
     try:
-        st.session = Session.resume(st.project.sessions_dir, arg, "")
+        session = Session.resume(st.project.sessions_dir, arg, "")
     except FileNotFoundError as e:
         return str(e)
+    if not st.session or st.session.id != session.id:
+        st.last = None
+    st.session = session
     st.session.messages[0]["content"] = st.project.system_prompt(st.skills, st.session.mode)
     if st.screen:
         st.screen.allowed.clear()                          # "always in this chat" was said in another one

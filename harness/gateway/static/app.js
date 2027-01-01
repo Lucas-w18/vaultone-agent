@@ -294,9 +294,9 @@ function subscribe(after) {
   es.onerror = () => { lost = true; if (line.readyState === EventSource.CLOSED) again(2000); };
   es.onopen = async () => {
     if (!lost || sid !== mine) return;
-    const waited = busy, said = [...logEl.querySelectorAll(".msg.user")].pop()?.textContent || "";
+    const waited = busy, said = [...logEl.querySelectorAll(".msg.user")].pop()?.said || "";
     if (!await openSession(mine).catch(() => false)) return;
-    if (waited && !busy && [...logEl.querySelectorAll(".msg.user")].pop()?.textContent !== said) {
+    if (waited && !busy && [...logEl.querySelectorAll(".msg.user")].pop()?.said !== said) {
       if (!$("text").value) $("text").value = said;
       notice("The app restarted before this was answered. Your message is back in the box: send it again.");
     }
@@ -1787,7 +1787,7 @@ let chatRows = [];
 function renderChats() {
   const q = $("chat-filter").value.trim().toLowerCase(), list = $("chat-list");
   list.textContent = "";
-  const rows = chatRows.filter((s) => (s.model.startsWith("@") ? s.model : "") === (who || "")).filter((s) => !q || (s.first + " " + s.model).toLowerCase().includes(q));
+  const rows = chatRows.filter((s) => (s.model.startsWith("@") || s.folder ? s.model : "") === (who || "")).filter((s) => !q || (s.first + " " + s.model).toLowerCase().includes(q));
   if (!rows.length) list.appendChild(el("p", "muted", q ? "No chats match." : "No chats yet."));
   for (const s of rows) {
     const card = el("div", "card chat" + (s.id === sid ? " current" : ""));

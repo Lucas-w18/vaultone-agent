@@ -50,6 +50,18 @@ def test_a_model_the_server_does_not_serve_is_named(tmp_path):
     assert c.status == doctor.WARN and "qwen" in c.detail and c.fix
 
 
+def test_app_only_setup_has_no_failed_model_server(tmp_path, monkeypatch):
+    from harness import setup
+
+    for app in ("Codex", "Claude Code"):
+        monkeypatch.setattr(setup, "_apps", lambda app=app: [app])
+        home = str(tmp_path / app)
+        assert setup.setup(home, {}, lambda _: "") == 0
+        checks = doctor._models(str(tmp_path / app / "models.yaml"), http(down=True))
+        assert [c.status for c in checks] == [doctor.OK]
+        assert app in checks[0].detail
+
+
 def test_home_and_permissions(tmp_path):
     assert doctor._home(str(tmp_path / "nope"))[0].status == doctor.FAIL
     (tmp_path / "SOUL.md").write_text("x")

@@ -223,8 +223,7 @@ def repeats(gw):
 
 def repeat(gw, live, form):
     """One message this chat gets every day at a time; without a time it stops."""
-    sid, rows = live.session.id, repeats(gw)
-    rows.pop(sid, None)
+    sid = live.session.id
     if form:
         if not form.get("at"):
             raise core.GatewayError("Choose a time for the daily message.")
@@ -233,8 +232,14 @@ def repeat(gw, live, form):
         if not isinstance(form.get("text"), str) or not form["text"].strip():
             raise core.GatewayError("Say what it should do.")
         with errors():
-            rows[sid] = dict(at=clock_time({"at": form["at"]}), text=form["text"].strip())
-    _atomic_write(str(Path(gw.project.home) / "cloud_repeats.json"), json.dumps(rows))
+            row = dict(at=clock_time({"at": form["at"]}), text=form["text"].strip())
+    with gw._lock:
+        rows = repeats(gw)
+        if form:
+            rows[sid] = row
+        else:
+            rows.pop(sid, None)
+        _atomic_write(str(Path(gw.project.home) / "cloud_repeats.json"), json.dumps(rows))
     if sid in rows:
         gw.scheduler.from_now(f"chat {sid}")
     return live.cloud.view()

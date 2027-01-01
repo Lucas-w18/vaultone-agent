@@ -116,6 +116,7 @@ class Live:
         self.card = None
         self.refresh_agent = False
         self.working = False                  # a message in this chat is being answered, or stands in line
+        self.published = None                 # local replies reach the session before their event is sent
         self.queued: tuple[int, str] | None = None      # that message, and how long the chat was before it: until its turn comes the session has not got it
 
     def emit(self, kind: str, data: dict) -> None:
@@ -456,7 +457,7 @@ class Gateway:
 
     def transcript(self, live: Live) -> list[dict]:
         out = []
-        for m in live.session.messages[1:]:
+        for m in live.session.messages[1:live.published]:
             if "display" in m:
                 if m["display"]:
                     out.append({"role": m["role"], "text": m["display"]})
@@ -472,7 +473,7 @@ class Gateway:
                 paths = re.findall(r"media/[\w.-]+\.(?:png|jpe?g|webp|gif|mp4|webm)", m.get("content") or "", re.I)
                 if paths:
                     out.append({"role": "media", "text": " ".join(paths)})
-        if (q := live.queued) and len(live.session.messages) == q[0]:
+        if live.published is None and (q := live.queued) and len(live.session.messages) == q[0]:
             out.append({"role": "user", "text": q[1]})
         return out
 
@@ -593,10 +594,15 @@ class Gateway:
                 raise GatewayError("a turn is already running", 409)
             live.working = True
             live.queued = len(live.session.messages), text
-        live.voice = voice
-        live.emit("user", {"text": text, **({"images": len(images)} if images else {})})
-        t = threading.Thread(target=self._turn, args=(live, text, images or None), daemon=True, name=f"turn-{live.session.id}")
-        t.start()
+            live.voice = voice
+            t = threading.Thread(target=self._turn, args=(live, text, images or None), daemon=True, name=f"turn-{live.session.id}")
+            with live.cond:
+                try:
+                    t.start()
+                except RuntimeError as exc:
+                    live.voice, live.working, live.queued = False, False, None
+                    raise GatewayError(str(exc)) from None
+                live.emit("user", {"text": text, **({"images": len(images)} if images else {})})
         if wait:
             t.join()
         return {"started": True}
@@ -686,6 +692,7 @@ class Gateway:
 
     def _finish(self, live, done):
         with self._lock:
+            live.published = None
             live.voice, live.working, live.queued = False, False, None
             try:
                 if live.refresh_agent and (agent := self._agent(live.session.model)):
@@ -709,7 +716,12 @@ class Gateway:
                 live.emit("notice", {"text": f"blocked (Never): {data['call']['name']} — "
                                              f"{(data.get('content') or '')[:300]}",
                                      "call": data["call"]})
-        live.emit(kind, data)
+        if live.queued and not live.cloud and kind in ("thinking", "assistant", "tool", "compacted"):
+            with self._lock:                  # describe() takes the transcript and the next event number together
+                live.published = len(live.session.messages)
+                live.emit(kind, data)
+        else:
+            live.emit(kind, data)
 
     def _run_turn(self, live: Live, text: str, images: list | None = None) -> dict:
         # another process may have swapped the model since our last turn: make ours the loaded one
@@ -1127,10 +1139,12 @@ class Gateway:
     def rules(self, change: dict | None = None) -> dict:
         """The owner's gates; with `change`, one of them set. Agents have no way to call this: it needs the login."""
         try:
-            if change and "forget" in change:
-                return rules.forget(self.project.home, str(change["forget"]))
-            return (rules.view(self.project.home) if change is None
-                    else rules.change(self.project.home, str(change.get("label")), str(change.get("to"))))
+            if change is None:
+                return rules.view(self.project.home)
+            with self._lock:                   # serialize read-modify-write with other taps and "always" approvals
+                if "forget" in change:
+                    return rules.forget(self.project.home, str(change["forget"]))
+                return rules.change(self.project.home, str(change.get("label")), str(change.get("to")))
         except (OSError, ValueError) as e:
             raise GatewayError(str(e)) from None
 
@@ -1152,6 +1166,7 @@ class Gateway:
                 media.Comfy(cfg).free()
 
     def shutdown(self) -> None:
+        self.terminal.close()
         self.gesture.voice.rest(now=True)
         for chat in list(self._live.values()):
             if chat.cloud:

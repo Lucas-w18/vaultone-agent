@@ -65,6 +65,12 @@ def test_web_fetch_text_and_untrusted_marker(monkeypatch):
     assert out.startswith("[UNTRUSTED WEB CONTENT") and "Hi" in out and "Hello" in out and "evil" not in out
 
 
+def test_web_reads_mixed_case_html_content_type():
+    page = httpx.Response(200, headers={"Content-Type": "Text/HTML; charset=UTF-8"},
+                          text="<p>Open</p><script>hidden()</script>")
+    assert web.readable(page) == ("", "Open")
+
+
 def test_ddg_parse():
     page = ('<a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fex.com%2Fa&amp;rut=x">'
             'Ex <b>A</b></a><a class="result__snippet" href="#">snip &amp; more</a>')
@@ -187,6 +193,14 @@ def test_mcp_tools_go_through_gate(tmp_path):
         assert d.execute(ToolCall("mcp__calc__add", {"a": 2})).is_error      # schema checked
     finally:
         hub.stop()
+
+
+def test_malformed_mcp_list_does_not_prevent_chat(tmp_path):
+    from harness.app import Project
+
+    (tmp_path / "mcp.json").write_text('{"mcpServers":[{"name":"local"}]}')
+    p = Project.at(str(tmp_path))
+    assert p.dispatcher(p.skills()).mcp.warnings
 
 
 def test_mcp_bad_tool_list_does_not_break_the_other_connectors(tmp_path):

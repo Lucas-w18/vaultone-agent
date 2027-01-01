@@ -162,6 +162,24 @@ def test_continue_uses_the_last_active_chat_in_that_folder(tmp_path):
     assert Session.latest(tmp_path, "work") == last.id
 
 
+def test_rewind_first_message_updates_the_chat_list(tmp_path):
+    s = Session.create(tmp_path, "fake", "SYS", mode="chat")
+    s.run_turn(FakeClient([Response(text="old")]), None, "discard")
+    s.rewind("discard")
+    s.run_turn(FakeClient([Response(text="new")]), None, "replacement")
+    row, = Session.list(tmp_path)
+    assert (row["first"], row["last"], row["messages"]) == ("replacement", "new", 2)
+
+
+def test_one_bad_record_does_not_hide_all_sessions(tmp_path):
+    s = Session.create(tmp_path, "fake", "SYS", mode="chat")
+    with open(s.path, "ab") as f:
+        f.write(b'null\n{"type":"message","message":null}\n')
+    s.run_turn(FakeClient([Response(text="answer")]), None, "hello")
+    assert Session.list(tmp_path)[0]["last"] == "answer"
+    assert Session.resume(tmp_path, s.id, "SYS").messages == s.messages
+
+
 def test_torn_utf8_keeps_chats_readable(tmp_path):
     s = Session.create(tmp_path, "fake", "SYS", mode="chat", workspace="ws")
     other = Session.create(tmp_path, "fake", "SYS")

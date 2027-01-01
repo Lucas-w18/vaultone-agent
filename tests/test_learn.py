@@ -142,6 +142,13 @@ def test_lessons_hold_your_verdicts_and_nothing_a_cloud_model_wrote(tmp_path, mo
     assert not [r for r in rows if r["session"] == "d"] and "4 answers came from a model that does not run here" in said[0]
 
 
+def test_rewound_answer_is_not_judged_by_the_replacement_prompt(tmp_path):
+    p = add(tmp_path, "chat", msg("user", "draft"), msg("assistant", "discarded"),
+            {"type": "snapshot", "messages": [], "points": [], "reason": "rewound"},
+            msg("user", "new task"), msg("assistant", "kept"), msg("user", "good"))
+    assert [r["answer"] for r in lessons.of_session(str(p), lambda _: True)] == ["kept"]
+
+
 def test_lesson_keeps_answering_model(tmp_path):
     for first, second in (("remote", "local"), ("local", "remote")):
         p = add(tmp_path, first, msg("user", "draft"), msg("assistant", "answer"),

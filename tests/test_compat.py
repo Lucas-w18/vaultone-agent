@@ -15,6 +15,19 @@ REPO = FIX.parents[1]
 EXTERNAL = FIX / "external"
 
 
+def test_instruction_limit_bounds_the_read(tmp_path, monkeypatch):
+    from unittest.mock import mock_open
+
+    from harness import instructions
+
+    path = tmp_path / "GEMINI.md"
+    path.touch()
+    source = mock_open(read_data="x" * (instructions.MAX_FILE_CHARS + 1))
+    monkeypatch.setattr(instructions, "open", source, raising=False)
+    load_instructions(str(tmp_path))
+    source().read.assert_called_once_with(instructions.MAX_FILE_CHARS)
+
+
 # ── instructions ─────────────────────────────────────────────────────────────
 def test_nested_agents_md_closest_last(tmp_path):
     root = FIX / "instructions" / "nested"

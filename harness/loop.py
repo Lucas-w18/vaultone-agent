@@ -203,6 +203,7 @@ def run(client: ModelClient, messages: list[dict], dispatcher: Dispatcher, *,
     dispatcher.vision = client.cfg.vision and client.cfg.native_tools and client.cfg.provider in ("ollama", "llamacpp")
     live = {"on_delta": lambda t: emit("delta", {"text": t})} if stream and hasattr(client, "stream") else {}
     last_refusal, refusals_in_row, nudged, told = "", 0, False, False
+    worked = False
     said, cuts = [], 0                           # a final answer that needed more than one reply
     before, same = None, 0                       # the last call with its result, and how often in a row
     scale, refits = 1.0, 0                       # what the server counted against our estimate
@@ -249,7 +250,7 @@ def run(client: ModelClient, messages: list[dict], dispatcher: Dispatcher, *,
             text = "".join([*said, r.fragment or r.text]).strip()
             if last_refusal:
                 return RunResult("blocked", text, messages, step, last_refusal, dispatcher.log)
-            if not text and before is None:          # nothing said and nothing done; work that ends without a word is done
+            if not text and not worked:              # a failed tool alone is no more a success than an empty answer
                 reason = "The model returned an empty reply."
                 emit("error", {"error": reason})
                 return RunResult("error", text, messages, step, reason, dispatcher.log)
@@ -268,6 +269,7 @@ def run(client: ModelClient, messages: list[dict], dispatcher: Dispatcher, *,
                 last_refusal = f"{call.name}: {res.reason or res.decision}"
                 refusals_in_row += 1
             elif not res.is_error:
+                worked = True
                 last_refusal, refusals_in_row, told = "", 0, False
                 nudged = False       # it went on: an empty reply much later is a new one, and ended runs half done
             if i == len(r.tool_calls):  # the tool event saves the result, including any reminder for the next step

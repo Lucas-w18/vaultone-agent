@@ -233,7 +233,7 @@ class Studio:
         from .. import media, train
         cfg = media.config(self.home)
         with self._lock:
-            return {"jobs": list(reversed(self.jobs[-30:])), "where": WHERE,
+            return {"jobs": [j for i, j in enumerate(reversed(self.jobs)) if i < 30 or j["status"] in ("queued", "running")], "where": WHERE,
                     "photo_models": photo_models(cfg),
                     "shots": {kind: {g: list(names) for g, names in director.options(kind).items()}
                               for kind in ("photo", "clip")},

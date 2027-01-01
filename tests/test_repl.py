@@ -73,6 +73,16 @@ def test_resume(st):
     assert "no session" in handle_command(st, "/resume missing-id")
 
 
+def test_resume_does_not_copy_last_stop_into_another_session(st):
+    from types import SimpleNamespace
+
+    other = Session.create(st.project.sessions_dir, st.model, "SYS")
+    st.last = SimpleNamespace(stop_reason="error", reason="older failure")
+    handle_command(st, f"/resume {other.id}")
+    handle_command(st, "/new")
+    assert "older failure" not in Path(st.project.state_path).read_text(encoding="utf8")
+
+
 def test_models_command_reads_the_home_models_yaml(tmp_path, monkeypatch):
     """`harness models` must resolve models.yaml like Project.at(): the home file wins over the engine default."""
     from harness.cli import models_path

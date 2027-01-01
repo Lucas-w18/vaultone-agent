@@ -127,6 +127,13 @@ def test_runs_are_grouped_per_job_with_failures_and_recovery(project):
         "- nothing to report: @scout (1 run), learn (1 run)")
 
 
+def test_one_damaged_run_does_not_block_the_digest(project):
+    log(project, ("@writer", True, "done: good news"))
+    with open(project.home + "/schedule_log.jsonl", "a") as f:
+        f.write('{"job":"bad","ts":"broken"}\n{}\n')
+    assert "good news" in digest.render(digest.collect(project.home, time.time() - DAY))
+
+
 def test_a_run_cut_short_says_why(project, monkeypatch):
     refused = Response(tool_calls=[ToolCall("send", {"to": "nobody"})])
     (_, says) = "", run(project, monkeypatch, *[Response(tool_calls=[ToolCall("read_file", {"path": "C:/x"})])] * 6, refused)

@@ -158,7 +158,7 @@ def fetch(url: str, client: httpx.Client | None = None, start: int = 0) -> str:
 
 def readable(r: httpx.Response) -> tuple[str, str | None]:
     """Page title and visible text, shared by web_fetch and schedule checks."""
-    ctype = r.headers.get("content-type", "")
+    ctype = r.headers.get("content-type", "").lower()
     raw = r.content.decode(r.encoding or "utf-8", errors="replace")
     if "html" in ctype or raw.lstrip()[:15].lower().startswith(("<!doctype", "<html")):
         title, text = html_to_text(raw)

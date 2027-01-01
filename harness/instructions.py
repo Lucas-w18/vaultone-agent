@@ -51,7 +51,7 @@ class Loaded:
 
 def _read(path: str) -> str:
     with open(path, encoding="utf-8", errors="replace") as f:
-        return f.read()[:MAX_FILE_CHARS]
+        return f.read(MAX_FILE_CHARS)
 
 
 def expand_imports(path: str, hops: int = 0, seen: set | None = None, out: Loaded | None = None) -> str:

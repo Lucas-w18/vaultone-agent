@@ -268,6 +268,13 @@ def test_second_empty_reply_is_an_error(env):
     assert res.stop_reason == "error" and res.reason and res.steps == 2  # only one nudge per turn
 
 
+def test_only_a_failed_tool_and_empty_replies_is_not_success(env):
+    env[3].append(True)
+    script = [Response(tool_calls=[call("read_file", path="missing.txt")]), Response(), Response()]
+    res = run(FakeClient(script), [{"role": "user", "content": "read it"}], env[2])
+    assert res.stop_reason == "error" and res.reason
+
+
 def test_work_that_ends_without_a_word_is_done(env):
     res = run(FakeClient([Response(tool_calls=[call("list_dir", path=".")]), Response(), Response()]), [{"role": "user", "content": "x"}], env[2])
     assert res.stop_reason == "done" and not res.reason
