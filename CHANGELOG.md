@@ -10,6 +10,8 @@
   Two taps on one switch no longer end in an error, and closing the app does not wait for a voice. What goes wrong is kept in `errors.log`, and `vaultone report` names it without quoting your chats.
 - **The studio works on a new install.** Games, animations and the clip editor use the model you have. Without one that sees, or without Godot for a game, it says so in one sentence and at once.
   An installation of ComfyUI that stopped halfway goes on when you start it again.
+- **Models see a picture the way you do.** A phone photo arrives upright, a drawing on a transparent background no longer turns black, and "top middle" is the top middle.
+  A tap in the app while a film is being made no longer ends the film.
 - **One odd answer of a model ends nothing.** The story writer, the film, the phone editor and the clip editor ask again or go on without it. They used to stop, some of them after an hour of work.
 - A message to Claude Code or Codex starts at once in a large project: checking what they may see took 4 seconds in a folder with 112,000 files, now 0.6.
 - **A connector (MCP) that hangs, floods or dies no longer holds a chat up**, and one with a broken tool list leaves the others alone.

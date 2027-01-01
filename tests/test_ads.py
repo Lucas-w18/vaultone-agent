@@ -1572,3 +1572,22 @@ def test_ideogram_is_off_for_ads_unless_the_owner_says_noncommercial(monkeypatch
     assert a.ideogram_ok() is True
     monkeypatch.delenv("VAULTONE_IDEOGRAM")
     assert a.ideogram_ok({"ideogram": True}) is True and a.ideogram_ok({}) is False
+
+
+def test_without_the_big_models_a_phone_photo_still_stands_upright():
+    """The simple ad took the photo as it was stored: on its side."""
+    from types import SimpleNamespace
+
+    from PIL import Image
+    side = Image.new("RGB", (400, 200), "white")
+    side.paste("red", (0, 0, 60, 200))                         # what the phone stored on the left is the top of what it shows
+    (exif := side.getexif())[274] = 6
+    side.save(out := io.BytesIO(), "JPEG", exif=exif)
+    sent = []
+    a = SimpleNamespace(c=SimpleNamespace(upload=lambda data, name: sent.append(data) or name), ideo=False, real=False, name="x", have=set(), shots=[], can_talk=False, desc="", n=0,
+                        frames=[], actions=[], shows=[], sounds=[], keys=[], look="ugc", motion="", style={}, work="", photos=[], talks=[])
+    ads._photos(a, out.getvalue(), [], True)
+    im = Image.open(io.BytesIO(sent[0])).convert("RGB")
+    column = [im.getpixel((ads.W // 2, y)) for y in range(0, ads.H, 4)]
+    first = next(p for p in column if p[0] > 200)              # the photo itself, above it only its dark copy
+    assert first[1] < 80 and sum(p[0] > 200 for p in column) * 4 > ads.H * .5

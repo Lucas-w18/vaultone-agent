@@ -322,8 +322,9 @@ class Film:
                 os.replace(self.path(f), self.path(f"was{m[1]}.png"))
             elif re.fullmatch(r"(mock|depth|outside|guide)\d+(-fine)?\.\w+|(plan|set|film|film-nomusic)\.mp4|view\.json", f):
                 os.remove(self.path(f))
-        if old["set"] != brief["set"] and self.has("place.png"):
-            os.replace(self.path("place.png"), self.path("place.before.png"))
+        if old["set"] != brief["set"]:                   # its other corners too: those shots were filmed in the room as it stood before
+            for f in [f for f in os.listdir(self.folder) if re.fullmatch(r"place(-\d+)?\.png", f)]:
+                os.replace(self.path(f), self.path(f[:-4] + ".before.png"))
         gone = False
         for i, (a, b) in enumerate(zip(old["shots"], brief["shots"], strict=True)):      # what goes on from a changed shot goes with it
             gone = a != b or old["set"] != brief["set"] or gone and i not in self.cuts()
@@ -343,6 +344,8 @@ class Film:
                 self._place(i, False)
                 if self.has(f"still{i + 1}.png"):
                     os.replace(self.path(f"still{i + 1}.png"), self.path(f"still{i + 1}.before.png"))
+                if self.has(f"still{i + 1}.own.png"):    # left here it said "has the common room already", and the new picture kept a room of its own
+                    os.replace(self.path(f"still{i + 1}.own.png"), self.path(f"still{i + 1}.own.before.png"))
             os.remove(self.path(f"was{i + 1}.png"))
 
     def plan(self) -> None:
@@ -808,14 +811,6 @@ class Film:
             return max(0, min(len(pictures) - 1, int(re.findall(r'"best":\s*"?(\d+)', see(qa.VLM, ask, pictures, side=1024))[-1])) - 1)
         except Exception:                                # noqa: BLE001 - no answer: the last try had the judge's own corrections in it
             return len(pictures) - 2
-
-    def _face(self, w: str) -> bytes:
-        """The large head of a chart alone."""
-        from PIL import Image
-        out = io.BytesIO()
-        with Image.open(io.BytesIO(self.read(f"cast-{w}.png"))) as im:
-            im.convert("RGB").crop((0, 0, round(im.width * .44), im.height)).save(out, "PNG")
-        return out.getvalue()
 
     def _master(self, w: str, shots: list[int]) -> bool:
         """The master picture of somebody: with the product, in the place, as the first shot that shows both tells it. False when no try was right."""

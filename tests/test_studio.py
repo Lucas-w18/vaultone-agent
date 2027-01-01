@@ -638,3 +638,38 @@ def test_games_and_animations_use_the_model_there_is(tmp_path, monkeypatch):
         (tmp_path / "models.yaml").write_text("default: mine\nmodels:\n" + "".join(row % n for n in names))
         assert studio.Studio._agent(SimpleNamespace(home=str(tmp_path), _coder=lambda: studio.Studio._coder(SimpleNamespace(home=str(tmp_path)))), str(tmp_path), "a game") == "done"
     assert "--model" not in started[0] and started[1][started[1].index("--model") + 1] == "stack-code"
+
+
+def test_a_running_film_and_a_tap_save_the_list_at_the_same_time(tmp_path):
+    """The worker says how far it is while the phone adds a job: both wrote one temporary file, and the film ended with an error."""
+    import threading
+    st = studio.Studio(str(tmp_path), lambda to: str(tmp_path))
+    st.jobs = [{"id": str(n), "status": "done", "opts": {"note": "x" * 2000}} for n in range(40)]
+    wrong, over = [], time.monotonic() + 1.5
+
+    def film():
+        try:
+            for n in range(10**9):
+                if time.monotonic() > over:
+                    return
+                st.jobs[0][f"fact{n % 50}"] = st.jobs[0].pop(f"fact{(n + 25) % 50}", n)
+                st._save()
+        except Exception as e:  # noqa: BLE001
+            wrong.append(repr(e))
+
+    def phone():
+        try:
+            while time.monotonic() < over:
+                with st._lock:
+                    st.jobs[1]["opts"].pop("step", None)
+                    st._save()
+                    st.jobs[1]["opts"]["step"] = "shoot"
+                    st._save()
+        except Exception as e:  # noqa: BLE001
+            wrong.append(repr(e))
+    both = [threading.Thread(target=f) for f in (film, phone)]
+    for t in both:
+        t.start()
+    for t in both:
+        t.join()
+    assert not wrong and len(studio.Studio(str(tmp_path), lambda to: "").jobs) == 40

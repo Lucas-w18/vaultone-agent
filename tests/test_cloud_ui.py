@@ -424,3 +424,17 @@ def test_copy_covers_the_long_line_under_it(phone, crew):  # noqa: F811
     button, block = phone.locator(".msg .code button").evaluate(look)
     assert button == block                                # see-through, the word Copy stood in the middle of the drawing (12-31)
     shot(phone, "copy")
+
+
+def test_a_picker_tapped_while_another_chat_is_on_its_way_is_not_left_over_it(phone, crew, repo):  # noqa: F811
+    open_with(phone, crew, repo)
+    assert phone.evaluate("""async () => {
+        visit++;                                     // openSession does this first, then it waits for the chat
+        const late = pickFolder(room.folder), ticks = pickSeen();
+        enterTalk(""); cloudRoom(null);
+        await Promise.all([late, ticks]);
+        return $("viewer").hidden;
+    }""")
+    open_it = "async () => { enterTalk('claude'); cloudRoom(null); await pickFolder(); return $('viewer').hidden; }"
+    assert not phone.evaluate(open_it)
+    assert phone.evaluate("() => { enterTalk(''); cloudRoom(null); return $('viewer').hidden; }")

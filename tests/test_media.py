@@ -106,3 +106,47 @@ def test_the_model_of_the_server_setup_made_leaves_the_card_too(tmp_path, monkey
     for broken in ("", "models: 3", "models: {a: 3}", "a: ["):
         (tmp_path / "models.yaml").write_text(broken)
         assert media.llama_servers() == []
+
+
+def _bytes(im, kind="PNG", **kw):
+    import io
+    im.save(out := io.BytesIO(), kind, **kw)
+    return out.getvalue()
+
+
+def _seen(b64):
+    import base64
+    import io
+
+    from PIL import Image
+    return Image.open(io.BytesIO(base64.b64decode(b64)))
+
+
+def test_a_part_of_a_picture_is_the_part_that_was_named():
+    from PIL import Image
+    im = Image.new("RGB", (300, 300))
+    for r in range(3):
+        for c in range(3):
+            im.paste((r * 100, c * 100, 0), (c * 100, r * 100, c * 100 + 100, r * 100 + 100))
+    for area, r, c in (("top middle", 0, 1), ("bottom center", 2, 1), ("middle left", 1, 0), ("right middle", 1, 2), ("middle", 1, 1), ("top left", 0, 0), ("bottom", 2, 1)):
+        part = _seen(media.image_b64(media.crop(_bytes(im), area)))
+        got = part.getpixel((part.width // 2, part.height // 2))
+        assert abs(got[0] - r * 100) < 12 and abs(got[1] - c * 100) < 12, area
+
+
+def test_a_drawing_on_nothing_and_a_phone_photo_look_the_way_a_person_sees_them():
+    from PIL import Image
+    line = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+    line.paste((0, 0, 0, 255), (90, 0, 110, 200))
+    for data in (_bytes(line), _bytes(line.quantize())):
+        seen = _seen(media.image_b64(data)).convert("L")
+        assert seen.getpixel((20, 20)) > 240 and seen.getpixel((100, 100)) < 15
+        assert _seen(__import__("base64").b64encode(media.as_png(data))).getpixel((20, 20)) == (255, 255, 255)
+    side = Image.new("RGB", (400, 300), "white")
+    side.paste("red", (0, 0, 60, 300))                         # the left edge of what the phone stored is the top of what it shows
+    (exif := side.getexif())[274] = 6
+    photo = _bytes(side, "JPEG", exif=exif)
+    for size in (1280, 200):
+        seen = _seen(media.image_b64(photo, size))
+        assert seen.height > seen.width and seen.getpixel((seen.width // 2, 5))[1] < 40
+    assert _seen(__import__("base64").b64encode(media.crop(photo, "top"))).size == (300, 200)

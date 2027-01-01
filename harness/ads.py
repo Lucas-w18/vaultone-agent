@@ -957,7 +957,7 @@ def _photos(a: _Ad, photo: bytes, more_photos, clean: bool) -> None:
         qa.unload()
         c.start()
         a.cleaned = True
-    a.ref = c.upload(a.photos[0] if a.real else frame(photo), f"{a.name}.png")
+    a.ref = c.upload(a.photos[0] if a.real else frame(a.photos[0]), f"{a.name}.png")
     a.extra = [c.upload(p, f"{a.name}-ref{j + 2}.png") for j, p in enumerate(a.photos[1:])]
     a.up = (W, H) if workflows.enhance(a.have, [], W, H) else None
     a.upname = "relayvsr" if not workflows.missing(a.have, workflows.RELAYVSR) else "seedvr2"

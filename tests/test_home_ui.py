@@ -408,3 +408,17 @@ def test_what_an_agent_drew_stands_in_the_chat(phone, crew, tmp_path):
     shot(phone, "whiteboard")
     phone.locator("#log svg.board").click()
     phone.locator("#viewer svg.board").wait_for()
+
+
+def test_a_drawing_on_nothing_is_sent_on_white(phone, crew):
+    phone.goto(crew.origin)
+    phone.locator("#home-list .person").first.wait_for()
+    assert phone.evaluate("""async () => {
+        const c = document.createElement("canvas"); c.width = c.height = 40;
+        c.getContext("2d").fillRect(18, 0, 4, 40);
+        const sent = await shrink(await new Promise((r) => c.toBlob(r)));
+        const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(sent), (x) => x.charCodeAt(0))]));
+        const see = document.createElement("canvas"); see.width = see.height = 40;
+        const x = see.getContext("2d"); x.drawImage(bmp, 0, 0);
+        return x.getImageData(4, 20, 1, 1).data[0] > 240 && x.getImageData(20, 20, 1, 1).data[0] < 60;
+    }""")

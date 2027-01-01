@@ -57,18 +57,18 @@ function drawRoom() {
 const page = (title, box) => openViewer(title, (body) => body.append(box));
 
 async function pickFolder(path) {
-  const at = visit;
+  const at = room;                         // not `visit`: that is already the next chat's while it is on its way
   try {
     const box = el("div", "folders");
     if (path === undefined) {
       const { projects } = await api("GET", "/api/projects");
-      if (at !== visit) return;
+      if (at !== room) return;
       for (const p of projects) box.appendChild(line(p.name, p.path, () => useFolder(p.path)));
       if (projects.length) box.append(btn("Another folder", "wide", () => pickFolder("")));
       else return pickFolder("");
     } else {
       const d = await api("GET", "/api/folders?path=" + encodeURIComponent(path));
-      if (at !== visit) return;
+      if (at !== room) return;
       if (d.path) box.append(btn(`Work in ${leaf(d.path)}`, "wide primary", () => useFolder(d.path)));
       if (d.up !== null) box.append(line("‹ Up", d.up, () => pickFolder(d.up)));
       for (const f of d.folders) box.append(line(f.name, f.git ? "project" : "", () => pickFolder(f.path)));
@@ -91,10 +91,10 @@ function useFolder(path) {
 }
 
 async function pickSeen(path = room.folder) {
-  const at = visit;
+  const at = room;
   try {
     const d = await api("GET", "/api/folders?path=" + encodeURIComponent(path)), box = el("div", "folders");
-    if (at !== visit) return;
+    if (at !== room) return;
     box.append(el("p", "muted", "Ticked is what it may open. What it opens goes to the company behind it. Your VaultOne chats, notes and keys are never on this list."));
     if (path !== room.folder) box.append(line("‹ " + leaf(room.folder), "", () => pickSeen()));
     for (const [f, isFolder] of [...d.folders.map((x) => [x, true]), ...d.files.map((x) => [x, false])]) {

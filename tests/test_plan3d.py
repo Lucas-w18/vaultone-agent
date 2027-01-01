@@ -251,7 +251,10 @@ def test_only_the_stills_whose_first_frame_changed_are_drawn_again(tmp_path):
     shutil.copy(tmp_path / "was1.png", tmp_path / "mock1.png")
     shutil.copy(tmp_path / "was3.png", tmp_path / "mock3.png")
     Image.new("RGB", (90, 160), (200, 0, 0)).save(tmp_path / "mock2.png")
+    for i in (1, 2):
+        (tmp_path / f"still{i}.own.png").write_bytes(b"old")
     f.settle()
+    assert f.has("still1.own.png") and not f.has("still2.own.png")          # the new picture of shot 2 gets the room of the others again
     assert f.has("still1.png") and not f.has("still2.png") and f.has("still2.before.png") and f.has("still3.png") and f.placed() == [0] and not f.has("was1.png")
 
 
@@ -404,3 +407,20 @@ def test_nobody_is_filmed_inside_a_chair_and_who_sits_right_is_left_alone(tmp_pa
     assert "chair back" in said[0] and things["chair back"]["z"] == -.2         # it was in front of the chest: it changes sides
     said, mark, _ = plan("beside", [seat, block("armchair", .5, 0, .3, .8, .5, 1)], face=80)
     assert "inside the armchair" in said[0] and (mark["x"], mark["z"]) != (0, 0)
+
+
+def test_moved_furniture_is_moved_in_every_corner_of_the_room(tmp_path):
+    """The other corners kept the picture of the room as it stood before, and their shots were filmed in it."""
+    from harness.film import Film
+    b = _brief()
+    Film.begin(str(tmp_path), b, True)
+    for name in ("place.png", "place-2.png", "place-12.png", "cast-mia.png"):
+        (tmp_path / name).write_bytes(b"old")
+    camera = json.loads(json.dumps(b))
+    camera["shots"][1]["size"] = "medium shot"
+    Film(str(tmp_path), {}, "ffmpeg").replan(camera)
+    assert (tmp_path / "place-2.png").is_file() and (tmp_path / "place.png").is_file()          # only the camera: the room is the same
+    moved = json.loads(json.dumps(camera))
+    moved["set"][0]["x"] = moved["set"][0].get("x", 0) + 1
+    Film(str(tmp_path), {}, "ffmpeg").replan(moved)
+    assert {p.name for p in tmp_path.iterdir()} == {"brief.json", "cast-mia.png", "place.before.png", "place-2.before.png", "place-12.before.png"}

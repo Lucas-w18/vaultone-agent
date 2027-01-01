@@ -207,7 +207,7 @@ class Studio:
         self.home, self.workspace_of = home, workspace_of
         self.path = os.path.join(home, "studio-jobs.json")
         self._make, self._ask = make or self._make_ad, ask or self._ask_model
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._wake = threading.Event()
         self.jobs = self._load()
         for j in self.jobs:                        # a restart interrupts what was running; the queue waits on
@@ -225,9 +225,11 @@ class Studio:
 
     def _save(self) -> None:
         from ..tools import _write_text
-        keep = [j for i, j in enumerate(self.jobs) if i >= len(self.jobs) - 50 or j["status"] in ("queued", "running")]
-        # a program that had the list open ended the worker, and nothing was made after it (12-31)
-        _write_text(self.path, json.dumps(keep, ensure_ascii=False, indent=1))
+        with self._lock:                           # a film saves how far it is while a tap adds a job: both wrote the same temporary file
+            keep = [j for i, j in enumerate(self.jobs) if i >= len(self.jobs) - 50 or j["status"] in ("queued", "running")]
+            # a program that had the list open ended the worker, and nothing was made after it (12-31)
+            # without `indent` the text is made in one go: a job that changed halfway ended this
+            _write_text(self.path, json.dumps(keep, ensure_ascii=False))
 
     def list(self) -> dict:
         from .. import media, train

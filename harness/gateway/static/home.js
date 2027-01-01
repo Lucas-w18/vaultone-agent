@@ -96,7 +96,7 @@ function takeOut(w) {
   showPhotos();
 }
 function enterTalk(w) {
-  if (w !== who) { putAway(); takeOut(w); }
+  if (w !== who) { putAway(); takeOut(w); closeViewer(); }
   who = w;
   document.body.classList.add("talking");
   const now = { who: w, sid }, was = history.state;

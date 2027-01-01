@@ -473,6 +473,17 @@ def _asked(h: httpx.Client, url: str, body: dict) -> dict:
         return r.json()
 
 
+def _plain(im):
+    """A picture the way a person sees it: upright (a phone stores a photo on its side, with a note how to turn it), and what is transparent on white:
+    a drawing in black lines reached the model as a black square (12-31)."""
+    from PIL import Image, ImageOps
+    im = ImageOps.exif_transpose(im)
+    if im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info:
+        im = im.convert("RGBA")
+        im = Image.alpha_composite(Image.new("RGBA", im.size, "white"), im)
+    return im.convert("RGB")
+
+
 def crop(data: bytes, area: str) -> bytes:
     """The half (top, left, middle...) or quarter (top left...) of a picture that `area` names."""
     import io
@@ -481,10 +492,10 @@ def crop(data: bytes, area: str) -> bytes:
     words = area.lower().replace("-", " ").replace("center", "middle").replace("centre", "middle").split()
     if not words or set(words) - {"top", "bottom", "left", "right", "middle"}:
         raise ValueError("area is top, bottom, left, right, middle or a corner such as `top left`")
-    im = Image.open(io.BytesIO(data)).convert("RGB")
+    im = _plain(Image.open(io.BytesIO(data)))
     w, h = im.size
-    x = 0 if "left" in words else w // 2 if "right" in words else w // 4 if words == ["middle"] else 0
-    y = 0 if "top" in words else h // 2 if "bottom" in words else h // 4 if words == ["middle"] else 0
+    x = 0 if "left" in words else w // 2 if "right" in words else w // 4 if "middle" in words else 0
+    y = 0 if "top" in words else h // 2 if "bottom" in words else h // 4 if "middle" in words else 0
     wide = w // 2 if {"left", "right", "middle"} & set(words) else w
     high = h // 2 if {"top", "bottom", "middle"} & set(words) else h
     buf = io.BytesIO()
@@ -503,7 +514,7 @@ def image_b64(data: bytes, side: int = 1280) -> str:
         im = Image.open(io.BytesIO(data))
         im.thumbnail((side, side))
         buf = io.BytesIO()
-        im.convert("RGB").save(buf, "JPEG", quality=85)
+        _plain(im).save(buf, "JPEG", quality=85)
         data = buf.getvalue()
     except ImportError:
         if len(data) > 6_000_000:
@@ -520,7 +531,7 @@ def write_meta(workspace: str, rel: str, meta: dict) -> None:
 def as_png(data: bytes) -> bytes:
     from PIL import Image
     out = io.BytesIO()
-    Image.open(io.BytesIO(data)).convert("RGB").save(out, "PNG")
+    _plain(Image.open(io.BytesIO(data))).save(out, "PNG")
     return out.getvalue()
 
 

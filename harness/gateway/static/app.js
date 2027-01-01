@@ -351,7 +351,9 @@ async function shrink(file, side = 1280) {
   const k = Math.min(1, side / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas");
   c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  const ctx = c.getContext("2d");
+  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);      // a JPEG turns what is transparent black, and a drawing in black lines with it
+  ctx.drawImage(bmp, 0, 0, c.width, c.height);
   return c.toDataURL("image/jpeg", 0.85).split(",")[1];
 }
 function showPhotos() { $("photo-count").textContent = photos.length || ""; $("text").dispatchEvent(new Event("input")); }
