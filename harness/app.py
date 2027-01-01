@@ -28,9 +28,10 @@ from .models import ConfigError, ModelClient, Registry
 from .notes import DIR as NOTES_DIR
 from .notes import index as notes_index
 from .prompt import build_chat_prompt, build_system_prompt, listing
+from .room import Room
 from .sandbox import load as load_sandbox
 from .skills import SkillSet, discover, search_dirs
-from .state import prompt_block
+from .state import _atomic_write, prompt_block
 from .tools import Dispatcher
 
 _HUBS: dict = {}
@@ -48,6 +49,9 @@ MIND_RULES = """# Rules for an isolated agent (harness/agents.py ISOLATED_TOOLS)
 - todo_write: *
 - web_search: *
 - web_fetch: *
+- room_read: *
+- room_post: *
+- room_next: *
 """
 
 
@@ -93,7 +97,7 @@ class Project:
         ws = os.path.realpath(os.path.expanduser(workspace or workspace_for(home) or os.path.join(home, "workspace")))
         try:
             os.makedirs(ws, exist_ok=True)
-        except OSError:
+        except (OSError, ValueError):                  # ValueError: a name no folder can have
             raise ConfigError(f"The work folder {ws} can't be opened. Connect its drive, or name another folder: workspace.txt in {home}, or `workspace:` in the agent's file.") from None
         if not models_path:
             personal = os.path.join(home, "models.yaml")
@@ -233,7 +237,8 @@ class Project:
                    delegate_fn=self._delegate(approve) if depth == 0 else None,
                    role_fn=self.role if depth == 0 and agent is None else None,
                    mail=self._mailbox(agent) if depth == 0 else None,
-                   board=self._board(agent) if depth == 0 else None)
+                   board=self._board(agent) if depth == 0 else None,
+                   room=Room(os.path.dirname(os.path.dirname(self.home)), agent.room, agent.name) if agent is not None and agent.room else None)
 
     def _board(self, agent=None) -> Board | None:
         if agent is not None and agent.isolated:
@@ -305,8 +310,7 @@ class Project:
             from .agents import mind_home
             p = Project.at(mind_home(self.home, agent.name), agent.workspace, self.models_path)
             if not os.path.isfile(p.rules_path):
-                with open(p.rules_path, "w", encoding="utf-8") as f:
-                    f.write(MIND_RULES)
+                _atomic_write(p.rules_path, MIND_RULES)
             return p
         return Project.at(self.home, agent.workspace, self.models_path)
 

@@ -29,9 +29,9 @@ function cloudForm() {
   return { folder: room.folder, copy: room.copy || !!both, see: room.see, hide: room.hide, brain: room.brain || "", talk: $("mode-chat").classList.contains("on"), permission: $("bypass").getAttribute("aria-pressed") === "true" ? "full" : "edits" };
 }
 async function setRoom(name, value) {
-  const at = visit;
+  const at = visit, target = room;
   if (sid) await api("POST", `/api/sessions/${sid}/${name}`, { [name]: value });
-  if (at !== visit) return;
+  if (at !== visit || target !== room) return;
   room[name] = value;
   remember(); drawRoom();
 }
@@ -110,8 +110,8 @@ async function pickSeen(path = room.folder) {
 }
 let ticking = null;
 function tick(path, on) {
-  const at = visit;
-  const saved = (ticking || Promise.resolve()).then(() => { if (visit === at) return updateTick(path, on); })
+  const at = visit, target = room;
+  const saved = (ticking || Promise.resolve()).then(() => { if (visit === at && target === room) return updateTick(path, on); })
     .finally(() => { if (ticking === saved) ticking = null; });
   ticking = saved;
   return saved;
@@ -125,10 +125,10 @@ async function updateTick(path, on) {
 
 // an issue or a pull request becomes the first message: you read it before it is sent
 async function pickTask() {
-  const at = visit;
+  const at = visit, target = room;
   try {
     const { tasks } = await api("GET", "/api/tasks?path=" + encodeURIComponent(room.folder)), box = el("div", "folders");
-    if (at !== visit) return;
+    if (at !== visit || target !== room) return;
     if (!tasks.length) box.append(el("p", "muted", "No open issues or pull requests."));
     for (const t of tasks) {
       const issue = t.kind === "issue";

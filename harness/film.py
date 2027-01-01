@@ -266,7 +266,8 @@ class Film:
 
     # ── the steps ────────────────────────────────────────────────────────────
     def mock(self) -> None:
-        if all(self.has(f"{x}{i + 1}.mp4") for i in range(self.count) for x in ("mock", "depth")):
+        # The outside shots come after all the depth clips. Only a successful run leaves its view.
+        if self.has("view.json") and all(self.has(f"{x}{i + 1}.mp4") for i in range(self.count) for x in ("mock", "depth")):
             return
         self.say("Building the set in 3D")
         self._apart_first()
@@ -276,9 +277,10 @@ class Film:
                            capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=900)
         if p.returncode:
             raise RuntimeError("the 3D mock-up failed: " + p.stderr.strip()[-300:])
-        with open(self.path("view.json"), "w", encoding="utf-8") as f:
-            f.write(said := p.stdout.strip().splitlines()[-1])
-        for n, seen in enumerate(json.loads(said), 1):
+        said = p.stdout.strip().splitlines()[-1]
+        views = json.loads(said)
+        self.write("view.json", said.encode())
+        for n, seen in enumerate(views, 1):
             for wrong in seen.get("motion") or []:       # every frame was looked at: what is wrong here is wrong in the finished film
                 self.say(f"Shot {n}, movement: {wrong}")
             if seen.get("gone") and "close-up" not in self.b["shots"][n - 1]["size"]:
@@ -356,8 +358,14 @@ class Film:
 
     def _row(self, kind: str, to: str) -> None:
         clips = [x for i in range(self.count) for x in ("-i", self.path(f"{kind}{i + 1}.mp4"))]
-        self._ff(*clips, "-filter_complex", "".join(f"[{i}:v]" for i in range(self.count)) + f"concat=n={self.count}:v=1:a=0[v]", "-map", "[v]", "-c:v", "libx264", "-crf", "20",
-                 "-pix_fmt", "yuv420p", "-movflags", "+faststart", self.path(to))
+        part = self.path("part-" + to)
+        try:
+            self._ff(*clips, "-filter_complex", "".join(f"[{i}:v]" for i in range(self.count)) + f"concat=n={self.count}:v=1:a=0[v]", "-map", "[v]", "-c:v", "libx264", "-crf", "20",
+                     "-pix_fmt", "yuv420p", "-movflags", "+faststart", part)
+            os.replace(part, self.path(to))
+        finally:
+            with contextlib.suppress(OSError):
+                os.remove(part)
 
     def cast(self) -> None:
         from . import previz

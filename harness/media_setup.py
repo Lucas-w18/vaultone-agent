@@ -21,6 +21,7 @@ import httpx
 
 from . import workflows as wf
 from .paths import find_ffmpeg
+from .state import _atomic_write
 
 HF = "https://huggingface.co/"
 WAN22 = "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/resolve/main/split_files/"
@@ -225,7 +226,7 @@ def easy(cfg: dict | None, home: str, say=print, ask=input) -> int:
             folder = install_comfy(home, pc.gpu, say)
             path = os.path.join(home, "media.json")
             old = json.loads(Path(path).read_text(encoding="utf-8")) if os.path.isfile(path) else {}
-            Path(path).write_text(json.dumps({**old, "comfy_dir": folder}, indent=2), encoding="utf-8")
+            _atomic_write(path, json.dumps({**old, "comfy_dir": folder}, indent=2))
             cfg = media.config(home)
         rc = download(cfg, names, say=say)
         if not find_ffmpeg(cfg):

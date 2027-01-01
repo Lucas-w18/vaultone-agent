@@ -140,3 +140,16 @@ def test_a_maker_without_a_model_says_so_in_one_sentence(maker, work, monkeypatc
         raise httpx.ConnectError("get a model")
     monkeypatch.setattr(f"harness.{work}", none)
     assert cli.main([maker, "out", *(["a wish"] if maker == "clip" else []), __file__]) == 1 and capsys.readouterr().err == "get a model\n"
+
+
+def test_a_question_left_unanswered_and_a_name_that_is_nothing_end_in_a_sentence(tmp_path, monkeypatch, capsys):
+    from harness import bring, cli
+    monkeypatch.setenv("VAULTONE_HOME", str(tmp_path))
+    for left in (EOFError, KeyboardInterrupt):           # Ctrl+D, Ctrl+C: a page of code came
+        monkeypatch.setattr(bring, "offer", lambda home, ask, left=left: (_ for _ in ()).throw(left()))
+        assert cli.main(["bring"]) == 1 and capsys.readouterr().err == "\nStopped.\n"
+    assert cli.main(["My Projcts"]) == 2
+    assert capsys.readouterr().err.startswith("No command and no folder is called My Projcts.")
+    assert cli.main(["share", "nobody"]) == 1 and capsys.readouterr().out == "Cannot share: no agent is called nobody\n"
+    cli.main(["permissions", "what"])
+    assert "harness " not in capsys.readouterr().out       # no such command on a new computer

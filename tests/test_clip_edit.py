@@ -156,6 +156,14 @@ def test_a_subject_at_the_left_edge_stays_in_the_picture(tmp_path, monkeypatch):
     assert seen == [0, 1, .5]
 
 
+def test_an_empty_position_from_the_model_does_not_break_the_cut(tmp_path, monkeypatch):
+    c = _cut(tmp_path, monkeypatch)
+    monkeypatch.setattr(c, "ff", lambda *a: b"")
+    moments = clip_edit.timed([{"from": 0, "to": 3, "x": ""}])
+    clip = {"file": "a.mp4", "w": 640, "h": 360, "seconds": 3, "words": [], "moments": moments}
+    c.cut({"shots": [{"clip": 1, "from": 0, "say": "left"}]}, [clip], [(0, .3)])
+
+
 def test_an_edit_stopped_halfway_is_cut_again_whole(tmp_path, monkeypatch):
     import contextlib
     from types import SimpleNamespace as N
@@ -205,3 +213,29 @@ def test_one_odd_answer_about_a_clip_does_not_end_the_edit(tmp_path, monkeypatch
     answers[:] = ["no", "no again"]
     with pytest.raises(ValueError):
         c.watch()
+
+
+def test_clip_edit_names_the_missing_tool(tmp_path, monkeypatch):
+    monkeypatch.setattr(media, "config", lambda home: None)
+    with pytest.raises(RuntimeError, match="ComfyUI"):
+        clip_edit.Cut(str(tmp_path), str(tmp_path), "a wish", [])
+    monkeypatch.setattr(media, "config", lambda home: {})
+    monkeypatch.setattr(clip_edit, "find_ffmpeg", lambda cfg: None)
+    with pytest.raises(RuntimeError, match="ffmpeg"):
+        clip_edit.Cut(str(tmp_path), str(tmp_path), "a wish", []).measure("clip.mp4")
+
+
+@pytest.mark.parametrize("torn", [False, True])
+def test_a_retry_restores_the_story_after_the_cut(tmp_path, monkeypatch, torn):
+    from types import SimpleNamespace
+    c = _cut(tmp_path, monkeypatch)
+    monkeypatch.setattr(clip_edit.qa, "VLM", "before")
+    c.save("script.json", {"title": "Äpfel", "hook": "A hook"})
+    c.save("brief.json", {"shots": []})
+    if torn:
+        (tmp_path / "out" / "story.json").write_text('{"title":')
+    for name in ("shot1.mp4", "music.mp3"):
+        open(c.at(name), "wb").close()
+    monkeypatch.setattr(phone_edit, "Edit", lambda *a: SimpleNamespace(make=lambda: __file__))
+    c.make()
+    assert json.loads((tmp_path / "out" / "story.json").read_text(encoding="utf-8"))["title"] == "Äpfel"

@@ -507,6 +507,22 @@ def test_unattended_repeat_does_not_replace_model_with_placeholder(tmp_path, mon
     assert yaml.safe_load(path.read_text())["models"]["main"]["model"] == "mine"
 
 
+def test_first_interactive_start_after_an_install_without_models(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from harness import cli, repl
+    home = _home(tmp_path)
+    monkeypatch.setattr(su, "ollama_models", list)
+    monkeypatch.setattr(su.engine, "_free", lambda _: True)
+    assert su.setup(home, {"yes": True}) == 0 and su.no_model(home)
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: True))
+    steps = []
+    monkeypatch.setattr(su, "setup", lambda h, opts: steps.append("setup") or 0)
+    monkeypatch.setattr(repl, "main", lambda args: steps.append("chat") or 0)
+    assert cli.main(["--home", home]) == 0
+    assert steps == ["setup", "chat"]
+
+
 def test_explicit_key_replaces_a_rejected_value(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "old")
     saved = []

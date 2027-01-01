@@ -1,4 +1,4 @@
-# Phone gateway — `harness serve`
+# Phone gateway — `vaultone serve`
 
 A small web UI for the harness that you can open on your phone over Tailscale.
 It uses only the Python standard library, one HTML page and plain JS, with no build step.
@@ -175,6 +175,11 @@ Changes waiting together arrive in one run as untrusted information. Failed runs
 The agent needs permission to read each source unattended. Check the run log for refusals.
 Add `every: 1d` or `at: "08:30"` to run by the clock too.
 
+Agents with `isolated: true` see only their own folder and the web. Give two of them the same `room: NAME` and they share a board:
+a note gives the others a quick check-in, and for a longer talk they plan a session. The app shows it as a group chat: what you write
+there, each of them answers. `gpu_hours: 1.5` is what they have of the graphics card in 24 hours, together; your chats with them don't count. They use it in the off time: a run starts when nobody else needs the card, and stops for
+what you ask for.
+
 A new home has no agents besides VaultOne. [examples](examples) holds one to start from: `lens`, a briefing from the web by your
 own rules. Copy its two folders into `~/.vaultone`.
 
@@ -283,7 +288,7 @@ get one job's answer at once, give it `push: now` in `schedule.yaml`.
 - The app removes the code from the address bar before posting it to login.
   The PC keeps only its hash and expiry in `gateway_token.pair/code`.
   If your home is a git repo, add `gateway_token` and `gateway_token.pair/` to its `.gitignore`.
-  `harness serve` warns when it is missing.
+  `vaultone serve` warns when it is missing.
 
 ## Run it at logon
 

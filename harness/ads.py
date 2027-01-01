@@ -363,9 +363,11 @@ def speaker(voice: str) -> str:
         else "Zoey"
 
 
-def speak(tools: dict, lines: list[str], path: str, voice: str = "") -> list[tuple]:
+def speak(tools: dict | None, lines: list[str], path: str, voice: str = "") -> list[tuple]:
     """The script as one voice track; returns each line's (start, end) seconds.
     `voice`: a Kokoro voice name, or a description of the voice for Qwen3-TTS."""
+    if tools is None:
+        raise ValueError("Recording speech needs ffmpeg and a local voice. Check the media setup.")
     path = os.path.abspath(path)              # the workers run in their own folder
     ming = (tools.get("ming_tts") if tools.get("voice_engine") in ("ming", "phonon") or not tools.get("qwen_tts")
             else None)                       # Phonon runs in the Ming worker too

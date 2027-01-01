@@ -101,6 +101,8 @@ def _file(path):
 def write(home, name):
     try:
         path = Path(home, "agents", _name(name) + ".md")
+        if not os.path.lexists(path):
+            raise ValueError(f"no agent is called {name}")
         raw = _markdown(_file(path))
         _scan(path.name, raw)
         text, words = _agent(path, raw, False)

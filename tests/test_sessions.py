@@ -467,3 +467,11 @@ def test_an_answer_counts_although_the_handoff_log_cannot_be_written(project, mo
     s = Session.create(project.sessions_dir, "fake", "SYS", "chat")
     monkeypatch.setattr(s, "append_handoff", lambda *a: (_ for _ in ()).throw(PermissionError("in use")))
     assert s.run_turn(FakeClient([Response(text="posted")]), None, "post it", handoff_path=project.handoff_path).text == "posted"
+
+
+def test_bad_snapshot_does_not_hide_a_chat_or_destroy_its_history(tmp_path):
+    s = Session.create(tmp_path, "fake", "SYS", mode="chat")
+    s.run_turn(FakeClient([Response(text="answer")]), None, "hello")
+    s._write({"type": "snapshot", "messages": None, "points": []})
+    assert Session.list(tmp_path)[0]["last"] == "answer"
+    assert Session.resume(tmp_path, s.id, "SYS").messages == s.messages

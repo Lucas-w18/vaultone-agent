@@ -5,6 +5,7 @@ import re
 
 from .. import inbox, live
 from ..helper_apps import brains
+from ..room import Room
 from . import cloud_chat, dashboard
 
 LINE = 140
@@ -23,6 +24,24 @@ def _preview(text: str) -> str:
 def _said(run: dict | None) -> str:
     text = str((run or {}).get("result") or (run or {}).get("error") or "").partition(": ")
     return " ".join((text[2] if text[0] == "done" else "".join(text)).replace("HEARTBEAT_OK", "Nothing to report").split())
+
+
+def _groups(gw, rows: list[dict]) -> list[dict]:
+    """A group chat for the sealed agents of each room."""
+    names, works, rooms = {r["who"]: r["name"] for r in rows}, {r["who"] for r in rows if r["state"] == "works"}, {}
+    for a in gw.project.agents()[0].values():
+        if a.room:
+            rooms.setdefault(a.room, []).append("@" + a.name)
+    out = []
+    for room, who in rooms.items():
+        if len(who) < 2:
+            continue
+        last, busy = next(iter(Room(gw.project.home, room).notes()[-1:]), None), [n for n in who if n in works]
+        line = (("You" if last["from"] == inbox.YOU else names.get("@" + last["from"], last["from"])) + ": " + _preview(last["text"])) if last else ""
+        out.append({"who": "#" + room, "name": " & ".join(names[n] for n in who), "about": "A group chat: what you write, each of them answers", "sid": None,
+                    "line": " and ".join(names[n] for n in busy) + " at work" if busy else line[:LINE], "ts": last["ts"] if last else 0, "state": "works" if busy else "rest",
+                    "run": None, "every": "", "next": None, "isolated": True, "mode": "agent", "auto": False, "group": {n[1:]: names[n] for n in who}})
+    return out
 
 
 def contacts(gw) -> dict:
@@ -61,6 +80,7 @@ def contacts(gw) -> dict:
                 "run": {"ts": dashboard.stamp(run.get("ts")), "ok": bool(run.get("ok")), "text": _said(run)[:2000]} if run else None, **more}
     agents = [row("@" + a.name, (a.name[:1].upper() + a.name[1:]).replace("-", " "), a.about(), every=a.every or "", at=a.at, on=[{k: v} for k, v in a.on], next=gw._next("@" + a.name), isolated=a.isolated, mode=a.mode, auto=a.auto)
               for a in gw.project.agents()[0].values()]
+    agents.extend(_groups(gw, agents))
     left = cloud_chat.limits(gw) if gw.apps else {}
     agents.extend(row(key, cloud_chat.label(gw.apps, key), "Works in your project, on your subscription",
                       every="", next=None, isolated=False, mode="agent", auto=False, provider="cloud",
@@ -68,7 +88,7 @@ def contacts(gw) -> dict:
     agents.sort(key=lambda r: ({"asks": 0, "works": 1}.get(r["state"], 2), -r["ts"], r["name"]))
     bare = gw.bare
     main = row("", "VaultOne", "Needs a model first: type `vaultone setup` in a terminal" if bare else "Does everything, and calls the others",
-               every="", next=None, isolated=False, mode="agent", auto=gw.project.full_access())
+               every="", next=None, isolated=False, mode="agent", auto=gw.project.full_access(), bare=bare)
     # without a model of its own only the apps can answer: they come first, and nobody meets an agent that can't
     contacts = [*(a for a in agents if a.get("provider") == "cloud"), main] if bare else [main, *agents]
     return {"contacts": contacts, "doing": live.PLAIN,

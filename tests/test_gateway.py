@@ -857,6 +857,7 @@ def test_reconnecting_after_a_photo_does_not_restore_a_sent_message():
     assert _phone("""
       globalThis.EventSource=class {};
       sid="a"; busy=true;
+      logEl.querySelector=()=>null;
       let last=said("look", 1);
       logEl.querySelectorAll=()=>[last];
       openSession=async()=>{busy=false; last=said("look"); return true;};
@@ -928,3 +929,41 @@ def test_an_unchanged_page_file_is_not_sent_again(server):
     assert first.status == 200 and first.body and (again.status, again.body) == (304, b"")
     assert server.req("GET", "/app.js", headers={"If-None-Match": 'W/"old"'}).body == first.body
     assert server.authed("GET", "/api/state").getheader("Cache-Control") == "no-store"
+
+
+def test_late_pickers_stay_closed_after_leaving_a_project():
+    assert _phone("""
+      who="codex"; room={folder:"a"}; putAway=takeOut=drawRoom=()=>{};
+      refreshHome=async()=>{}; api=async()=>({folders:[],files:[],up:null});
+      $("viewer").hidden=true;
+      const folder=pickFolder("a"), ticks=pickSeen();
+      leaveTalk();
+      await Promise.all([folder,ticks]);
+      return $("viewer").hidden;
+    """) is True
+
+
+def test_late_issue_list_stays_in_its_project():
+    assert _phone("""
+      room={folder:"a"}; api=async()=>({tasks:[]}); $("viewer").hidden=true;
+      visit++;
+      const late=pickTask();
+      room={folder:"b"};
+      await late;
+      return $("viewer").hidden;
+    """) is True
+
+
+def test_a_pending_visibility_change_belongs_to_its_chat():
+    assert _phone("""
+      sid="one"; room={folder:"a", hide:[]}; remember=drawRoom=()=>{};
+      let finish;
+      const posts=[]; api=async(method,url)=>{ posts.push(url); if (posts.length===1) await new Promise(resolve=>finish=resolve); };
+      visit++;
+      const first=tick("a/notes",false);
+      await Promise.resolve();
+      const late=tick("a/private",false);
+      sid="two"; room={folder:"b",hide:[]};
+      finish(); await Promise.all([first,late]);
+      return [posts,room.hide];
+    """) == [["/api/sessions/one/hide"], []]

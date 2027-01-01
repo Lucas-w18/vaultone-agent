@@ -292,3 +292,28 @@ def test_a_waiting_task_reaches_you_and_your_answer_reaches_the_next_agent(proje
         with pytest.raises(GatewayError):
             bad()
     json.dumps(gw.board())
+
+
+def test_returned_task_belongs_to_the_next_session(project):
+    task = board.add(project.home, "Write a page")
+    first = Board(project.home, "writer")
+    first.claim(task)
+    first.finish(task, "open", "handing back")
+    Board(project.home, "writer").claim(task)
+    with pytest.raises(BoardError, match="another session"):
+        first.claim(task)
+
+
+def test_a_failed_claim_does_not_belong_to_this_session(project, monkeypatch):
+    task = board.add(project.home, "Write a page")
+    first = Board(project.home, "writer")
+
+    def full(*args):
+        raise OSError("disk full")
+    with monkeypatch.context() as m:
+        m.setattr(board, "_atomic_write", full)
+        with pytest.raises(OSError):
+            first.claim(task)
+    Board(project.home, "writer").claim(task)
+    with pytest.raises(BoardError, match="another session"):
+        first.claim(task)

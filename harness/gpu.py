@@ -144,19 +144,61 @@ def _write_down(home: str | None, row: dict) -> None:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+_log: tuple = (None, [])                         # the log as last read, and what the files looked like then
+
+
+def _rows(home: str | None) -> list[dict]:
+    """Every turn written down. Read again only when it changed: the schedule asks each time it looks at who is next."""
+    global _log
+    path = os.path.join(os.path.dirname(lock_path(home)), "gpu-log.jsonl")
+    files = [p for p in (path + ".old", path) if os.path.isfile(p)]
+    looks = [(p, (s := os.stat(p)).st_mtime_ns, s.st_size) for p in files]
+    if _log[0] != looks:
+        rows = []
+        for p in files:
+            with open(p, "rb") as f:             # a torn UTF-8 line must not hide every earlier turn
+                for x in f:
+                    with contextlib.suppress(ValueError, TypeError, KeyError):
+                        r = json.loads(x)
+                        rows.append(r | {"at": float(r["at"]), "seconds": float(r["seconds"]), "kind": str(r["kind"]), "who": str(r["who"])})
+        _log = looks, rows
+    return _log[1]
+
+
+def allowance(home: str | None, names: list[str], hours: float, room: str = "") -> tuple[float, float, dict]:
+    """(seconds of the card left today for the scheduled runs of `names` together, when they may start again: 0 is now, seconds used by each).
+    Today is the last 24 hours. A chat with the owner doesn't count. Under ten minutes left is none: a run would be stopped in the middle."""
+    now, day, least = time.time(), 24 * 3600, min(600.0, hours * 1800)
+    # A member can leave or change its name before yesterday's time expires. Older logs have only names.
+    used = sorted((r["at"] + r["seconds"], r["seconds"], r["who"]) for r in _rows(home)
+                  if r["kind"] != "owner" and (r["room"] == room if room and "room" in r else r["who"] in names) and r["at"] + r["seconds"] > now - day)
+    left, again = hours * 3600 - sum(s for _, s, _ in used), 0.0
+    free = left
+    for end, seconds, _ in used:
+        if free >= least:
+            break
+        free, again = free + seconds, end + day
+    return left, again, {n: sum(s for _, s, who in used if who == n) for n in names}
+
+
+def idle(home: str | None, but: list[str]) -> bool:
+    """Is this off time: nobody has the card or waits for it, and it did nothing for three minutes (a film pauses between two steps)?
+    What `but` and the self-tests did doesn't count."""
+    line = lock_path(home) + ".line"
+    return (using(home) is None and not any(_fresh(os.path.join(line, n), WAITING_FRESH) for n in (os.listdir(line) if os.path.isdir(line) else ()))
+            and not any(r["at"] + r["seconds"] > time.time() - QUIET for r in _rows(home) if r["kind"] != "spare" and r["who"] not in but))
+
+
+def turn_seconds() -> float:
+    """How long this process has worked in its present turn, without the time it stood aside for others."""
+    return time.monotonic() - _held["started"] - _held["away"] if _held else 0.0
+
+
 def spent(home: str | None = None, hours: float = 24.0) -> dict:
     """Where the last `hours` went: hours per user of the model, how busy the card was meanwhile, how long they stood in line, and
     how much of the time nobody used it."""
     now, by, first = time.time(), {}, None
-    path = os.path.join(os.path.dirname(lock_path(home)), "gpu-log.jsonl")
-    rows = []
-    for p in (path + ".old", path):
-        if os.path.isfile(p):
-            with open(p, encoding="utf-8") as f:
-                for x in f:
-                    with contextlib.suppress(ValueError):
-                        rows.append(json.loads(x))
-    for r in rows:
+    for r in _rows(home):
         first = min(first or r["at"], r["at"])
         used = min(r["seconds"], r["at"] + r["seconds"] - (now - hours * 3600))
         if used <= 0:
@@ -225,6 +267,7 @@ def give_way(clean=None) -> bool:
     _note(mine, on=False)
     _held = None
     _unlock(mine["file"])
+    left = time.monotonic()
     place = _Place(lock_path(mine["home"]), mine["kind"], mine["came"])
     try:
         wait = lambda: paused(mine["home"]) or ahead(mine) or _lingers(mine["home"])      # noqa: E731
@@ -236,6 +279,7 @@ def give_way(clean=None) -> bool:
             time.sleep(0.5)
     finally:
         place.leave()
+        mine["away"] += time.monotonic() - left
     _held = mine
     _note(mine)
     return True
@@ -340,9 +384,9 @@ class LongTurn:
     GAP = 1.0                                   # longer than a waiter's poll, so a waiter gets the lock
 
     def __init__(self, home: str | None = None, timeout: float = 12 * 3600.0, on_wait=None, who: str = "",
-                 doing: str = "", owner: bool = False, soon: bool = False, on_poll=None):
+                 doing: str = "", owner: bool = False, soon: bool = False, on_poll=None, room: str = ""):
         self._since, self._owner = time.time(), owner
-        self._take = lambda: model_turn(home, timeout=timeout, on_wait=on_wait, who=who, doing=doing, owner=owner, soon=soon, since=self._since, on_poll=on_poll)
+        self._take = lambda: model_turn(home, timeout=timeout, on_wait=on_wait, who=who, doing=doing, owner=owner, soon=soon, since=self._since, on_poll=on_poll, room=room)
         self._waiting = lock_path(home) + ".waiting"
         self._held = None
 
@@ -380,7 +424,7 @@ class LongTurn:
 
 @contextmanager
 def model_turn(home: str | None = None, *, timeout: float = 3600.0, poll: float = 0.5, on_wait=None, who: str = "",
-               doing: str = "", owner: bool = False, soon: bool = False, spare: bool = False, since: float | None = None, on_poll=None):
+               doing: str = "", owner: bool = False, soon: bool = False, spare: bool = False, since: float | None = None, on_poll=None, room: str = ""):
     """`who` and `doing` tell the phone and anyone waiting what the GPU is busy with; a script goes by its name.
     `owner`: a person is waiting for this, so a pause does not hold it back and a long run lets it in
     between two steps. `soon`: the owner asked for it earlier, so only the second. `spare`: useful, but nobody waits for it
@@ -406,15 +450,15 @@ def model_turn(home: str | None = None, *, timeout: float = 3600.0, poll: float 
 
     def may() -> bool:
         return place.first() and not (spare and _fresh(path + ".wanted", QUIET))
-    over, seen, began = threading.Event(), [], 0.0
+    over, seen, began, turn = threading.Event(), [], 0.0, {"away": 0.0}
     try:
         with file_lock(path, timeout=timeout, poll=poll, on_wait=on_wait, on_poll=waiting, may=may if timeout else None,
                        busy="the model stayed busy for too long") as f:
             place.leave()
-            began = time.time()
+            began, started = time.time(), time.monotonic()
             threading.Thread(target=_watch, args=(over, seen), daemon=True).start()
             try:
-                with _turn(f, home, note, who, doing, owner, soon, kind, since or came, on_wait):
+                with _turn(f, home, note, who, doing, owner, soon, kind, since or came, on_wait) as turn:
                     yield
             finally:
                 if owner or soon:               # while the lock is still ours, or a self-test slips in
@@ -428,8 +472,8 @@ def model_turn(home: str | None = None, *, timeout: float = 3600.0, poll: float 
         place.leave()
         if began:
             script = os.path.splitext(os.path.basename(sys.argv[0] or "python"))[0]
-            _write_down(home, {"at": round(began), "who": who or f"The {script} script", "doing": doing, "kind": kind, "seconds": round(time.time() - began, 1),
-                               "waited": round(began - came, 1), "busy": round(sum(seen) / len(seen)) if seen else None})
+            _write_down(home, {"at": round(began), "who": who or f"The {script} script", "doing": doing, "kind": kind, "seconds": round(time.monotonic() - started - turn["away"], 1),
+                               "waited": round(began - came, 1), "busy": round(sum(seen) / len(seen)) if seen else None, **({"room": room} if room else {})})
 
 
 @contextmanager
@@ -439,12 +483,12 @@ def _turn(f, home, note: str, who: str, doing: str, owner: bool, soon: bool, kin
         with contextlib.suppress(OSError):  # our wait is over; anyone else still waiting writes it again
             os.remove(note)
     script = os.path.splitext(os.path.basename(sys.argv[0] or "python"))[0]
-    _held = {"file": f, "home": home, "owner": owner, "kind": kind, "came": came, "on_wait": on_wait,
-             "note": {"who": who or f"The {script} script", "doing": doing, "since": time.time(), "owner": owner}}
-    _note(_held)
+    _held = {"file": f, "home": home, "owner": owner, "kind": kind, "came": came, "on_wait": on_wait, "away": 0.0,
+             "started": time.monotonic(), "note": {"who": who or f"The {script} script", "doing": doing, "since": time.time(), "owner": owner}}
+    _note(mine := _held)
     try:
         give_way()                          # paused while we stood in line
-        yield
+        yield mine
     finally:
         _note(_held or {"home": home}, on=False)
         _held = None

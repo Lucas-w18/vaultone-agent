@@ -15,6 +15,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 from urllib.parse import urlsplit
 
 from . import crew
@@ -56,7 +57,7 @@ def take_apart(video: str, folder: str, ffmpeg: str) -> dict:
         raise ValueError("the reel reader isn't installed on this PC")
     done = os.path.join(folder, "breakdown.json")
     if os.path.isfile(done):                             # tried again: three minutes of measuring are there already
-        with contextlib.suppress(OSError, ValueError, KeyError), open(done, encoding="utf-8") as f:
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError, AttributeError), open(done, encoding="utf-8") as f:
             return facts(json.load(f))
     env = {**os.environ, "PATH": os.path.dirname(ffmpeg) + os.pathsep + os.environ.get("PATH", ""), "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     env.pop("GEMINI_API_KEY", None)                      # it would send the video to Google
@@ -65,7 +66,7 @@ def take_apart(video: str, folder: str, ffmpeg: str) -> dict:
     try:
         with open(os.path.join(folder, "breakdown.json"), encoding="utf-8") as f:
             return facts(json.load(f))
-    except (OSError, ValueError, KeyError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         raise ValueError("the video could not be read: " + (p.stderr or p.stdout).strip()[-300:]) from None
 
 
@@ -310,13 +311,17 @@ def fetch(url: str, to: str, ffmpeg: str) -> None:
         raise ValueError("links need yt-dlp: pip install yt-dlp; or save the video and send the file")
     cmd = [sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-playlist", "--playlist-items", "1", "--no-cache-dir", "--use-extractors", "default,-generic",
            "--match-filters", f"!is_live & duration<=?{LONGEST}", "--max-filesize", "80M", "--socket-timeout", "20", "--retries", "2", "--ffmpeg-location", ffmpeg,
-           "-f", "bv*[height<=1280][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b", "--merge-output-format", "mp4", "--remux-video", "mp4", "--no-progress", "-o", to.replace("%", "%%"), "--", url]
-    try:
-        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        raise ValueError("the site took too long; try again, or save the video and send the file") from None
-    if os.path.isfile(to) and os.path.getsize(to) > 10_000:
-        return
+           "-f", "bv*[height<=1280][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b", "--merge-output-format", "mp4", "--remux-video", "mp4", "--no-progress"]
+    # Studio skips the download on retry as soon as the destination exists.
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(to), ignore_cleanup_errors=True) as folder:
+        part = os.path.join(folder, os.path.basename(to))
+        try:
+            p = subprocess.run([*cmd, "-o", part.replace("%", "%%"), "--", url], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=240, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            raise ValueError("the site took too long; try again, or save the video and send the file") from None
+        if os.path.isfile(part) and os.path.getsize(part) > 10_000:
+            os.replace(part, to)
+            return
     said = (p.stderr + p.stdout).lower()
     if "does not pass filter" in said:
         why = f"that video is live or longer than {LONGEST // 60} minutes"

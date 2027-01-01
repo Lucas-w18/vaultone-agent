@@ -78,6 +78,7 @@ def test_nothing_sent_to_the_app_breaks_it(app, method, route, capsys):
                     body = {f: dice.choice(GOOD) for f in FIELDS}
                     bodies.append({**body, **{f: dice.choice(ODD) for f in dice.sample(FIELDS, 3)}})
             for body in bodies:
+                gw._live.clear()                         # nobody has sixty chats open: the full access switch sets up each one, 4 ms a chat
                 sid = gw.create(None, None).session.id if who == "sid" and "<id>" in route else who
                 path = _filled(route, sid) + ("" if method == "POST" else "?path=%00&q=%00&after=x")
                 t = time.monotonic()

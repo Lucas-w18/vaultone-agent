@@ -113,6 +113,8 @@ class Cut:
         self.ask, self.clips, self.seconds, self.voice, self.say = ask.strip(), [os.path.abspath(c) for c in clips], seconds, voice, say
         self.look = look                                 # one of phone_edit.LOOKS, or "" and the editor chooses
         self.cfg = media.config(home)
+        if self.cfg is None:
+            raise RuntimeError("ComfyUI is not installed")
         self.ffmpeg, self.model = find_ffmpeg(self.cfg), self.cfg.get("edit_model") or qa.VLM
         os.makedirs(self.run, exist_ok=True)
 
@@ -127,11 +129,13 @@ class Cut:
             return json.load(f)
 
     def save(self, name: str, d) -> None:
-        with open(self.at(name), "w", encoding="utf-8") as f:
-            json.dump(d, f, ensure_ascii=False, indent=1)
+        from .state import _atomic_write
+        _atomic_write(self.at(name), json.dumps(d, ensure_ascii=False, indent=1))
 
     def measure(self, clip: str) -> dict:
         """Length, size as it is shown (a phone's video lies on its side in the file), and whether it has sound."""
+        if not self.ffmpeg:
+            raise RuntimeError("ffmpeg is not installed")
         said = subprocess.run([self.ffmpeg, "-hide_banner", "-i", clip], capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL).stderr
         t = re.search(r"Duration: (\d+):(\d+):([\d.]+)", said)
         if not t or "Video:" not in said:
@@ -268,7 +272,7 @@ class Cut:
             plain = HDR if c.get("hdr") else ""
             sound = ["-map", "0:a:0", "-c:a", "aac", "-b:a", "192k"] if x.get("own") else ["-an"]
             self.ff("-ss", f"{a:.3f}", "-i", c["file"], "-filter_complex",
-                    f"[0:v]{plain}{view(str(m.get('kind')), float(.5 if m.get('x') is None else m['x']), c['w'], c['h'])},fps={FPS},setsar=1,tpad=stop_mode=clone:stop_duration={long:.2f}[v]", "-map", "[v]", *sound,
+                    f"[0:v]{plain}{view(str(m.get('kind')), float(m['x'] if m.get('x') or m.get('x') == 0 else .5), c['w'], c['h'])},fps={FPS},setsar=1,tpad=stop_mode=clone:stop_duration={long:.2f}[v]", "-map", "[v]", *sound,
                     "-t", f"{long:.3f}", "-c:v", "libx264", "-crf", "16", "-pix_fmt", "yuv420p", self.at(f"shot{i + 1}.mp4"))
 
     def music(self, s: dict) -> None:
@@ -302,6 +306,12 @@ class Cut:
                         json.dump({"title": s.get("title"), "hook": s["hook"], "caption": s.get("caption"), "wish": self.ask, "look": self.look}, f, ensure_ascii=False, indent=1)
                 if not has("music.mp3"):
                     self.music(s)
+        story = os.path.join(self.folder, "story.json")
+        try:
+            self.load(story)
+        except (FileNotFoundError, ValueError):          # Studio cannot collect the edit if a previous run left half a story
+            s = self.load("script.json")
+            self.save(story, {"title": s.get("title"), "hook": s["hook"], "caption": s.get("caption"), "wish": self.ask, "look": self.look})
         out = os.path.join(self.folder, os.path.basename(self.folder) + ".mp4")
         shutil.copyfile(phone_edit.Edit(self.run, self.home, self.say).make(), out)
         return out

@@ -181,3 +181,29 @@ def test_closing_the_app_does_not_wait_for_a_line_being_spoken(tmp_path, monkeyp
     assert time.monotonic() - began < 1
     go.set()
     t.join(5)
+
+
+def test_failed_speech_leaves_no_partial_recording(tmp_path, monkeypatch):
+    from pathlib import Path
+    voice = gesture.Voice(str(tmp_path))
+
+    def failed(text, path):
+        Path(path).write_bytes(b"unfinished")
+        raise RuntimeError("voice stopped")
+    monkeypatch.setattr(voice, "_make", failed)
+    assert voice.speak("hello") is None
+    assert not Path(voice.path("new")).exists()
+
+
+def test_a_busy_old_recording_does_not_break_the_new_one(tmp_path, monkeypatch):
+    from pathlib import Path
+    voice = gesture.Voice(str(tmp_path))
+    monkeypatch.setattr(gesture, "VOICES", 1)
+    monkeypatch.setattr(voice, "_make", lambda text, path: Path(path).write_bytes(text.encode()))
+    old = voice.path(voice.speak("one"))
+    gesture.os.utime(old, (100, 100))
+
+    def busy(path):
+        raise PermissionError(path)
+    monkeypatch.setattr(gesture.os, "remove", busy)
+    assert voice.speak("two") == voice.key("two")

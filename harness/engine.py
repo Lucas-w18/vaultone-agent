@@ -90,7 +90,6 @@ def fetch(url: str, to: str, size: int = 0, sha256: str = "", say=print, http: h
     restart = False
     for attempt in range(6):
         have = os.path.getsize(part) if not restart and os.path.isfile(part) else 0
-        restart = False
         if size and have == size:
             break
         if size and have > size:
@@ -106,6 +105,7 @@ def fetch(url: str, to: str, size: int = 0, sha256: str = "", say=print, http: h
                     raise OSError(f"{url.split('?')[0]} answered {r.status_code}")
                 have = first = have if r.status_code == 206 else 0
                 with open(part, "ab" if have else "wb") as f:
+                    restart = False  # Only now has a stale partial actually been replaced.
                     for chunk in r.iter_bytes():
                         f.write(chunk)
                         have += len(chunk)

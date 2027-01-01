@@ -422,3 +422,49 @@ def test_a_drawing_on_nothing_is_sent_on_white(phone, crew):
         const x = see.getContext("2d"); x.drawImage(bmp, 0, 0);
         return x.getImageData(4, 20, 1, 1).data[0] > 240 && x.getImageData(20, 20, 1, 1).data[0] < 60;
     }""")
+
+
+def test_a_chat_whose_first_message_was_refused_greets_you_again(phone, crew):
+    crew.gw.bare = True
+    phone.goto(crew.origin)
+    phone.locator("#home-list .person", has_text="VaultOne").click()
+    assert phone.locator("#talk-state").inner_text() == "Has no model yet"          # it said "Ready"
+    phone.locator("#text").fill("hello there")
+    phone.locator("#send").click()
+    phone.get_by_text("has no model of its own yet").wait_for()
+    phone.wrong.clear()                                                               # the refusal itself
+    crew.gw.bare = False
+    phone.reload()
+    phone.locator("#log .hello h2", has_text="VaultOne").wait_for()                   # nothing at all stood there
+    phone.locator("#text").fill("hello again")
+    phone.locator("#send").click()
+    phone.locator("#log .msg.user", has_text="hello again").wait_for()
+    assert not phone.locator("#log .hello").count()
+
+
+def test_sealed_agents_in_one_room_each_have_a_chat_and_a_group_with_you(phone, crew):
+    from harness.room import Room
+    home = crew.gw.project.home
+    for name in ("vale", "moss"):
+        _agent(Path(home), name, f"---\nisolated: true\nroom: den\nevery: 4h\ntask: Free time.\n---\nYou are {name}.")
+    Room(home, "den", "vale").post("Fog is a cloud that **touches** the ground.")
+    looked = []
+    crew.gw.scheduler = type("S", (), {"running": None, "jobs": [], "look": lambda self: looked.append(1), "next_run": lambda self, j: None})()
+    phone.goto(crew.origin)
+    people = phone.locator("#home-list .person b")
+    people.get_by_text("Vale & Moss").or_(people.get_by_text("Moss & Vale")).wait_for()
+    assert people.get_by_text("Moss 🔒", exact=True).count() == 1 and people.get_by_text("Vale 🔒", exact=True).count() == 1
+    people.get_by_text(" & ").click()
+    phone.locator("#log .msg.assistant strong, #log .msg.assistant b").get_by_text("touches").wait_for()
+    assert not phone.locator("#voice").is_visible() and not phone.locator("#new").is_visible()
+    phone.fill("#text", "Hi both of you")
+    phone.click("#send")
+    phone.locator("#log .msg.user", has_text="Hi both of you").wait_for()
+    assert looked and Room(home, "den", "vale").called() and Room(home, "den", "moss").called()
+    Room(home, "den", "moss").post("Hi! A hill can be inside a cloud.")
+    phone.evaluate("refreshHome()")
+    phone.locator("#log .msg.assistant", has_text="inside a cloud").wait_for()
+    assert "Moss" in phone.locator("#log .by").last.inner_text()
+    shot(phone, "group")
+    phone.reload()
+    phone.locator("#log .msg.user", has_text="Hi both of you").wait_for()

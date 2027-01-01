@@ -269,3 +269,31 @@ def test_a_product_keeps_its_real_size_and_is_never_called_large():
     assert b["shots"][0] == {"start": "the rose bear sits in the big green armchair", "action": "the bear still sits on the table"}
     assert b["shots"][1] == {"start": "a large window", "seconds": 4} and b["constant"] == ["the rose bear stays whenever it is there"]
     assert placement.measure(.25) == "25 cm tall, as tall as a person's head" and placement.measure(1.8) == "180 cm tall"
+
+
+def test_a_broken_breakdown_is_measured_again(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    done = tmp_path / "breakdown.json"
+    done.write_text('{"shots":null}')
+
+    def measure(*args, **kw):
+        done.write_text(json.dumps(READ), encoding="utf-8")
+        return SimpleNamespace(stderr="", stdout="")
+    monkeypatch.setattr(reel, "program", lambda: "reader")
+    monkeypatch.setattr(reel.subprocess, "run", measure)
+    assert reel.take_apart("a.mp4", str(tmp_path), "ffmpeg") == reel.facts(READ)
+
+
+def test_a_failed_reel_fetch_cannot_count_as_a_finished_download(tmp_path, monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+    to = tmp_path / "reel.mp4"
+
+    def failed(cmd, **kwargs):
+        Path(cmd[cmd.index("-o") + 1]).write_bytes(b"partial")
+        return SimpleNamespace(stderr="failed", stdout="", returncode=1)
+    monkeypatch.setattr(reel.importlib.util, "find_spec", lambda name: True)
+    monkeypatch.setattr(reel.subprocess, "run", failed)
+    with pytest.raises(ValueError, match="send the file"):
+        reel.fetch("https://youtu.be/abc", str(to), "ffmpeg")
+    assert not to.exists()

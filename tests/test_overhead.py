@@ -5,6 +5,7 @@ import sys
 
 from harness.app import Project
 from harness.loop import spec_tokens
+from harness.room import TOOLS as ROOM
 from harness.sessions import estimate_tokens
 from harness.tools import EXTRA_SPECS, SHELVES, SPECS
 
@@ -12,9 +13,10 @@ HEAVY = ("torch", "onnxruntime", "numpy", "playwright", "transformers", "soundfi
 
 
 def test_tool_descriptions_fit_their_budget():
-    core = [s for s in SPECS + EXTRA_SPECS if s["name"] not in SHELVES["studio"][0]]         # the studio is fetched when needed
+    core = [s for s in SPECS + EXTRA_SPECS if s["name"] not in (*SHELVES["studio"][0], *ROOM)]         # the studio is fetched when needed
     assert spec_tokens(core) < 3200                    # 3600 when two of the studio's tools were counted in
-    assert spec_tokens(SPECS + EXTRA_SPECS) < 6400     # the whole catalogue; no session loads all of it (6200 before take_role and the studio queue)
+    assert spec_tokens([s for s in EXTRA_SPECS if s["name"] in ROOM]) < 250      # only sealed agents in a room carry them
+    assert spec_tokens([s for s in SPECS + EXTRA_SPECS if s["name"] not in ROOM]) < 6400     # the whole catalogue; no session loads all of it (6200 before take_role and the studio queue)
 
 
 def test_the_system_prompt_of_a_fresh_home_fits_its_budget(tmp_path):

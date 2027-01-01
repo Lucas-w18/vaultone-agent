@@ -11,6 +11,8 @@
     every: 1d                       # optional, with task: `harness wake` runs it on a schedule
     task: Rank the new products in research/inbox and write the top 5 to drafts/today.md.
     isolated: true                  # optional: a sealed agent (see below)
+    room: den                       # optional, sealed agents: those with the same word share a board (room.py)
+    gpu_hours: 1.5                  # optional: hours of the graphics card in a day for its scheduled runs; a room shares them
     ---
     The role, in plain words. Added to the system prompt after SOUL.md.
 
@@ -42,6 +44,7 @@ import yaml
 from .inbox import USER_NAMES
 from .instructions import read_text
 from .loop import MODES
+from .room import TOOLS as ROOM_TOOLS
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 PERMISSIONS = ("ask", "auto", "full")
@@ -71,6 +74,8 @@ class Agent:
     description: str = ""              # what it is for, shown where agents are listed
     memory: tuple = ()                 # files in its workspace loaded into every session
     isolated: bool = False             # sealed: own home under <home>/minds/<name>, ISOLATED_TOOLS only
+    room: str = ""                     # sealed agents with the same one share a board
+    gpu_hours: float = 0.0             # of the card in 24 hours for scheduled runs, 0: no limit
     path: str = ""
     extra: dict = field(default_factory=dict)
     on: tuple[tuple[str, str], ...] = ()
@@ -142,6 +147,8 @@ def _seal(a: Agent, meta: dict, home: str) -> None:
         raise ValueError(f"an isolated agent can only have {', '.join(ISOLATED_TOOLS)}; "
                          f"not {', '.join(sorted(extra))}")
     a.tools = a.tools or ISOLATED_TOOLS
+    if a.room:
+        a.tools = (*a.tools, *ROOM_TOOLS)
     a.isolated = True
     a.workspace = os.path.join(os.path.realpath(mind_home(home, a.name)), "files")
 
@@ -208,13 +215,21 @@ def parse(path: str, *, text: str | None = None) -> Agent:
         text = read_text(path)
     meta, body = _read_front(text)
     known = {"model", "mode", "permissions", "tools", "workspace", "every", "task", "memory", "isolated",
-             "name", "description", "on", True, "at"}
+             "name", "description", "on", True, "at", "room", "gpu_hours"}
     a = Agent(name, body.strip(), path=path, extra={k: v for k, v in meta.items() if k not in known})
     _apply_basics(a, meta)
     home = os.path.dirname(os.path.dirname(os.path.abspath(path)))
     if meta.get("workspace"):
         ws = os.path.expanduser(str(meta["workspace"]))
         a.workspace = os.path.realpath(ws if os.path.isabs(ws) else os.path.join(home, ws))
+    if meta.get("room") is not None:
+        a.room = str(meta["room"])
+        if not NAME_RE.match(a.room) or meta.get("isolated") is not True:
+            raise ValueError("room is a word of a-z, 0-9, - and _, for agents with isolated: true")
+    if meta.get("gpu_hours") is not None:
+        a.gpu_hours = meta["gpu_hours"]
+        if isinstance(a.gpu_hours, bool) or not isinstance(a.gpu_hours, int | float) or not 0 < a.gpu_hours <= 24:
+            raise ValueError("gpu_hours is a number of hours a day, like 1.5")
     if meta.get("isolated") not in (None, False):
         _seal(a, meta, home)
     _apply_schedule(a, meta)

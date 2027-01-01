@@ -109,6 +109,8 @@ def compact(client: ModelClient, messages: list[dict], keep_tail: int = KEEP_TAI
 
 
 def _record(ev) -> bool:
+    if isinstance(ev, dict) and ev.get("type") == "snapshot":
+        return isinstance(ev.get("messages"), list) and all(isinstance(m, dict) and "role" in m for m in ev["messages"])
     return isinstance(ev, dict) and (ev.get("type") != "message" or isinstance(ev.get("message"), dict) and "role" in ev["message"])
 
 

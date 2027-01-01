@@ -37,6 +37,7 @@ from ..goals import Goal
 from ..gpu import LongTurn, in_use, model_turn
 from ..loop import MODES
 from ..models.types import ToolCall
+from ..room import Room
 from ..scheduler import DAY
 from ..sessions import Session
 from ..setup import NO_MODEL
@@ -250,9 +251,12 @@ class Gateway:
     # ── agent editor (the phone's Agents screen) ─────────────────────────────
     def agent_list(self) -> dict:
         self.agents, self.agent_warnings = self.project.agents()
+        models = [n for n, m in self.registry.models.items() if m.enabled]
+        # An alias missing from the phone's choices became an empty selection on save.
+        used = {a.model for a in self.agents.values()}
         return {"agents": [agent_editor.view(a) for a in self.agents.values()],
                 "warnings": self.agent_warnings,
-                "models": [n for n, m in self.registry.models.items() if m.enabled],
+                "models": models + [n for n, target in self.registry.aliases.items() if n in used and target in models],
                 "default_model": self.registry.default}
 
     def save_agent(self, form: dict) -> dict:
@@ -919,6 +923,21 @@ class Gateway:
         if self.scheduler is None:
             when += ", once scheduled agents are running"
         return {"ok": True, "text": f"@{name} reads it {when}"}
+
+    def room(self, name: str, text: str | None = None) -> dict:
+        """The group chat of the sealed agents in a room; with `text`, what you say in it."""
+        if name not in {a.room for a in self.project.agents()[0].values() if a.room}:
+            raise GatewayError("no such group", 404)
+        room = Room(self.project.home, name)
+        if text is not None:
+            if self.scheduler is None:
+                raise GatewayError("scheduled agents are not running in this gateway", 409)
+            try:
+                room.say(text)
+            except ValueError as e:
+                raise GatewayError(str(e)) from None
+            self.scheduler.look()
+        return {"notes": room.notes()[-100:]}
 
     def message_agent(self, name: str, form: dict) -> dict:
         wake = form.get("wake") is True

@@ -50,6 +50,7 @@ function add(node) {
   return node;
 }
 function said(text, images) {                  // a message of yours: a tap on it offers the way back to before it
+  logEl.querySelector(".hello")?.remove();
   const m = el("div", "msg user", text + (images ? `  \u{1F4F7}×${images}` : ""));
   m.said = text; m.tabIndex = 0;
   m.setAttribute("aria-label", "You said: " + text + ". Tap to go back to here");
@@ -318,6 +319,7 @@ async function openSession(id, created) {
     else { foldSteps(); if (t.role === "user") said(t.text); else add(t.role === "assistant" ? rich(t.text) : el("div", "msg " + t.role, t.text)); }
   });
   for (const p of s.pending) askCard(p);
+  if (!created && !logEl.children.length) emptyTalk(person(who));      // its first message was refused or taken back: the page was blank (01-01)
   sidModel = s.model;
   $("model").value = s.model;
   goalRound = s.goal_round || 0;
@@ -423,6 +425,7 @@ async function send(ev) {
   const images = photos, to = who;
   t.value = ""; photos = []; showPhotos();      // gone from the field at once: what you type or attach meanwhile is the next message
   try {
+    if (isGroup(to)) return await sayToGroup(to, text);
     if (room && ticking) {
       const at = visit;
       await ticking;
@@ -1713,7 +1716,7 @@ async function loadSystem() {
   api("GET", "/api/rules").then((r) => showRules(w, r)).catch(() => w.remove());
 
   const j = card("Schedule");
-  if (!s.jobs.length) j.appendChild(el("p", "muted", "The scheduler is not running in this gateway."));
+  if (!s.jobs.length) j.appendChild(el("p", "muted", "Nothing planned. An agent with a schedule stands here."));
   for (const job of s.jobs) {
     const row = el("div", "job");
     row.appendChild(el("span", "grow", job.name + " \u00b7 " + scheduleText(job)));
@@ -1723,6 +1726,7 @@ async function loadSystem() {
   }
 
   const r = card("Recent runs");
+  if (!s.runs.length) r.appendChild(el("p", "muted", "Nothing has run on its own yet."));
   for (const x of s.runs.slice(0, 25)) {
     const d = el("details", "run " + (x.ok ? "ok" : "fail"));
     d.appendChild(el("summary", null, `${x.ok ? "✓" : "✗"} ${x.job} · ${whenIso(x.ts)} · ${Math.round(x.seconds)} s`));

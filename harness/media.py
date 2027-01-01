@@ -104,7 +104,7 @@ def config(home: str) -> dict | None:
     if os.path.isfile(p):
         try:
             cfg.update(json.loads(Path(p).read_text(encoding="utf-8")))
-        except (OSError, ValueError):
+        except (OSError, ValueError, TypeError):
             return None
     if "comfy_dir" not in cfg:
         cfg["comfy_dir"] = next((d for d in comfy_dirs() if _has_comfy(d)), DEFAULT_DIR)
@@ -230,10 +230,12 @@ class Comfy:
                                + "; ".join(e.get("details") or e.get("message", "") for e in first.get("errors", []))[:400])
         return r.json()["prompt_id"]
 
-    def _stop_job(self, pid: str) -> None:
+    def _stop_job(self, pid: str, *, wait: bool = True) -> None:
         with contextlib.suppress(httpx.HTTPError):
             self.http.post(self.url + "/queue", json={"delete": [pid]}, timeout=15)
             self.http.post(self.url + "/interrupt", json={"prompt_id": pid}, timeout=15)
+        if not wait:
+            return
         end = time.monotonic() + 60                # it stops at its next step
         while self._known(pid) is True and time.monotonic() < end:
             time.sleep(0.3)
@@ -272,6 +274,7 @@ class Comfy:
                 raise RuntimeError(f"ComfyUI lost the job: {pid} is in neither its queue nor its history "
                                    f"after {now - seen:.0f}s (it was probably restarted)")
             time.sleep(1.5)
+        self._stop_job(pid, wait=False)
         raise RuntimeError(f"generation took longer than {timeout:.0f}s")
 
     def upload(self, data: bytes, name: str) -> str:
@@ -576,9 +579,10 @@ def generate(cfg: dict, workspace: str, graph: dict, prompt: str, comfy: Comfy |
         stamp = time.strftime("%Y%m%d-%H%M%S")
         for i, f in enumerate(files):
             ext = os.path.splitext(f["filename"])[1].lower() or ".png"
+            data = c.fetch(f)
             rel = _free(workspace, f"{stamp}-{_slug(prompt)}{'-' + str(i + 1) if len(files) > 1 else ''}", ext)
             with open(os.path.join(workspace, rel), "wb") as out:
-                out.write(c.fetch(f))
+                out.write(data)
             write_meta(workspace, rel, {"prompt": prompt, **(meta or {})})
             saved.append(rel)
         return saved

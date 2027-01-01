@@ -441,6 +441,8 @@ ROUTES: dict[tuple[str, str], _Endpoint] = {
     ("POST", "/api/agents/<name>/delete"): lambda r, name: r.gw.delete_agent(name),
     ("POST", "/api/agents/<name>/run"): lambda r, name: r.gw.run_now(urllib.parse.unquote(name), exact=r.data.get("exact") is True),
     ("POST", "/api/agents/<name>/file"): lambda r, name: r.gw.save_agent_file(name, r._text("path"), r._text("text")),
+    ("GET", "/api/rooms/<name>"): lambda r, name: r.gw.room(name),
+    ("POST", "/api/rooms/<name>"): lambda r, name: r.gw.room(name, r._text("text")),
     ("POST", "/api/agents/<name>/message"): lambda r, name: r.gw.message_agent(name, r.data),
     ("GET", "/api/messages"): lambda r: r.gw.messages(),
     ("POST", "/api/messages/<id>"): lambda r, mid: r.gw.answer_message(mid, r.data),

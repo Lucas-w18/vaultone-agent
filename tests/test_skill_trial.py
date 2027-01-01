@@ -2,10 +2,13 @@
 import os
 import shutil
 import subprocess
+import sys
+import threading
+import time
 
 import pytest
 
-from harness import evals, skills
+from harness import evals, gpu, skills
 from harness.evals import Result, trial
 
 
@@ -47,12 +50,12 @@ def test_a_trial_runs_with_the_skill_and_without_it(folder, monkeypatch):
 def test_the_home_of_a_trial_has_the_skill_without_the_answers(folder, monkeypatch):
     seen = {}
 
-    def run(argv, **k):
+    def run(argv, *a):
         home = argv[argv.index("--home") + 1]
         seen["files"] = sorted(os.listdir(os.path.join(home, "skills", "sums")))
         return subprocess.CompletedProcess(argv, 0, '{"text": "", "stop_reason": "done"}', "")
     task = evals.load_tasks(root=os.path.join(folder, "trials"))[0]
-    monkeypatch.setattr(evals.subprocess, "run", run)
+    monkeypatch.setattr(evals, "_program", run)
     monkeypatch.setattr(task, "check", lambda w, r: (True, ""), raising=False)
     evals.run_task(task, "m", os.path.join(os.path.dirname(os.path.dirname(evals.__file__)), os.pardir, "models.yaml"), skill=folder)
     assert "SKILL.md" in seen["files"] and "trials" not in seen["files"]
@@ -73,3 +76,33 @@ def test_what_a_trial_said_travels_with_the_skill_and_lapses_with_its_text(folde
     with open(os.path.join(folder, "SKILL.md"), "a") as f:
         f.write("One more line.\n")
     assert trial.proof(folder) == ""
+
+
+def test_a_self_test_stops_for_the_owner_and_is_done_again(folder, tmp_path, monkeypatch):
+    """Its agent is another program, so nothing stopped it: a message waited three minutes for the task to end."""
+    monkeypatch.setenv("VAULTONE_CARD", str(tmp_path))
+    started, answered, real, tries = threading.Event(), [], subprocess.Popen, []
+
+    def popen(argv, **k):
+        if "--home" not in argv:
+            return real(argv, **k)
+        tries.append(argv)
+        started.set()
+        code = "import time; time.sleep(30)" if len(tries) == 1 else "print('{\"text\": \"\", \"stop_reason\": \"done\"}')"
+        return real([sys.executable, "-c", code], **k)
+    monkeypatch.setattr(evals.subprocess, "Popen", popen)
+    monkeypatch.setattr(gpu, "QUIET", 0.0)
+    monkeypatch.setattr(gpu, "LINGER", 0.0)
+    task = evals.load_tasks(root=os.path.join(folder, "trials"))[0]
+    monkeypatch.setattr(task, "check", lambda w, r: (True, ""), raising=False)
+
+    def chat():
+        started.wait(20)
+        came = time.time()
+        with gpu.model_turn(str(tmp_path), owner=True):
+            answered.append(time.time() - came)
+    t = threading.Thread(target=chat)
+    t.start()
+    r = evals.run_task(task, "m", os.path.join(os.path.dirname(os.path.dirname(evals.__file__)), os.pardir, "models.yaml"))
+    t.join(30)
+    assert answered[0] < 10 and len(tries) == 2 and r.passed and tries[0][4] != tries[1][4]      # a fresh home

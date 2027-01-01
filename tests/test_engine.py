@@ -249,3 +249,18 @@ def test_bring_reads_instructions_from_an_old_editor(tmp_path):
     (tmp_path / ".codex").mkdir()
     (tmp_path / ".codex" / "AGENTS.md").write_text("mine")
     assert [w for w, _ in bring.look(str(tmp_path), str(tmp_path)).texts] == ["Codex"]
+
+
+def test_rejected_range_stays_rejected_across_transient_failures(tmp_path, monkeypatch):
+    monkeypatch.setattr(engine.time, "sleep", lambda s: None)
+    (tmp_path / "archive.part").write_bytes(b"old release")
+    starts = []
+
+    def answer(request):
+        if "Range" in request.headers:
+            return httpx.Response(416)
+        starts.append(1)
+        return httpx.Response(503) if len(starts) < 4 else httpx.Response(200, content=b"new")
+    with httpx.Client(transport=httpx.MockTransport(answer)) as web:
+        got = engine.fetch("https://x/archive", str(tmp_path / "archive"), http=web)
+    assert Path(got).read_bytes() == b"new"

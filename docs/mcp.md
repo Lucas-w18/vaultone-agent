@@ -39,7 +39,7 @@ same format as Claude Desktop, Cursor and Claude Code:
 - `${VAR}` and `${VAR:-default}` in command, args, env, url and headers are
   expanded from the environment, so `mcp.json` holds no secrets.
 - `disabled: true` skips an entry. A server that fails to start is
-  skipped with a warning (`harness doctor` shows it); the rest still work.
+  skipped with a warning (`vaultone doctor` shows it); the rest still work.
 - Servers start on first use and stop when the harness exits.
 
 Each server's tools appear as `mcp__<server>__<tool>` and go through the

@@ -219,8 +219,12 @@ class Studio:
     # ── persistence ──────────────────────────────────────────────────────────
     def _load(self) -> list[dict]:
         try:
-            return json.loads(Path(self.path).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            return [j for j in json.loads(Path(self.path).read_text(encoding="utf-8")) if j["id"] and j["status"]]
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError, TypeError, KeyError):
+            with contextlib.suppress(OSError):      # the next save would write over the list of everything made
+                os.replace(self.path, self.path + ".damaged")
             return []
 
     def _save(self) -> None:
@@ -314,7 +318,9 @@ class Studio:
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace",
                              cwd=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                              env={**os.environ, "VAULTONE_HOME": self.home, "PYTHONIOENCODING": "utf-8"}, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        last = ""
+        last, end = "", threading.Timer(6 * 3600, lambda: p.kill())      # an edit that hangs held back everything queued behind it
+        end.daemon = True
+        end.start()
         with p:
             for line in p.stdout:
                 if line.strip():
@@ -322,6 +328,7 @@ class Studio:
                     job["stage"] = last[:160]
                     with self._lock:
                         self._save()
+        end.cancel()
         made = os.path.join(folder, os.path.basename(folder) + ".mp4")
         if p.returncode or not os.path.isfile(made):
             raise StudioError(last[-400:] or "the edit stopped")
@@ -576,8 +583,8 @@ class Studio:
         from .. import ads, film, media, previz
         for m in (crew, previz, film):
             importlib.reload(m)
-        tools, o, folder = ads.setup(cfg), job["opts"], self._film_folder(job)
-        if not tools:
+        ffmpeg, o, folder = ads.find_ffmpeg(cfg), job["opts"], self._film_folder(job)
+        if not ffmpeg or not os.path.isfile(ffmpeg):
             raise StudioError("ffmpeg is not installed")
         if not os.path.isfile(os.path.join(folder, "brief.json")):
             film.Film.begin(folder, o["brief"], o["tall"])
@@ -588,7 +595,7 @@ class Studio:
             job["stage"] = text
             self._save()
         step, title = o.get("step") or "stills", job["title"]
-        f = film.Film(folder, cfg, tools["ffmpeg"], say)
+        f = film.Film(folder, cfg, ffmpeg, say)
         if o.get("replan"):
             f.replan(o["brief"])
             o["replan"] = False
@@ -896,6 +903,15 @@ class Studio:
                               owner=job["created"] > (gpu.paused(self.home) or float("inf")))
 
     def _worker(self) -> None:
+        def save_status():
+            # A locked jobs file killed the only worker. Retry the save alone, outside the queue lock.
+            while True:
+                try:
+                    self._save()
+                    return
+                except OSError:
+                    time.sleep(2)
+
         while True:
             self._wake.wait(30)
             self._wake.clear()
@@ -905,7 +921,7 @@ class Studio:
                     if job is None:
                         break
                     job.update(status="running", started=time.time())
-                    self._save()
+                save_status()
                 try:
                     if job.get("kind") in QUICK_PROMPTS or job.get("kind") == "reel":      # a reel went to the ad maker, which looked for a video nobody had fetched (12-24, 12-30)
                         videos = self._make_quick(job)
@@ -919,8 +935,7 @@ class Studio:
                 except Exception as e:             # noqa: BLE001 - a failed ad must not stop the queue
                     with self._lock:
                         job.update(status="error", error=plainly(e)[:500], finished=time.time())
-                with self._lock:
-                    self._save()
+                save_status()
 
     def _make_ad(self, job: dict) -> list[dict]:
         import importlib

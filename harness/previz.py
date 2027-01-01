@@ -74,10 +74,10 @@ def tint(ffmpeg: str, clip: str, still: bytes, out: str, w: int, h: int, frames:
     read = subprocess.Popen([ffmpeg, "-v", "error", "-i", clip, "-vf", f"fps={FPS},scale={w}:{h}",
                              "-frames:v", str(frames), "-f", "rawvideo", "-pix_fmt",
                              "rgb24", "-"], stdout=subprocess.PIPE)
-    write = subprocess.Popen([ffmpeg, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(FPS),
-                              "-i", "-", "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p", out], stdin=subprocess.PIPE)
-    table = None
+    write = table = None
     try:
+        write = subprocess.Popen([ffmpeg, "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{h}", "-r", str(FPS),
+                                  "-i", "-", "-c:v", "libx264", "-crf", "10", "-pix_fmt", "yuv420p", out], stdin=subprocess.PIPE)
         while len(raw := read.stdout.read(n)) == n:
             im = Image.frombytes("RGB", (w, h), raw)
             if table is None:
@@ -88,10 +88,13 @@ def tint(ffmpeg: str, clip: str, still: bytes, out: str, w: int, h: int, frames:
             write.stdin.write(im.convert("YCbCr").point(table).convert("RGB").tobytes())
     finally:
         read.stdout.close()
-        write.stdin.close()
         read.wait()
-        write.wait()
-    if table is None or write.returncode:
+        if write is not None:
+            try:
+                write.stdin.close()
+            finally:
+                write.wait()
+    if table is None or read.returncode or write.returncode:
         raise RuntimeError("the 3D clip could not be read")
 
 

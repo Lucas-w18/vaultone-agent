@@ -130,7 +130,7 @@ def test_second_scheduler_on_the_same_state_is_refused(tmp_path):
 def test_wake_once_obeys_the_running_scheduler(tmp_path, monkeypatch):
     from harness import cli, scheduler
     calls = []
-    monkeypatch.setattr(scheduler, "load_prompt_jobs", lambda *args: [Job("daily", 86400, lambda: calls.append(1))])
+    monkeypatch.setattr(scheduler, "load_prompt_jobs", lambda *_a, **_k: [Job("daily", 86400, lambda: calls.append(1))])
     with _Lock(str(tmp_path / "schedule_state.json.lock")):
         assert cli.main(["--home", str(tmp_path), "wake", "--once"]) == 2
     assert not calls
@@ -140,7 +140,7 @@ def test_second_gateway_cannot_offer_an_inactive_scheduler(tmp_path, monkeypatch
     from rich.console import Console
 
     from harness import cli, scheduler
-    monkeypatch.setattr(scheduler, "load_prompt_jobs", lambda *_: [])
+    monkeypatch.setattr(scheduler, "load_prompt_jobs", lambda *_a, **_k: [])
     with _Lock(str(tmp_path / "schedule_state.json.lock")):
         result = cli._start_scheduled_agents(Project.at(str(tmp_path)), Console(quiet=True))
         assert result is None

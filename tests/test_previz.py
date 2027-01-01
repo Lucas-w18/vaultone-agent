@@ -164,3 +164,30 @@ def test_who_sits_on_something_sits_at_its_height():
                                      {"who": "c", "x": -.85, "z": -.8, "y": .45, "pose": "stand"}]}], [sofa, stool])
     a, b, c = shots[0]["marks"]
     assert (a["y"], a["to"]["y"], b["y"], c["y"]) == (0, 0, .3, .45)
+
+
+def test_a_decoder_failure_after_one_frame_does_not_pass_as_a_clip(monkeypatch):
+    from types import SimpleNamespace
+    still = io.BytesIO()
+    Image.new("RGB", (8, 8)).save(still, "PNG")
+    reader = SimpleNamespace(stdout=io.BytesIO(bytes(192)), wait=lambda: 1, returncode=1)
+    writer = SimpleNamespace(stdin=io.BytesIO(), wait=lambda: 0, returncode=0)
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: reader if "stdout" in kw else writer)
+    with pytest.raises(RuntimeError, match="clip"):
+        previz.tint("ffmpeg", "broken.mp4", still.getvalue(), "out.mp4", 8, 8, 2)
+
+
+def test_the_decoder_is_reaped_even_when_the_encoder_cannot_start(monkeypatch):
+    from types import SimpleNamespace
+    still, waited = io.BytesIO(), []
+    Image.new("RGB", (8, 8)).save(still, "PNG")
+    reader = SimpleNamespace(stdout=io.BytesIO(), wait=lambda: waited.append(True))
+
+    def launch(cmd, **kw):
+        if "stdout" in kw:
+            return reader
+        raise OSError("too many open files")
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    with pytest.raises(OSError):
+        previz.tint("ffmpeg", "clip.mp4", still.getvalue(), "out.mp4", 8, 8, 2)
+    assert reader.stdout.closed and waited

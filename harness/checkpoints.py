@@ -64,7 +64,7 @@ class Checkpoints:
         if not os.path.isfile(os.path.join(self.store, "HEAD")):
             os.makedirs(self.store, exist_ok=True)
             subprocess.run([self.git_exe, "init", "--bare", "-q", self.store], check=True,
-                           capture_output=True, stdin=subprocess.DEVNULL)
+                           capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
             with open(os.path.join(self.store, "info", "exclude"), "a", encoding="utf-8") as f:
                 f.write(".git/\n")
 

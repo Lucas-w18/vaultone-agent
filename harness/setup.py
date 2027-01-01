@@ -140,8 +140,8 @@ def permissions(home: str, argv: list[str], say=print) -> int:
             for r in rules[s]:
                 say(f"  {r[2:]}")
         say("\nThe strictest matching rule wins (Never > Ask > Do); a call no rule matches is Ask."
-            "\nChange: harness permissions preset cautious|balanced|autonomous"
-            "\n        harness permissions set TOOL GLOB do|ask|never"
+            "\nChange: vaultone permissions preset cautious|balanced|autonomous"
+            "\n        vaultone permissions set TOOL GLOB do|ask|never"
             "\n  e.g.  set bash \"*\" do      then  set bash \"rm *\" ask   (commands run freely, deletes still ask)")
         return 0
     if argv[0] == "preset" and len(argv) == 2:
@@ -149,7 +149,7 @@ def permissions(home: str, argv: list[str], say=print) -> int:
     elif argv[0] == "set" and len(argv) == 4:
         _write(path, set_rule(text, argv[1], argv[2], argv[3]))
     else:
-        say("usage: harness permissions [show | preset NAME | set TOOL GLOB do|ask|never]")
+        say("usage: vaultone permissions [show | preset NAME | set TOOL GLOB do|ask|never]")
         return 2
     say(f"saved {path} (old copy: DELEGATION.md.bak)")
     return 0
@@ -187,7 +187,7 @@ def write_models(home: str, entry: dict) -> str:
         doc = {"models": {}}
     doc["default"] = "main"
     doc["models"]["main"] = entry
-    _write(path, "# Written by `harness setup`. Add more models under models: (see the engine's models.yaml).\n"
+    _write(path, "# Written by `vaultone setup`. Add more models under models: (see the engine's models.yaml).\n"
            + yaml.safe_dump(doc, sort_keys=False))
     return path
 

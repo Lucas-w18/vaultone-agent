@@ -949,3 +949,21 @@ def test_a_browser_that_died_or_did_not_start_is_opened_again(tmp_path, monkeypa
     finally:
         b.close()
         srv.shutdown()
+
+
+def test_a_timed_out_browser_click_does_not_run_later(monkeypatch):
+    import threading
+
+    from harness import browser
+    b, release, clicked = browser.Browser(), threading.Event(), []
+    monkeypatch.setattr(browser, "ACTION_TIMEOUT", .02)
+    monkeypatch.setattr(b, "_act", lambda *args: clicked.append(args))
+    b._pool.submit(release.wait, 5)
+    try:
+        assert "TimeoutError" in b.act("click", ref=1)
+    finally:
+        release.set()
+        b.close()
+        b._timer.cancel()
+        b._pool.shutdown()
+    assert not clicked

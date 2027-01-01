@@ -34,6 +34,8 @@ from .inbox import Mailbox, address
 from .models.parse import takes, tidy_args, validate_args
 from .models.types import ToolCall
 from .repomap import SKIP_DIRS
+from .room import TOOLS as ROOM_TOOLS
+from .room import Room
 
 MAX_OUTPUT = 20_000
 WRITING = threading.Lock()         # one file tool at a time: two agents edited one old text, and the first change was gone
@@ -177,6 +179,11 @@ EXTRA_SPECS = [
                                           "can do, not a question for the user. It is read without your context or "
                                           "files, so put everything needed in the text.",
      "parameters": _o({"text": {"type": "string"}}, ["text"])},
+    {"name": "room_read", "description": "The newest notes on the board you share with the others in your room.", "parameters": _o({}, [])},
+    {"name": "room_post", "description": "Leave a note on the board you share with the others in your room. They get a quick check-in for it.",
+     "parameters": _o({"text": {"type": "string"}}, ["text"])},
+    {"name": "room_next", "description": "Plan the next session of somebody in your room, yours or another's. Everybody there can, and the newest decision holds.",
+     "parameters": _o({"who": {"type": "string"}, "minutes": {"type": "integer", "description": "from now, 1 to 1440"}}, ["who", "minutes"])},
     {"name": "repo_map", "description": "Outline of a codebase: each source file with its top-level "
                                        "definitions, most-referenced files first. Use it to find your way "
                                        "around before reading files.",
@@ -495,6 +502,7 @@ class Dispatcher:
     restart: object | None = None                       # the main chat with full access: start VaultOne again with its new code
     mail: Mailbox | None = None                         # offer send, and ask_user in a scheduled run
     board: Board | None = None                          # offer the board_* tools
+    room: Room | None = None                            # offer the room_* tools: the board of sealed agents
     mcp: object | None = None                           # harness.mcp.Hub: offer its mcp__* tools
     skill_home: str | None = None                       # offer skill_write into <home>/learned-skills
     reviewing: bool = False                             # the learning pass: opening a skill to judge it is no use of it
@@ -523,7 +531,7 @@ class Dispatcher:
                 "take_role": self.role_fn is not None, "studio_start": self.studio is not None, "restart_vaultone": self.restart is not None, "studio_jobs": self.studio is not None,
                 "send": self.mail is not None,
                 "ask_user": self.mail is not None and self.mail.unattended and bool(self.mail.name),
-                "skill_write": bool(self.skill_home),
+                "skill_write": bool(self.skill_home), **dict.fromkeys(ROOM_TOOLS, self.room is not None),
                 "browse": self.browser, "browser_act": self.browser,
                 "generate_image": self.media is not None, "generate_video": self.media is not None,
                 "generate_3d": self.media is not None, "train_product": self.media is not None,
@@ -1181,6 +1189,15 @@ class Dispatcher:
 
     def _t_ask_user(self, question, options=None):
         return self.mail.ask(question, options)
+
+    def _t_room_read(self):
+        return self.room.read()
+
+    def _t_room_post(self, text):
+        return self.room.post(text)
+
+    def _t_room_next(self, who, minutes):
+        return self.room.next(who, minutes)
 
     def _t_board_list(self):
         return self.board.show()

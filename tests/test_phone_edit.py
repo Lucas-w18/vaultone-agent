@@ -461,3 +461,19 @@ def test_an_answer_of_another_form_is_asked_for_again_and_what_cannot_be_drawn_i
         monkeypatch.setattr(pe.media, "see", lambda *a, left=left, **k: left.pop(0))
         p = f.plan()
         assert len(left) == 1 + len(answers) - asked and p["card"] is None and not p.get("spot") and not p.get("score") and kept["plan.json"] == p
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_interrupted_edit_save_keeps_the_previous_plan(tmp_path, monkeypatch, cut):
+    from harness import clip_edit
+    monkeypatch.setattr(pe.media, "config", lambda home: {})
+    e = clip_edit.Cut(str(tmp_path), str(tmp_path), "a wish", []) if cut else pe.Edit(str(tmp_path), str(tmp_path))
+    e.save("edit.json", {"shots": ["first"]})
+
+    class Interrupted(list):
+        def __iter__(self):
+            raise OSError("interrupted")
+
+    with pytest.raises(OSError):
+        e.save("edit.json", {"shots": Interrupted(["new"])})
+    assert e.load("edit.json") == {"shots": ["first"]}

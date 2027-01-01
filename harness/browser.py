@@ -149,7 +149,12 @@ class Browser:
     def _submit(self, fn, *args) -> str:
         self._last = time.monotonic()
         try:
-            out = self._pool.submit(fn, *args).result(timeout=ACTION_TIMEOUT)
+            action = self._pool.submit(fn, *args)
+            try:
+                out = action.result(timeout=ACTION_TIMEOUT)
+            except TimeoutError:
+                action.cancel()  # A click still waiting behind a stuck page must not run after a retry.
+                raise
         except web.WebRefused as e:
             out = f"error: {e}"
         except Exception as e:

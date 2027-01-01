@@ -35,7 +35,8 @@ from dataclasses import dataclass
 from . import events, inbox, notify
 from .agents import after_cycle, clock_time, triggers
 from .instructions import read_text
-from .state import _atomic_write
+from .room import CHECK_IN_STEPS, Room
+from .state import _atomic_write, append_row
 
 _EVERY = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([smhd]?)\s*$")
 DAY = 86400.0
@@ -83,9 +84,11 @@ class Job:
     dispatcher: Callable | None = None
     details: str = ""
     isolated: bool = False
+    rest: Callable[[float], float] | None = None   # (when it is due) -> when its share of the card for the day and the work of others allow it
 
 
 QUIET = "HEARTBEAT_OK"
+PATIENCE = 6 * 3600.0                  # how long an agent for the off time lets a busy card go first
 QUIET_RUNS, QUIET_MOST = 3, 6 * 3600.0     # an agent with an empty queue came every hour: 74 of 75 runs for nothing, 14 minutes in the line each, the others behind it (12-28)
 RESULT_CHARS = 1500                    # of each run's result, in the log that the app and the digest read
 
@@ -128,6 +131,7 @@ class Scheduler:
         self.jobs, self.state_path, self.log_path = jobs, state_path, log_path
         self.clock, self.sleep, self.reload, self.paused = clock, sleep, reload, paused
         self.state = self._load()
+        self._waiting_since = {}
         self.running: str | None = None                   # the job running right now (for the dashboard)
         self._wake = threading.Event()
         self._state_lock = threading.Lock()
@@ -139,6 +143,10 @@ class Scheduler:
         with self._state_lock:
             self.state[name] = {**self.state.get(name, {}), "manual": True, "ok": True, "failures": 0}
             self._save()
+        self._wake.set()
+
+    def look(self) -> None:
+        """Somebody waits: see now who is due, not at the next round."""
         self._wake.set()
 
     def from_now(self, name: str) -> None:
@@ -176,6 +184,14 @@ class Scheduler:
         last = s.get("last", 0)
         if s.get("manual") or job.woken and job.woken(last):    # somebody asked for it: that does not wait out a failure
             return 0.0
+        due = self._due(job, s, last)
+        if due is None or not job.rest:
+            return due
+        # Zero means newly due. Counting patience from 1970 put the first shift ahead of a film.
+        since = due or self._waiting_since.setdefault(job.name, self.clock())
+        return max(due, job.rest(since))
+
+    def _due(self, job: Job, s: dict, last: float) -> float | None:
         pending = events.details(job, s.get("sources", {}))
         if s.get("retry_events") and not pending and not job.every:
             return None
@@ -193,8 +209,7 @@ class Scheduler:
 
     def _log(self, rec):
         if self.log_path:
-            with open(self.log_path, "a", encoding="utf-8") as f:
-                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            append_row(self.log_path, rec)
 
     def _finished(self, job, result):
         # Record delivery in the same atomic save as the producer's success.
@@ -228,6 +243,7 @@ class Scheduler:
             if due is None or self.clock() < due or job.gpu and self.paused():
                 continue
             t0 = self.clock()
+            self._waiting_since.pop(job.name, None)
             with self._state_lock:
                 prev = self.state.get(job.name, {})
                 # recorded before it runs: a run cut short (gateway restart) waits for its next
@@ -274,12 +290,26 @@ class Scheduler:
                 self.state = self._load()
             if ready:
                 ready()
+            told = ""
             while not stop():
                 if self.reload:                           # pick up new/changed schedules without a restart
-                    with contextlib.suppress(Exception):  # a bad edit keeps the last good job list
-                        self.jobs = self.reload()
+                    try:
+                        self.jobs, told = self.reload(), ""
+                    except Exception as e:                # a bad edit keeps the last good job list, and is named once: it had no effect and nothing said why
+                        if told != str(e):
+                            from .report import keep_error
+                            keep_error(os.path.dirname(self.state_path), "schedule.yaml")
+                            told = str(e)
                 try:
                     ran = self.tick()
+                    for rec in ran:
+                        if on_run:
+                            with contextlib.suppress(Exception):  # showing a result must never stop the schedule
+                                on_run(rec)
+                    if once:
+                        return
+                    # Looking at the card log between ticks can fail while another process rotates it.
+                    wait = min((t for j in self.jobs if (t := self.next_run(j)) is not None), default=self.clock() + max_sleep)
                 except Exception:                         # one write refused by a virus scanner ended the schedule of every agent until the next start (12-31)
                     if once:
                         raise
@@ -287,13 +317,6 @@ class Scheduler:
                     keep_error(os.path.dirname(self.state_path), "the schedule")
                     self._nap(max_sleep)
                     continue
-                for rec in ran:
-                    if on_run:
-                        with contextlib.suppress(Exception):  # showing a result must never stop the schedule
-                            on_run(rec)
-                if once:
-                    return
-                wait = min((t for j in self.jobs if (t := self.next_run(j)) is not None), default=self.clock() + max_sleep)
                 self._nap(max(1.0, min(max_sleep, wait - self.clock())))
 
 
@@ -308,6 +331,10 @@ SCHEDULED_NOTE = (f"\n\n(This is a scheduled run; nobody is watching. Your final
                   f"phone. If there is nothing worth telling them, reply exactly {QUIET}.)")
 
 
+class _Enough(Exception):
+    """A run whose share of the card for the day ran out in the middle."""
+
+
 class _Open:
     """The run that is going on right now, as a small file. It is still there after a crash or a power cut, and says which session to go on with.
     Once only: a task that brings the program down must not do so on every start."""
@@ -315,20 +342,21 @@ class _Open:
         # Punctuation, case on Windows and the suffix of a duplicate job all distinguish sessions.
         key = name.replace("@", "_") if re.fullmatch(r"@?[a-z0-9][a-z0-9_-]*", name) else "." + hashlib.sha256(name.encode()).hexdigest()
         self.path = os.path.join(home, "running", key + ".json")
+        self.why = ""
 
     def cut_off(self) -> str:
         """The session to go on with, or ''."""
         try:
             with open(self.path, encoding="utf-8") as f:
                 d = json.load(f)
+            self.why = d.get("why", "")
             return d["session"] if not d["again"] and time.time() - d["since"] < GO_ON_WITHIN else ""
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return ""
 
-    def start(self, session: str, again: bool) -> None:
+    def start(self, session: str, again: bool, why: str = "") -> None:
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        with open(self.path, "w", encoding="utf-8") as f:
-            json.dump({"session": session, "again": again, "since": time.time()}, f)
+        _atomic_write(self.path, json.dumps({"session": session, "again": again, "since": time.time(), "why": why}))
 
     def end(self) -> None:
         with contextlib.suppress(OSError):
@@ -346,19 +374,27 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
         from .gpu import LongTurn
         going = _Open(project.home, job.name)
         tell = notify.send if urgent else notify.later
+        room = Room(project.home, agent.room, agent.name) if agent and agent.room else None
+        before = going.cut_off()
+        why = ""
+        if room:
+            # A resumed answer is still the owner's turn. Its posts must not wake the others again.
+            why = going.why if before else room.take(parse_every(agent.every) if agent.every else 0.0)
         try:
-            with LongTurn(project.home, who=name) as turn:
-                out, text = run(turn, going)
+            with LongTurn(project.home, who=name, owner=why == "user", room=agent.room if agent else "") as turn:
+                out, text = run(turn, going, why, before)
             going.end()
         except Exception as e:                           # it failed and is over; a crash or a stopped program never gets here
             going.end()
+            if why in ("user", "note"):
+                room.give_back(why)
             tell(project.home, f"{name} failed", f"{type(e).__name__}: {e}")
             raise
         if text and not text.upper().startswith(QUIET):
             tell(project.home, name, text)
         return out
 
-    def run(turn, going):
+    def run(turn, going, why, before):
         proj = project.for_agent(agent)
         skills = proj.skills()
         client = proj.client(model or (agent.model if agent else None))
@@ -369,7 +405,7 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
         condensed = condense_all(d.workspace, agent.memory, client) if agent else []
         mode = agent.mode if agent else "agent"
         system, s = proj.system_prompt(skills, mode, agent, client.cfg.context_length), None
-        if before := going.cut_off():
+        if before:
             with contextlib.suppress(OSError):
                 s = Session.resume(proj.sessions_dir, before, system)
         again = s is not None and len(s.messages) > 1
@@ -377,7 +413,7 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
             s = Session.create(proj.sessions_dir, f"@{agent.name}" if agent else client.cfg.name, system, mode=mode)
         elif s.mode != mode:
             s.set_mode(mode, system)
-        going.start(s.id, again)
+        going.start(s.id, again, why)
         task = GO_ON if again else prompt() if callable(prompt) else prompt
         save_recap = None
         if isinstance(task, tuple):
@@ -385,20 +421,38 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
         if mail:
             mail.unattended = True
             task += mail.load()
+        if d.room:
+            d.room.brief = why in ("user", "note")
+        if why in ("user", "note") and not again:
+            task, save_recap = d.room.task(why), None
+        elif d.room and not again:
+            left, _, by = share()
+            task += d.room.load(f"\n\nThe graphics card is yours together for up to {agent.gpu_hours:g} hours in 24, and {max(0, left) / 60:.0f} minutes of that are left. Used: "
+                                + ", ".join(f"{n} {s / 60:.0f} min" for n, s in by.items()) + f". Without room_next you have a session {'every ' + agent.every if agent.every else 'at ' + agent.at}. "
+                                "None of it has to be used, and how you share it is up to you." if by else "")
         if d.offers("board_finish"):
             task += d.board.held()
         from .checkpoints import checkpoint
         checkpoint(d.workspace, proj.home, f"{name}: {task[:200]}")
         from . import live
+        from .gpu import turn_seconds
         rec = live.Recorder(project.home, job.name)      # the phone's Live view of this run
+        bound = why != "user" and share()[0] > 0                 # what you ask for is never cut off
 
         def on_event(kind, data):
+            if why == "user" and kind == "thinking" and data.get("step", 1) == 1:
+                d.room.started()
             rec(kind, data)
+            if kind == "thinking" and bound and share()[0] < turn_seconds():
+                raise _Enough
             if kind == "thinking" and data.get("step", 1) > 1:
                 turn.next_step(client)                   # a phone message waits for one step, not for the shift
         try:
-            res = s.run_turn(client, d, task + job.details + SCHEDULED_NOTE, step_cap=SCHEDULED_STEPS,
+            res = s.run_turn(client, d, task + job.details + SCHEDULED_NOTE, step_cap=CHECK_IN_STEPS if why == "note" else SCHEDULED_STEPS,
                              handoff_path=proj.handoff_path, on_event=on_event)
+        except _Enough:
+            rec.end("stopped", "Its time on the graphics card is used up for today.")
+            return "stopped: its time on the graphics card is used up for today", ""
         except Exception as e:
             rec.end("error", f"{type(e).__name__}: {e}")
             raise
@@ -416,8 +470,25 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
         saw = f" [the harness saw: {seen}]" if (seen := receipt.short(d.log)) else ""
         return f"{res.stop_reason}: {text}{kept}{saw}", text
 
+    def names() -> list[str]:
+        return ["@" + a.name for a in project.agents()[0].values() if a.room == agent.room] if agent.room else [name]
+
+    def rest(due: float) -> float:
+        """An agent with a daily share works in the off time: it starts when nobody else uses the card. On a day without any, it gets its turn after PATIENCE."""
+        from .gpu import idle
+        now, again = time.time(), share()[1]
+        return again if again > now or now > due + PATIENCE or idle(project.home, names()) else now + 60
+
+    def share() -> tuple[float, float, dict]:
+        """What is left of the day for this agent, or for its room together."""
+        if not agent or not agent.gpu_hours:
+            return 0.0, 0.0, {}
+        from .gpu import allowance
+        return allowance(project.home, names(), agent.gpu_hours, agent.room)
+
     def woken(last):
-        return bool(_Open(project.home, job.name).cut_off()) or bool(agent and inbox.wake_asked(project.home, agent.name, last))
+        return bool(_Open(project.home, job.name).cut_off()) or bool(agent and inbox.wake_asked(project.home, agent.name, last)) \
+            or bool(agent and agent.room and (r := Room(project.home, agent.room, agent.name)).due()) and (r.called() or not agent.gpu_hours or rest(time.time()) <= time.time())
 
     def dispatcher():
         if agent and agent.mode == "chat":
@@ -427,7 +498,8 @@ def prompt_job(project, name: str, every, prompt, model: str | None = None, agen
 
     interval = parse_every(every) if every else (DAY if at else 0)
     job = Job(name, interval, fn, woken=woken, gpu=True,
-              eases=bool(agent), on=on, at=at, dispatcher=dispatcher, isolated=bool(agent and agent.isolated))
+              eases=bool(agent), on=on, at=at, dispatcher=dispatcher, isolated=bool(agent and agent.isolated),
+              rest=rest if agent and agent.gpu_hours else None)
     return job
 
 
@@ -437,10 +509,27 @@ def mail_jobs(project, agents) -> list[Job]:
             if not a.task and inbox.can_receive(a) and inbox.unread(project.home, a.name)]
 
 
-def load_prompt_jobs(project, path: str | None = None) -> list[Job]:
-    """schedule.yaml jobs (if the file exists) + every scheduled agent."""
+def load_prompt_jobs(project, path: str | None = None, warn: Callable[[str], None] | None = None) -> list[Job]:
+    """schedule.yaml jobs (if the file exists) + every scheduled agent. With `warn`, a mistake in that file costs only its own jobs."""
+    try:
+        written = _written_jobs(project, path or os.path.join(project.home, "schedule.yaml"))
+    except (OSError, ValueError) as e:
+        if not warn:
+            raise
+        warn(str(e))
+        written = []
+    agents, _ = project.agents()
+    from .learn import recap_prompt
+    jobs = [prompt_job(project, "@" + a.name, a.every, recap_prompt(project.for_agent(a) if a.isolated else project, a, defer=True) if a.memory else a.task,
+                       agent=a, on=a.on, at=a.at)
+            for a in agents.values() if a.task] + mail_jobs(project, agents)
+    jobs.extend(prompt_job(project, "@" + a.name, None, "", agent=a) for a in agents.values()
+                if a.room and not a.task and (Room(project.home, a.room, a.name).called() or _Open(project.home, "@" + a.name).cut_off()))
+    return jobs + written
+
+
+def _written_jobs(project, path: str) -> list[Job]:
     import yaml
-    path = path or os.path.join(project.home, "schedule.yaml")
     data = {}
     if os.path.isfile(path):
         try:
@@ -449,11 +538,7 @@ def load_prompt_jobs(project, path: str | None = None) -> list[Job]:
             raise ValueError(f"{path}: invalid YAML at {getattr(e, 'problem_mark', 'unknown location')}") from e
         if not isinstance(data, dict) or not isinstance(data.get("jobs") or [], list):
             raise ValueError(f"{path}: expected a mapping with a list of jobs")
-    agents, _ = project.agents()
-    from .learn import recap_prompt
-    jobs = [prompt_job(project, "@" + a.name, a.every, recap_prompt(project.for_agent(a) if a.isolated else project, a, defer=True) if a.memory else a.task,
-                       agent=a, on=a.on, at=a.at)
-            for a in agents.values() if a.task] + mail_jobs(project, agents)
+    jobs = []
     for j in data.get("jobs") or []:
         if not isinstance(j, dict) or not isinstance(j.get("name"), str) or not j["name"] or not j.get("prompt"):
             raise ValueError(f"{path}: each job needs a name and prompt")

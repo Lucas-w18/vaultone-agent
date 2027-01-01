@@ -12,6 +12,11 @@
   An installation of ComfyUI that stopped halfway goes on when you start it again.
 - **A new install starts with VaultOne alone.** `@lens` no longer runs by itself on a new computer: it is an example in `docs/examples`. Agents you already have stay.
 - A sealed agent's files are also left out when another agent searches or copies the whole home.
+- Ctrl+C at a question, a mistyped folder or an agent that doesn't exist is answered in one sentence, and every help text names `vaultone`.
+- **A room for sealed agents.** With the same `room:` they share a group chat with you. A note there is a quick check-in for the others, and they plan sessions to talk. `gpu_hours:` is their daily time on the graphics card, used while nobody else needs it.
+- A new install's app says what is so: no model yet, nothing planned, and an empty chat greets you again after a reload.
+- A self-test at night stops the moment you write, and is done again after.
+- A film, an edit, a reel or a download that was interrupted is picked up whole, and a render that took too long is really stopped.
 - **Models see a picture the way you do.** A phone photo arrives upright, a drawing on a transparent background no longer turns black, and "top middle" is the top middle.
   A tap in the app while a film is being made no longer ends the film.
 - **One odd answer of a model ends nothing.** The story writer, the film, the phone editor and the clip editor ask again or go on without it. They used to stop, some of them after an hour of work.
@@ -23,7 +28,8 @@
 - After the clock was set back, a program that had died no longer keeps the graphics card's line waiting. In the first minutes after the computer starts, the phone hears of questions too.
 - `vaultone --continue` opens the chat you used last in that folder, and a skill saved by Windows Notepad is found.
 - After a lost connection the app shows each answer once. Two phones that change settings at the same moment both keep their change, and past chats with Claude Code or Codex stand under their own name.
-- One damaged line in a saved file no longer hides the chat list, the morning digest or an agent's live view.
+- **A damaged file stops nothing.** A test breaks every file VaultOne keeps in eleven ways (cut off, zeros after a power cut, the wrong kind) and opens every screen after it. Small files are written whole or not at all.
+- A typo in `schedule.yaml` costs only the jobs in that file, not every agent, and `errors.log` names it.
 - An agent can show what it drew in the chat: an SVG file, or a whiteboard it keeps as strokes, with `![a pine](pine.svg)` in its answer.
 - A command that only looks may open an agent's file; changing one stays Never. Back puts an open project picker away, and a terminal restart that fails says so.
 - A brand-new project can be committed from the app, an ended helper job can be removed, and a browser or connector that died is started again.

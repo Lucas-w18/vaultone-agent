@@ -150,3 +150,26 @@ def test_a_drawing_on_nothing_and_a_phone_photo_look_the_way_a_person_sees_them(
         seen = _seen(media.image_b64(photo, size))
         assert seen.height > seen.width and seen.getpixel((seen.width // 2, 5))[1] < 40
     assert _seen(__import__("base64").b64encode(media.crop(photo, "top"))).size == (300, 200)
+
+
+def test_timed_out_render_is_stopped(tmp_path, monkeypatch):
+    c = media.Comfy({"comfy_dir": str(tmp_path)})
+    stopped = []
+    monkeypatch.setattr(media, "give_way", lambda free: False)
+    monkeypatch.setattr(c, "_submit", lambda graph: "shot")
+    monkeypatch.setattr(c, "_stop_job", lambda pid, **kw: stopped.append(pid))
+    with pytest.raises(RuntimeError, match="longer"):
+        c.run({}, timeout=0)
+    assert stopped == ["shot"]
+
+
+def test_failed_fetch_leaves_no_picture(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    def fetch(file):
+        raise httpx.ReadError("connection lost")
+    client = SimpleNamespace(start=lambda: None, run=lambda graph: [{"filename": "x.png"}], fetch=fetch, free=lambda: None)
+    monkeypatch.setattr(media, "_stop_later", lambda: None)
+    with pytest.raises(httpx.ReadError):
+        media.generate({}, str(tmp_path), {}, "a ball", comfy=client, unload=lambda: None)
+    assert not list((tmp_path / "media").iterdir())

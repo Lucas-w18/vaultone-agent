@@ -543,8 +543,8 @@ class Edit:
             return json.load(f)
 
     def save(self, name: str, d) -> None:
-        with open(self.at(name), "w", encoding="utf-8") as f:
-            json.dump(d, f, ensure_ascii=False, indent=1)
+        from .state import _atomic_write
+        _atomic_write(self.at(name), json.dumps(d, ensure_ascii=False, indent=1))
 
     def ff(self, *a: str) -> bytes:
         return subprocess.run([self.ffmpeg, "-v", "error", "-y", *a], check=True, capture_output=True, stdin=subprocess.DEVNULL).stdout

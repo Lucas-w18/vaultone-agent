@@ -1591,3 +1591,8 @@ def test_without_the_big_models_a_phone_photo_still_stands_upright():
     column = [im.getpixel((ads.W // 2, y)) for y in range(0, ads.H, 4)]
     first = next(p for p in column if p[0] > 200)              # the photo itself, above it only its dark copy
     assert first[1] < 80 and sum(p[0] > 200 for p in column) * 4 > ads.H * .5
+
+
+def test_missing_voice_setup_explains_what_to_install(tmp_path):
+    with pytest.raises(ValueError, match="ffmpeg.*voice"):
+        ads.speak(None, ["Hi"], str(tmp_path / "voice.wav"))

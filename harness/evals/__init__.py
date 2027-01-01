@@ -27,7 +27,8 @@ from dataclasses import asdict, dataclass, field
 
 import yaml
 
-from ..gpu import model_turn
+from ..gpu import StepAside, breakable, model_turn
+from ..shell import _stop
 from ..skills import TRIALS
 
 TASKS_DIR = os.path.join(os.path.dirname(__file__), "tasks")
@@ -134,10 +135,34 @@ def load_tasks(names: list[str] | None = None, root: str = TASKS_DIR) -> list[Ta
     return tasks
 
 
-def run_task(task: Task, model: str, models_path: str, guidance: str = "",
-             keep: str | None = None, review: bool = False, lean: bool = False, skill: str = "") -> Result:
-    """One fresh home, one headless agent turn on the task, then the check. `skill`: the folder of one skill that home has."""
-    home = keep or tempfile.mkdtemp(prefix=f"vaultone-eval-{task.name}-")
+def run_task(task: Task, model: str, models_path: str, guidance: str = "", **more) -> Result:
+    """One fresh home, one headless agent turn on the task, then the check. When the owner waits for the card the task stops and is done
+    again after, from the start: its agent is a program of its own, doesn't know who waits, and held a chat up for three minutes (01-01)."""
+    while True:
+        try:
+            return _try_task(task, model, models_path, guidance, **more)
+        except StepAside:
+            continue
+
+
+def _program(argv: list[str], cwd: str, env: dict, timeout: float) -> subprocess.CompletedProcess:
+    """Runs to its end, or until somebody waits whom this turn stops for (StepAside)."""
+    p = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, text=True, encoding="utf-8",
+                         errors="replace", env=env, start_new_session=os.name != "nt")
+    try:
+        out, err = breakable(lambda: p.communicate(timeout=timeout), lambda: _stop(p))
+    except subprocess.TimeoutExpired:
+        _stop(p)
+        raise
+    except StepAside:
+        p.wait(30)                                  # its folder is deleted next
+        raise
+    return subprocess.CompletedProcess(argv, p.returncode, out, err)
+
+
+def _try_task(task: Task, model: str, models_path: str, guidance: str, review: bool = False, lean: bool = False, skill: str = "") -> Result:
+    """`skill`: the folder of one skill that home has."""
+    home = tempfile.mkdtemp(prefix=f"vaultone-eval-{task.name}-")
     try:
         _fresh_home(home, models_path, guidance)
         if skill:
@@ -152,9 +177,7 @@ def run_task(task: Task, model: str, models_path: str, guidance: str = "",
         try:
             with model_turn(timeout=LOCK_TIMEOUT, who="A benchmark", doing=task.name, spare=True):   # the owner's lock: a task and a live agent never swap models on each other
                 started = time.monotonic()
-                p = subprocess.run(argv, cwd=workspace, capture_output=True, text=True, encoding="utf-8",
-                                   errors="replace", stdin=subprocess.DEVNULL, timeout=task.timeout,
-                                   env={**os.environ, "VAULTONE_GPU_HELD": "1", **task.env(workspace)})
+                p = _program(argv, workspace, {**os.environ, "VAULTONE_GPU_HELD": "1", **task.env(workspace)}, task.timeout)
             out = _last_json(p.stdout)
         except subprocess.TimeoutExpired:
             return Result(task.name, False, f"no answer within {task.timeout}s", task.timeout, "timeout", task.tags,
@@ -169,8 +192,7 @@ def run_task(task: Task, model: str, models_path: str, guidance: str = "",
         return Result(task.name, passed, why, seconds, out.get("stop_reason") or "", task.tags,
                       trace(sessions))
     finally:
-        if keep is None:
-            shutil.rmtree(home, ignore_errors=True)
+        shutil.rmtree(home, ignore_errors=True)
 
 
 def run_suite(model: str, models_path: str, tasks: list[Task], guidance: str = "", record: str | None = None,

@@ -467,7 +467,7 @@ def test_a_film_stops_at_the_stills_takes_a_touch_up_and_films_only_what_is_miss
     monkeypatch.setattr(media, "Comfy", Comfy)
     monkeypatch.setattr(media, "available_models", lambda cfg: set())           # without the control model every take edits the mock-up
     monkeypatch.setattr(media, "config", lambda home: {"url": "x"})
-    monkeypatch.setattr(ads, "setup", lambda cfg: {"ffmpeg": "ffmpeg"})
+    monkeypatch.setattr(ads, "find_ffmpeg", lambda cfg: __file__)
     import io as _io
     real = _io.BytesIO()
     Image.new("RGB", (160, 90), "red").save(real, "PNG")
@@ -673,3 +673,40 @@ def test_a_running_film_and_a_tap_save_the_list_at_the_same_time(tmp_path):
     for t in both:
         t.join()
     assert not wrong and len(studio.Studio(str(tmp_path), lambda to: "").jobs) == 40
+
+
+def test_a_silent_film_plan_only_needs_ffmpeg(tmp_path, monkeypatch):
+    from harness import ads, film
+    s = studio.Studio(str(tmp_path), lambda to: str(tmp_path))
+    job = s.submit_quick({"kind": "film", "prompt": "Night shift", "brief": BRIEF})
+    job["opts"]["step"] = "plan"
+    monkeypatch.setattr(ads, "setup", lambda cfg: None)
+    monkeypatch.setattr(ads, "find_ffmpeg", lambda cfg: str(tmp_path / "ffmpeg"))
+    (tmp_path / "ffmpeg").touch()
+    monkeypatch.setattr(film.Film, "mock", lambda f: f.write("plan.mp4", b"plan"))
+    assert s._make_film(job, {}, str(tmp_path)) == []
+    assert job["plan"]
+
+
+@pytest.mark.studio_queue
+@pytest.mark.parametrize("failed", ["running", "done"])
+def test_transient_queue_save_error_does_not_stop_the_worker(tmp_path, monkeypatch, failed):
+    from types import SimpleNamespace
+    with monkeypatch.context() as m:
+        m.setattr(studio.threading.Thread, "start", lambda self: None)
+        s = studio.Studio(str(tmp_path), lambda to: str(tmp_path))
+    jobs = [s.submit_quick({"kind": "image", "prompt": name}) for name in ("one", "two")]
+    waits, made, failures, save = iter([True]), [], [failed], s._save
+
+    def flaky():
+        if failures and jobs[0]["status"] == failures[0]:
+            failures.pop()
+            raise PermissionError("busy")
+        save()
+    monkeypatch.setattr(s, "_save", flaky)
+    monkeypatch.setattr(s, "_make_quick", lambda job: made.append(job["prompt"]) or [])
+    monkeypatch.setattr(s, "_wake", SimpleNamespace(wait=lambda timeout: next(waits), clear=lambda: None))
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    with pytest.raises(StopIteration):
+        s._worker()
+    assert made == ["one", "two"] and [j["status"] for j in s._load()] == ["done", "done"]

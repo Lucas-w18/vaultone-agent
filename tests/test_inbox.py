@@ -376,3 +376,21 @@ def test_telegram_shows_options_as_buttons(tmp_path):
     http = httpx.Client(transport=httpx.MockTransport(lambda r: seen.append(json.loads(r.content)) or httpx.Response(200)))
     notify.send(str(tmp_path), "t", "x", client=http, buttons=[("Warm", "answer:m1:0")])
     assert seen[0]["reply_markup"] == {"inline_keyboard": [[{"text": "Warm", "callback_data": "answer:m1:0"}]]}
+
+
+def test_retry_after_losing_the_read_receipt_delivers_only_once(project, monkeypatch):
+    home, agents = project.home, project.agents()[0]
+    mid = inbox._deliver(home, inbox.YOU, "writer", "Which tone?", question=True)["id"]
+    append = inbox.append_row
+
+    def fail_receipt(path, record):
+        if path == inbox._path(home, inbox.YOU):
+            raise OSError("disk full")
+        append(path, record)
+    monkeypatch.setattr(inbox, "append_row", fail_receipt)
+    with pytest.raises(OSError):
+        inbox.answer(home, agents, mid, "Warm")
+    monkeypatch.setattr(inbox, "append_row", append)
+    inbox.answer(home, agents, mid, "Warm")
+    assert len(inbox.unread(home, "writer")) == 1
+    assert not inbox.unread(home, inbox.YOU)

@@ -97,10 +97,13 @@ class Voice:
                 os.replace(tmp, self.path(key))
             except Exception:  # no voice on this PC, or it broke: the words still arrive
                 self._stop()
+                with contextlib.suppress(OSError):
+                    os.remove(tmp)
                 return None
             old = sorted((e.path for e in os.scandir(self.dir) if e.name.endswith(".wav")), key=os.path.getmtime)
             for p in old[:-VOICES]:
-                os.remove(p)
+                with contextlib.suppress(OSError):  # Windows may still be serving it to the phone.
+                    os.remove(p)
             return key
 
     def _make(self, text: str, out: str) -> None:

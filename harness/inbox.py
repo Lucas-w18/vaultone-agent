@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 
 from . import notify
 from .gpu import file_lock
+from .state import append_row
 
 DIR = "agent-inbox"                # not "inbox": the gate refuses commands naming a protected folder's name
 YOU = "you"
@@ -76,16 +77,6 @@ def _locked(home: str, name: str):
     return file_lock(_path(home, name) + ".lock")
 
 
-def _append(home: str, name: str, record: dict) -> None:
-    """Add one line. The caller holds the inbox's lock."""
-    with open(_path(home, name), "ab+") as f:
-        if f.tell():
-            f.seek(-1, os.SEEK_END)
-            if f.read(1) != b"\n":                 # a crash mid-write: don't glue this line onto the torn one
-                f.write(b"\n")
-        f.write(json.dumps(record, ensure_ascii=False).encode("utf-8") + b"\n")
-
-
 def _read(home: str, name: str) -> tuple[dict[str, dict], set[str]]:
     """Every message by id, oldest first, and the ids already handled."""
     messages, read = {}, set()
@@ -116,7 +107,7 @@ def unread(home: str, name: str) -> list[dict]:
 def mark_read(home: str, name: str, ids: list[str]) -> None:
     if ids:
         with _locked(home, name):
-            _append(home, name, {"read": list(ids), "ts": time.time()})
+            append_row(_path(home, name), {"read": list(ids), "ts": time.time()})
 
 
 def wake_asked(home: str, name: str, since: float) -> bool:
@@ -136,7 +127,7 @@ def _deliver(home: str, to: str, sender: str, text: str, **extra) -> dict:
     m = {"id": "m" + secrets.token_hex(4), "from": sender, "ts": time.time(), "text": text,
          **{k: v for k, v in extra.items() if v}}
     with _locked(home, to):
-        _append(home, to, m)
+        append_row(_path(home, to), m)
     return m
 
 
@@ -165,8 +156,12 @@ def answer(home: str, agents: dict, mid: str, text: str, *, wake: bool = False) 
         if m is None or mid in read:
             raise MailError("that message is gone or already answered")
         agent = _receiver(agents, m["from"])
-        out = _deliver(home, agent.name, YOU, text, wake=wake or not agent.task, reply_to=mid, quote=m["text"][:QUOTE])
-        _append(home, YOU, {"read": [mid], "ts": time.time()})
+        # A crash after delivery can leave the question unread on the phone.
+        previous = next((r for r in _read(home, agent.name)[0].values() if r.get("from") == YOU and r.get("reply_to") == mid), None)
+        out = previous or _deliver(home, agent.name, YOU, text, wake=wake or not agent.task, reply_to=mid, quote=m["text"][:QUOTE])
+        append_row(_path(home, YOU), {"read": [mid], "ts": time.time()})
+        if previous and previous["text"] != text.strip():
+            raise MailError("that message is already answered")
     return {**out, "to": agent.name}
 
 

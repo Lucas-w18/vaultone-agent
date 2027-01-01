@@ -299,7 +299,7 @@ class Board:
             if t.status in ("waiting", "done"):
                 raise BoardError(f"T{t.id} is {t.status}, not open. {other}")
             t.status, t.who, t.ts = "doing", self.me, _now()
-            self.given.add(t.id)
+        self.given.add(t.id)
         return (f"T{t.id} is yours{' already; the time starts again' if held else ''}. Close it with board_finish when you "
                 f"stop working on it. {RULE}\n\n{_full(t)}")
 
@@ -317,5 +317,6 @@ class Board:
             t.notes.append(_signed(self.me, note))
             t.status = status
             t.who, t.ts = ("", "") if status == "open" else (self.me, _now())
+        self.given.discard(t.id)
         return f"T{t.id} is {status}" + (" again, for anyone to claim" if status == "open" else
                                         ", and the user is told why" if status == "waiting" else "")

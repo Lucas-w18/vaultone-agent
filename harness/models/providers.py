@@ -12,6 +12,7 @@ import time
 
 import httpx
 
+from ..state import _atomic_write
 from .parse import split_think_tags
 from .types import ModelConfig, ModelError, Response, ToolCall
 
@@ -443,8 +444,7 @@ class LlamaCppProvider(OpenAIProvider):
                 known = {}
                 with contextlib.suppress(OSError, ValueError), open(file, encoding="utf-8") as f:
                     known = json.load(f)
-                with open(file, "w", encoding="utf-8") as f:
-                    json.dump({**known, self.cfg.model: {k: round(v, 1) for k, v in best.items()}}, f)
+                _atomic_write(file, json.dumps({**known, self.cfg.model: {k: round(v, 1) for k, v in best.items()}}))
         if slow and time.monotonic() - LlamaCppProvider.eased >= EASE_EVERY:
             self._ease()
 

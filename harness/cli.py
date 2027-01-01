@@ -300,11 +300,8 @@ def _start_scheduled_agents(project, con):
     from .scheduler import Scheduler, SchedulerBusy, load_prompt_jobs
     from .setup import no_model
     load = lambda: [] if no_model(project.home) else load_prompt_jobs(project)  # noqa: E731  (without a model each of them failed, again and again)
-    try:
-        jobs = load()
-    except (OSError, ValueError) as e:
-        con.print(f"[yellow]scheduled agents not started: {e}[/]")
-        return None
+    # A typo in schedule.yaml stopped every agent until the next start. Once it is corrected, the next look takes it in.
+    jobs = [] if no_model(project.home) else load_prompt_jobs(project, warn=lambda why: con.print(f"schedule.yaml is left out until it is corrected: {why}", style="yellow", markup=False))
     sch = Scheduler(jobs, os.path.join(project.home, "schedule_state.json"),
                     os.path.join(project.home, "schedule_log.jsonl"), reload=load,
                     paused=lambda: paused(project.home))
@@ -323,7 +320,7 @@ def _start_scheduled_agents(project, con):
         try:
             sch.run_forever(on_run=show, ready=ready)
         except SchedulerBusy:
-            con.print("scheduled agents: another `harness wake` is running them")
+            con.print("scheduled agents: another `vaultone wake` is running them")
         except OSError as e:
             con.print(f"scheduled agents stopped: {e}", markup=False)
         finally:
@@ -349,7 +346,7 @@ def cmd_run(args) -> int:
     project = Project.at(args.home, args.workspace, args.models)
     task = " ".join(args.task) if args.task and args.task != ["-"] else sys.stdin.read()
     if not task.strip():
-        print("give a task: harness run \"...\"  (or - to read it from stdin)", file=sys.stderr)
+        print("give a task: vaultone run \"...\"  (or - to read it from stdin)", file=sys.stderr)
         return 2
     skills = project.skills()
     try:
@@ -686,16 +683,31 @@ COMMANDS = {"init": cmd_init, "setup": cmd_setup, "permissions": cmd_permissions
 MAKERS = {"clip": "clip_edit", "flight": "flight"}       # they read their own arguments. An installed VaultOne has its own Python: `python -m harness.flight` was not found there
 
 
-def _new_here(home: str) -> bool:
+def _new_here(home: str, model: str | None) -> bool:
     """No model chosen and never a chat."""
+    from . import setup
     sessions = os.path.join(home, "sessions")
-    return not os.path.exists(os.path.join(home, "models.yaml")) and not (os.path.isdir(sessions) and os.listdir(sessions))
+    if os.path.isdir(sessions) and os.listdir(sessions):
+        return False
+    # A piped install can leave a placeholder until the first interactive start.
+    return not os.path.exists(os.path.join(home, "models.yaml")) or not model and setup.no_model(home) and not setup.only_apps(home)
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] not in COMMANDS | MAKERS and os.path.isdir(argv[0]):     # vaultone <folder>
         argv.insert(0, "--workspace")
+    elif argv and argv[0] not in COMMANDS | MAKERS and not argv[0].startswith("-"):      # a folder mistyped got the whole list of commands
+        print(f"No command and no folder is called {argv[0]}. `vaultone -h` lists the commands; `vaultone` alone starts the chat.", file=sys.stderr)
+        return 2
+    try:
+        return _run(argv)
+    except (EOFError, KeyboardInterrupt):        # a question left unanswered, a long job stopped: the person did it, and it is no error
+        print("\nStopped.", file=sys.stderr)
+        return 1
+
+
+def _run(argv: list[str]) -> int:
     if argv and argv[0] in MAKERS:
         import importlib
 
@@ -726,7 +738,7 @@ def _app(args) -> int:
 
 
 def _chat(args) -> int:
-    if not args.models and sys.stdin.isatty() and _new_here(_home(args)):
+    if not args.models and sys.stdin.isatty() and _new_here(_home(args), args.model):
         from . import setup as su  # the very first start: set up, then chat
         print("Welcome to VaultOne. Three questions at most, then you can start.\n")
         try:

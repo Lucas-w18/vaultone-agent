@@ -40,6 +40,7 @@ async function refreshHome() {
   people = d.contacts; doing = d.doing; teaching = d.teach;
   $("agent-warn").textContent = d.warnings.length ? "Skipped: " + d.warnings.join("; ") : "";
   drawHome(); drawHead(); drawTeach();
+  if (isGroup(who)) { const w = who; drawGroup(w, await api("GET", "/api/rooms/" + w.slice(1))); }
 }
 
 function drawHome() {
@@ -87,7 +88,7 @@ function drawHead(text) {                     // `text`: what the open chat says
   $("talk-name").textContent = p.name;
   if (text) drawHead.said = text; else if (!busy) drawHead.said = "";
   $("talk-state").textContent = state === "asks" ? "Waiting for you" : state === "works" ? (goalRound ? `Working on your goal, round ${goalRound}` : "") || drawHead.said || (busy ? "Thinking" : p.line)
-    : rhythm(p) || ($("bypass").getAttribute("aria-pressed") === "true" ? "Ready, asks no permission" : "Ready");
+    : p.group ? "Group chat" : p.bare ? "Has no model yet" : rhythm(p) || ($("bypass").getAttribute("aria-pressed") === "true" ? "Ready, asks no permission" : "Ready");
 }
 
 function putAway() { if (who !== null) drafts[who] = { text: $("text").value, photos }; }
@@ -99,6 +100,7 @@ function enterTalk(w) {
   if (w !== who) { putAway(); takeOut(w); closeViewer(); }
   who = w;
   document.body.classList.add("talking");
+  document.body.classList.toggle("in-group", isGroup(w));
   const now = { who: w, sid }, was = history.state;
   if (!was || was.who !== w || was.sid !== sid || was.profile) history[wide.matches || (was && "who" in was) ? "replaceState" : "pushState"](now, "");
   drawHead(); drawHome();
@@ -108,6 +110,7 @@ function leaveTalk() {
   conversation?.stop();
   if (es) { es.close(); es = null; }
   who = null; sid = null; goalRound = 0; busy = false;
+  cloudRoom(null);
   document.body.classList.remove("talking");
   refreshHome().catch(() => {});
 }
@@ -117,9 +120,9 @@ function emptyTalk(p) {
   box.append(face({ ...p, state: "rest" }, true), el("h2", null, p.name), el("p", null, p.about));
   if (rhythm(p)) box.appendChild(el("p", "muted small", "Works " + rhythm(p)));
   const row = el("div", "starts");
-  for (const s of isCloud(p.who) ? ["Explain this project to me", "Find a bug and fix it"] : p.who ? ["What did you do last?", "What can you do for me?"] : ["What can you do?", "Make a short video about ", "Look something up: "])
+  for (const s of p.group ? [] : isCloud(p.who) ? ["Explain this project to me", "Find a bug and fix it"] : p.who ? ["What did you do last?", "What can you do for me?"] : ["What can you do?", "Make a short video about ", "Look something up: "])
     row.appendChild(btn(s.trim(), "chip", () => { $("text").value = s; $("text").dispatchEvent(new Event("input")); $("text").focus(); }));
-  if (p.mode !== "chat" && !isCloud(p.who)) row.appendChild(btn("Work until done", "chip", () => {
+  if (p.mode !== "chat" && !isCloud(p.who) && !p.group) row.appendChild(btn("Work until done", "chip", () => {
     $("text").value = "/goal "; $("text").dispatchEvent(new Event("input")); $("text").focus();
   }));
   if (!p.who && teaching !== null) row.appendChild(btn("Teach it a task", "chip", () => teach(true)));
@@ -157,6 +160,7 @@ async function theirNews(p, since) {
 }
 
 async function openPerson(w) {
+  if (isGroup(w)) return openGroup(w);
   const p = person(w);
   if (!p.sid) freshTalk(w); else if (!await openSession(p.sid)) return;
   await theirNews(p, p.sid ? (chatRows.find((s) => s.id === p.sid) || {}).updated || 0 : 0);
@@ -170,7 +174,7 @@ function freshTalk(w) {
   conversation?.stop();
   if (es) { es.close(); es = null; }
   sid = null; sidModel = ""; clearLog(); setBusy(false);
-  setMode(p.mode || "agent"); setBypass(!!p.auto); if (w) $("model").value = w; else if ($("model").value.startsWith("@")) $("model").value = (models.find((m) => m.default) || {}).name;
+  setMode(p.mode || "agent"); setBypass(!!p.auto); if (w && !isGroup(w)) $("model").value = w; else if ($("model").value.startsWith("@")) $("model").value = (models.find((m) => m.default) || {}).name;
   enterTalk(w); cloudRoom(null); emptyTalk(person(w));
   if (!wide.matches) return;
   $("text").focus();
@@ -190,8 +194,35 @@ async function createSession() {
   return s.id;
 }
 
+// ── a group: the sealed agents of one room, and you ──────────────────────
+const isGroup = (w) => !!w && w.startsWith("#");
+async function openGroup(w) {
+  freshTalk(w);
+  await drawGroup(w, await api("GET", "/api/rooms/" + w.slice(1)));
+  logEl.scrollTop = logEl.scrollHeight;
+}
+function drawGroup(w, d) {
+  const at = JSON.stringify(d.notes);
+  if (who !== w || logEl.notes === at && logEl.querySelector(".msg")) return;
+  const low = nearBottom(), names = person(w).group || {};
+  clearLog();
+  if (!d.notes.length) emptyTalk(person(w));
+  for (const n of d.notes) {
+    if (n.from === "you") { logEl.appendChild(el("div", "msg user", n.text)); continue; }
+    logEl.append(el("p", "muted small by", `${names[n.from] || n.from} · ${when(n.ts)}`), rich(n.text));
+  }
+  logEl.notes = at;
+  if (low) logEl.scrollTop = logEl.scrollHeight;
+}
+async function sayToGroup(w, text) {
+  drawGroup(w, await api("POST", "/api/rooms/" + w.slice(1), { text }));
+  logEl.scrollTop = logEl.scrollHeight;
+  refreshHome().catch(() => {});
+}
+
 // ── behind the name ──────────────────────────────────────────────────────
 async function openProfile() {
+  if (isGroup(who)) return;                    // everything to set is behind each one's own name
   const p = person(who);
   history.pushState({ ...history.state, profile: true }, "");
   behind(true);

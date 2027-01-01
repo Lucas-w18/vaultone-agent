@@ -126,3 +126,46 @@ def test_a_changed_still_films_the_shots_that_go_on_from_it_again(tmp_path, monk
     f.run = lambda graph: b"red"
     f.touch(0, "make the ball red")
     assert f.read("still1.png") == b"red" and [f.has(f"shot{i}.mp4") for i in (1, 2, 3)] == [False, False, True]
+
+
+def test_failed_plan_is_built_again(tmp_path, monkeypatch):
+    from pathlib import Path
+    f = _two_shots(tmp_path)
+    f.write("mock1.mp4", b"source")
+    attempts = []
+
+    def encode(*args):
+        attempts.append(args[-1])
+        Path(args[-1]).write_bytes(b"partial" if len(attempts) == 1 else b"complete")
+        if len(attempts) == 1:
+            raise RuntimeError("ffmpeg failed")
+    monkeypatch.setattr(f, "_ff", encode)
+    with pytest.raises(RuntimeError):
+        f.plan()
+    assert not Path(attempts[0]).exists()
+    f.plan()
+    assert f.read("plan.mp4") == b"complete"
+
+
+def test_interrupted_outside_view_is_rebuilt(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from harness import film
+    f = _two_shots(tmp_path)
+    runs = []
+
+    def draw(*args, **kwargs):
+        runs.append(1)
+        for n in range(1, f.count + 1):
+            f.write(f"mock{n}.mp4", b"plan")
+            f.write(f"depth{n}.mp4", b"depth")
+        if len(runs) == 1:
+            return SimpleNamespace(returncode=1, stderr="outside view failed")
+        return SimpleNamespace(returncode=0, stdout=json.dumps([{}] * f.count))
+    monkeypatch.setattr(f, "_apart_first", lambda: None)
+    monkeypatch.setattr(film.subprocess, "run", draw)
+    with pytest.raises(RuntimeError, match="outside view"):
+        f.mock()
+    f.mock()
+    f.mock()
+    assert len(runs) == 2 and f.has("view.json")

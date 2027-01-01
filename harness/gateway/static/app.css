@@ -409,6 +409,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .room { display: flex; gap: 6px; overflow-x: auto; padding: 6px 12px 0; }
 .room .stop { margin-left: auto; color: var(--bad); border-color: var(--bad); }
 .in-room #voice { display: none; }
+.in-group #voice, .in-group #new, .in-group .composer label { display: none; } .in-group #send { display: inline-flex; } .by { margin: 12px 4px 0; }
 .folders .row-btn, .field .row-btn { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; min-height: 48px; }
 .folders .row-btn span, .field .row-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tick { display: flex; align-items: center; border-top: 1px solid var(--line); min-height: 48px; }

@@ -15,7 +15,7 @@ swap providers:
 `models.yaml` is loaded from, in order: `--models <path>`, `$VAULTONE_MODELS`,
 `<home>/models.yaml`, `./models.yaml`, then the engine default. One active
 model at a time is `default:`; `aliases:` give stable names for entries, and
-`roles:` map a role (e.g. `maker`) to an entry. `harness setup` writes a
+`roles:` map a role (e.g. `maker`) to an entry. `vaultone setup` writes a
 `<home>/models.yaml` with a single `main` entry.
 
 ## The minimal entry

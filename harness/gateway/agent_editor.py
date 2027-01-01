@@ -17,7 +17,7 @@ import re
 
 import yaml
 
-from ..agents import ISOLATED_TOOLS, NAME_RE, Agent, after_cycle, parse, triggers
+from ..agents import ISOLATED_TOOLS, NAME_RE, Agent, _read_front, after_cycle, parse, triggers
 from ..instructions import read_text
 from ..state import _atomic_write
 
@@ -73,9 +73,9 @@ def view(a: Agent) -> dict:
 def _front(path: str) -> dict:
     """The front matter of an agent file as written ({} if unreadable)."""
     try:
-        text = read_text(path)
-        return yaml.safe_load(text.split("---", 2)[1]) or {} if text.startswith("---") else {}
-    except (OSError, IndexError, yaml.YAMLError):
+        # Splitting at --- inside a task dropped the agent's isolation on save.
+        return _read_front(read_text(path))[0]
+    except (OSError, ValueError, yaml.YAMLError):
         return {}
 
 
@@ -160,7 +160,7 @@ def _apply_tools(front: dict, form: dict, old: dict, old_path: str) -> None:
 
 def _keep_hidden(front: dict, old: dict) -> None:
     """Fields the form does not show stay as written; isolated keeps a mind sealed in its own home."""
-    for k in ("memory", "isolated"):
+    for k in ("memory", "isolated", "room", "gpu_hours"):
         if k in old:
             front[k] = old[k]
     if old.get("isolated"):

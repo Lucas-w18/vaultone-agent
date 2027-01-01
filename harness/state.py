@@ -9,7 +9,9 @@ system prompt; rewritten at session end.
 from __future__ import annotations
 
 import contextlib
+import json
 import os
+import random
 import re
 import time
 import uuid
@@ -61,17 +63,41 @@ def _atomic_write(path: str, text: str, private: bool = False) -> None:
     try:
         with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if private else 0o666), "w", encoding="utf-8", newline="") as f:
             f.write(text)
-        for wait in (0.02, 0.05, 0.2, 0.5, None):
+            f.flush()
+            os.fsync(f.fileno())                     # without it a power cut leaves the new name on a file of zeros; it costs a millisecond
+        end = time.monotonic() + 5
+        while True:
             try:
                 os.replace(tmp, path)
                 return
             except PermissionError:                  # Windows: somebody reads it, or a virus scanner looks at it, for a moment
-                if wait is None:
+                if time.monotonic() > end:
                     raise
-                time.sleep(wait)
+                time.sleep(random.uniform(0.01, 0.1))      # the same waits for all made them meet again and again, and one gave up
     finally:
         with contextlib.suppress(OSError):
             os.remove(tmp)
+
+
+def append_row(path: str, row: dict) -> None:
+    """One more line of JSON, never glued to a line a crash cut off: both would be lost."""
+    with open(path, "ab+") as f:
+        if f.tell():
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":
+                f.write(b"\n")
+        f.write(json.dumps(row, ensure_ascii=False).encode("utf-8") + b"\n")
+
+
+def read_rows(path: str) -> list[dict]:
+    """The lines of such a file. A damaged one hides only itself."""
+    rows = []
+    with contextlib.suppress(FileNotFoundError), open(path, "rb") as f:
+        for line in f:
+            with contextlib.suppress(ValueError):
+                if isinstance(row := json.loads(line), dict):
+                    rows.append(row)
+    return rows
 
 
 def update_section(path: str, section: str, content: str) -> str:
