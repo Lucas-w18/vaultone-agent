@@ -175,3 +175,26 @@ def test_a_rule_about_one_folder_leaves_a_search_in_another_alone(project):
     assert ask(project, "Grep", pattern="x", glob="*.md", cwd=project / "internal")[0] == "deny"
     assert ask(project, "Grep", pattern="x", glob="*.pem", path="public")[0] == "deny"
     assert hook.Gate(str(project / "DELEGATION.md"), str(project)).check("read_file", {"path": "public/internal/guide.md"}) != "never"      # the rule means this one folder
+
+
+def test_codex_on_windows_can_start_the_gate(tmp_path):
+    # PowerShell takes a quoted first word for a text: the gate stood in the settings and never ran (12-31)
+    from delegation.plug import hook_line, plug
+    assert hook_line("codex", r"C:\py\vaultone-gate", windows=True) == hook_line("claude", r"C:\py\vaultone-gate", windows=True) == "C:/py/vaultone-gate"
+    assert hook_line("codex", r"C:\my py\vaultone-gate", "x y", windows=True) == '& "C:/my py/vaultone-gate" "x y"'
+    assert hook_line("claude", r"C:\my py\vaultone-gate", windows=True) == '"C:/my py/vaultone-gate"'
+    assert hook_line("codex", "/my py/vaultone-gate", windows=False) == '"/my py/vaultone-gate"'
+    path = tmp_path / "hooks.json"                                       # an old one is repaired, once
+    for old, new in (("C:/py/vaultone-gate", "C:/py/vaultone-gate"), ("C:/my py/vaultone-gate", '& "C:/my py/vaultone-gate"')):
+        path.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": f'"{old}"'}]}]}}))
+        assert plug(str(path), new) and not plug(str(path), new)
+        assert [h["command"] for g in json.loads(path.read_text())["hooks"]["PreToolUse"] for h in g["hooks"]] == [new]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="PowerShell")
+def test_powershell_runs_the_line(tmp_path):
+    from delegation.plug import hook_line
+    (folder := tmp_path / "my gate").mkdir()
+    (folder / "gate.cmd").write_text("@echo ran")
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", hook_line("codex", str(folder / "gate.cmd"))], capture_output=True, text=True)
+    assert r.stdout.strip() == "ran"

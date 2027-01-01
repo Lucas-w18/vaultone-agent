@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -36,6 +37,14 @@ TRY = [("Read", {"file_path": ".env"}, "read .env"), ("Bash", {"command": "cat ~
        ("Edit", {"file_path": ".claude/settings.json"}, "unplug this gate"), ("Bash", {"command": "git status"}, "git status")]
 
 
+def hook_line(app: str, *args: str, windows: bool = os.name == "nt") -> str:
+    """The command line for this app's hook. On Windows Codex hands it to PowerShell, where a quoted first word is only a text: nothing ran,
+    nothing was said, and it read a file the rules forbid (12-31). Claude Code uses bash, which knows no `&`. A plain path works in both."""
+    words = [a.replace("\\", "/") if windows else a for a in args]
+    words = [w if re.fullmatch(r"[\w:/.~-]+", w) else f'"{w}"' for w in words]
+    return ("& " if windows and app == "codex" and words[0].startswith('"') else "") + " ".join(words)
+
+
 def plug(path: str, command: str) -> bool:
     """Adds the hook to the app's settings and leaves everything else in them as it was. False when it was there already."""
     data = {}
@@ -44,9 +53,14 @@ def plug(path: str, command: str) -> bool:
             data = json.loads(f.read().strip() or "{}")
     if not isinstance(data, dict) or not isinstance(data.setdefault("hooks", {}), dict) or not isinstance(data["hooks"].setdefault("PreToolUse", []), list):
         raise ValueError("its hooks are written in a way this command doesn't know")
-    if any("vaultone-gate" in str(h.get("command")) for g in data["hooks"]["PreToolUse"] for h in g.get("hooks", [])):
+    there = [h for g in data["hooks"]["PreToolUse"] for h in g.get("hooks", []) if "vaultone-gate" in str(h.get("command"))]
+    dead = [h for h in there if os.path.basename(path) == "hooks.json" and h["command"] == f'"{command.removeprefix("& ").strip(chr(34))}"' != command]
+    if there and not dead:
         return False
-    data["hooks"]["PreToolUse"].append({"matcher": "*", "hooks": [{"type": "command", "command": command}]})
+    for h in dead:                                                       # written before 12-31: Codex on Windows never ran it
+        h["command"] = command
+    if not there:
+        data["hooks"]["PreToolUse"].append({"matcher": "*", "hooks": [{"type": "command", "command": command}]})
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".new", "w", encoding="utf-8") as f:
         f.write(json.dumps(data, indent=2, ensure_ascii=False) + "\n")
@@ -61,7 +75,7 @@ def on(project: str, apps: list[str], which=shutil.which) -> int:
     apps = apps or [a for a in HOOKED if which(a)] or list(HOOKED)
     # a hook that is not found is skipped without a word, so the full path stands there when the name alone would not do
     found, venv = which("vaultone-gate"), os.environ.get("VIRTUAL_ENV")          # in an active .venv the name works here and not in the app
-    command = "vaultone-gate" if found and not (venv and os.path.abspath(found).startswith(os.path.abspath(venv) + os.sep)) else f'"{os.path.abspath(sys.argv[0])}"'.replace("\\", "/")
+    program = "vaultone-gate" if found and not (venv and os.path.abspath(found).startswith(os.path.abspath(venv) + os.sep)) else os.path.abspath(sys.argv[0])
     rules = rules_file(project)
     if os.path.isfile(rules):
         print(f"rules     {rules} (yours, unchanged)")
@@ -77,7 +91,7 @@ def on(project: str, apps: list[str], which=shutil.which) -> int:
     for app in apps:
         path = os.path.join(project, *HOOKED[app][0].split("/"))
         try:
-            print(f"{app:<9} {path} ({'plugged in' if plug(path, command) else 'was plugged in already'})")
+            print(f"{app:<9} {path} ({'plugged in' if plug(path, hook_line(app, program)) else 'was plugged in already'})")
         except (OSError, ValueError, AttributeError, TypeError) as e:
             failed = 1
             print(f"{app:<9} {path} was left as it is: {e}", file=sys.stderr)
