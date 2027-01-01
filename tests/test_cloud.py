@@ -147,7 +147,7 @@ def test_permission_modes(gw, repo):
     assert turn(gw, live, "sandbox")["stop"] == "done"
     assert not ev(live, "ask")
     cloud_chat.action(gw, live.session.id, "permission", {"permission": "ask"})
-    gw._card = object()
+    live.turn = object()
     gw.send(live, "decline")
     until(lambda: ev(live, "ask"))
     gw.resolve(ev(live, "ask")[-1]["id"], False, "leave it")

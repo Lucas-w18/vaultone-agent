@@ -79,9 +79,23 @@ def _atomic_write(path: str, text: str, private: bool = False) -> None:
             os.remove(tmp)
 
 
+def _open_rows(path, mode):
+    end = time.monotonic() + 5
+    while True:
+        try:
+            return open(path, mode)
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() > end:
+                raise
+            time.sleep(random.uniform(0.01, 0.1))
+
+
 def append_row(path: str, row: dict) -> None:
     """One more line of JSON, never glued to a line a crash cut off: both would be lost."""
-    with open(path, "ab+") as f:
+    from .gpu import file_lock
+    # On Windows append seeks before writing. Two writers sometimes chose the same end.
+    lock = file_lock(f"{path}.append.lock") if os.name == "nt" else contextlib.nullcontext()
+    with lock, _open_rows(path, "ab+") as f:
         if f.tell():
             f.seek(-1, os.SEEK_END)
             if f.read(1) != b"\n":
@@ -92,7 +106,7 @@ def append_row(path: str, row: dict) -> None:
 def read_rows(path: str) -> list[dict]:
     """The lines of such a file. A damaged one hides only itself."""
     rows = []
-    with contextlib.suppress(FileNotFoundError), open(path, "rb") as f:
+    with contextlib.suppress(FileNotFoundError), _open_rows(path, "rb") as f:
         for line in f:
             with contextlib.suppress(ValueError):
                 if isinstance(row := json.loads(line), dict):

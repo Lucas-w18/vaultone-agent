@@ -196,7 +196,14 @@ class Browser:
         page = self._ensure()
         if url:
             self._check(url)
-            page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
+            except Exception as e:
+                # Chromium shows its error page for a dead link a moment later, and that stopped the good page asked for next (2027-01-01).
+                if "net::ERR_" in str(e) and "ERR_ABORTED" not in str(e):
+                    with contextlib.suppress(Exception):
+                        page.wait_for_url("chrome-error://**", wait_until="commit", timeout=3000)
+                raise
             self._settle(page)
         elif page.url in ("", "about:blank"):
             return "error: no page open yet: call browse with a url first"

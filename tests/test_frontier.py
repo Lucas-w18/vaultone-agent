@@ -951,6 +951,20 @@ def test_a_browser_that_died_or_did_not_start_is_opened_again(tmp_path, monkeypa
         srv.shutdown()
 
 
+@pytest.mark.skipif(not __import__("harness.browser", fromlist=["x"]).available(), reason="playwright missing")
+def test_a_dead_link_does_not_stop_the_next_page(tmp_path):
+    from harness.browser import Browser
+    srv, url = _site(tmp_path)
+    b = Browser(check=lambda u: "127.0.0.1")
+    try:
+        for _ in range(3):
+            assert b.browse("http://127.0.0.1:1/").startswith("error: browser")
+            assert "Title: Shop" in b.browse(url)
+    finally:
+        b.close()
+        srv.shutdown()
+
+
 def test_a_timed_out_browser_click_does_not_run_later(monkeypatch):
     import threading
 

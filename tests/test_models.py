@@ -203,6 +203,14 @@ def test_prompted_fallback_same_downstream_format():
     assert body["messages"][3]["role"] == "user" and "[tool result: add" in body["messages"][3]["content"]
 
 
+def test_prompted_tool_with_half_an_emoji_can_be_saved():
+    reply = ollama_msg(r'{"name":"write","arguments":{"text":"hello \ud83d"}}')
+    c = ModelClient(cfg(native_tools=False), http=scripted([reply], []))
+    r = c.complete([{"role": "user", "content": "write"}], [{"name": "write", "parameters": {"type": "object"}}])
+    json.dumps(r.assistant_message(), ensure_ascii=False).encode()
+    assert r.tool_calls[0].arguments["text"] == "hello \ufffd"
+
+
 def test_malformed_call_retried_then_succeeds():
     seen = []
     c = ModelClient(cfg(), http=scripted([ollama_msg(calls=[("add", {"a": "two", "b": 3})]),

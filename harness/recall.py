@@ -6,9 +6,10 @@ text is indexed; tool output is not (it is bulky and often untrusted).
 """
 from __future__ import annotations
 
-import json
 import os
 import sqlite3
+
+from .sessions import _records
 
 MAX_HITS = 10
 
@@ -32,11 +33,7 @@ def refresh(c: sqlite3.Connection, sessions_dir: str) -> int:
             continue
         rows = []
         with open(path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                try:
-                    ev = json.loads(line)
-                except ValueError:
-                    continue
+            for ev in _records(f):
                 m = ev.get("message") if ev.get("type") == "message" else None
                 if m and m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str) and m["content"].strip():
                     rows.append((sid, m["role"], m["content"]))

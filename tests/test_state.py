@@ -93,3 +93,30 @@ def test_many_writers_and_readers_of_one_file(tmp_path):
     with ThreadPoolExecutor(8) as pool:
         assert all(pool.map(one, range(300)))
     assert [p.name for p in tmp_path.iterdir()] == ["f.json"]
+
+
+def test_two_writers_after_a_torn_row(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    path = tmp_path / "rows.jsonl"
+    path.write_bytes(b'{"n":0}\n{"text":"\xf0')
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(lambda n: state.append_row(path, {"n": n}), range(1, 501)))
+    assert sorted(r["n"] for r in state.read_rows(path)) == list(range(501))
+
+
+@pytest.mark.skipif(state.os.name != "nt", reason="Windows sharing violation")
+@pytest.mark.parametrize("writing", [True, False])
+def test_brief_exclusive_lock_on_rows(tmp_path, writing):
+    import _winapi
+    import threading
+    path = tmp_path / "rows.jsonl"
+    state.append_row(path, {"n": 1})
+    handle = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0)
+    release = threading.Timer(0.1, _winapi.CloseHandle, args=(handle,))
+    release.start()
+    try:
+        if writing:
+            state.append_row(path, {"n": 2})
+        assert state.read_rows(path) == ([{"n": 1}, {"n": 2}] if writing else [{"n": 1}])
+    finally:
+        release.join()

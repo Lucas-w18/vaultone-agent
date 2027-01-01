@@ -518,6 +518,16 @@ def load_prompt_jobs(project, path: str | None = None, warn: Callable[[str], Non
             raise
         warn(str(e))
         written = []
+    if at := notify.digest_at(project.home):
+        from . import digest
+        written.insert(0, digest.job(project, at))      # first, so it waits for one running job at most
+    try:
+        if hb := heartbeat_job(project):
+            written.append(hb)
+    except (OSError, ValueError) as e:
+        if not warn:
+            raise
+        warn(str(e))
     agents, _ = project.agents()
     from .learn import recap_prompt
     jobs = [prompt_job(project, "@" + a.name, a.every, recap_prompt(project.for_agent(a) if a.isolated else project, a, defer=True) if a.memory else a.task,
@@ -525,6 +535,12 @@ def load_prompt_jobs(project, path: str | None = None, warn: Callable[[str], Non
             for a in agents.values() if a.task] + mail_jobs(project, agents)
     jobs.extend(prompt_job(project, "@" + a.name, None, "", agent=a) for a in agents.values()
                 if a.room and not a.task and (Room(project.home, a.room, a.name).called() or _Open(project.home, "@" + a.name).cut_off()))
+    names = {job.name for job in jobs}
+    for job in written:                                # a written @name can also collide with a scheduled agent
+        first, n = job.name, 2
+        while job.name in names:
+            job.name, n = f"{first} ({n})", n + 1
+        names.add(job.name)
     return jobs + written
 
 
@@ -552,24 +568,12 @@ def _written_jobs(project, path: str) -> list[Job]:
     graph = {job.name.removeprefix("@"): [v for k, v in job.on if k == "after"] for job in jobs}
     if cycle := after_cycle(graph):
         raise ValueError(f"{path}: after cycle: " + " -> ".join(cycle))
-    hb = heartbeat_job(project)
     if data.get("learn", True) is not False:
         from .learn import learn_job
         jobs.append(learn_job(project))
     if data.get("scout") is not False and data.get("scout"):
         from . import scout
         jobs.append(scout.job(project, data["scout"] if isinstance(data["scout"], str) else "1d"))
-    if at := notify.digest_at(project.home):
-        from . import digest
-        jobs.insert(0, digest.job(project, at))          # first, so it waits for one running job at most
-    if hb:
-        jobs.append(hb)
-    names = set()
-    for job in jobs:                                     # two of one name shared one clock, and the second hardly ever ran
-        first, n = job.name, 2
-        while job.name in names:
-            job.name, n = f"{first} ({n})", n + 1
-        names.add(job.name)
     return jobs
 
 

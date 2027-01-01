@@ -162,6 +162,58 @@ def test_continue_uses_the_last_active_chat_in_that_folder(tmp_path):
     assert Session.latest(tmp_path, "work") == last.id
 
 
+def test_waiting_message_in_list_and_search(project):
+    from harness.recall import search
+    s = Session.create(project.sessions_dir, "fake", "SYS", mode="chat")
+    s.waits("marigold")
+    assert search(project.home, "marigold").count(s.id) == 1
+    row, = Session.list(project.sessions_dir)
+    assert (row["first"], row["last"], row["messages"]) == ("marigold", "marigold", 1)
+    s.run_turn(FakeClient([Response(text="ok")]), None, "marigold")
+    assert Session.list(project.sessions_dir)[0]["messages"] == 2
+    assert search(project.home, "marigold").count(s.id) == 1
+
+
+@pytest.mark.parametrize("phone", [True, False])
+def test_continue_after_restart_keeps_both_identical_requests(tmp_path, phone):
+    s = Session.create(tmp_path, "fake", "SYS", mode="chat", workspace="work")
+    s.waits("again")
+    s = Session.resume(tmp_path, Session.latest(tmp_path, "work"), "SYS")
+    if phone:
+        s.waits("again")
+    s.run_turn(FakeClient([Response(text="ok")]), None, "again")
+    history = []
+    again = Session.resume(tmp_path, s.id, "SYS", history=history)
+    assert again.messages == s.messages and history == s.messages[1:]
+
+
+def test_recovered_message_already_in_compaction_snapshot(tmp_path):
+    s = Session.create(tmp_path, "fake", "SYS", mode="chat")
+    s.waits("still here")
+    again = Session.resume(tmp_path, s.id, "SYS")
+    again.maybe_compact(FakeClient([]), force=True)
+    assert Session.resume(tmp_path, s.id, "SYS").messages == again.messages
+
+
+def test_rewind_repeated_wait_does_not_restore_an_older_checkpoint(tmp_path):
+    s = Session.create(tmp_path, "fake", "SYS", mode="chat")
+    s.run_turn(FakeClient([Response(text="ok")]), None, "again", files="before first")
+    s.waits("again")
+    again = Session.resume(tmp_path, s.id, "SYS")
+    assert again.moment("again")[1] == ""
+    again.rewind("again")
+    assert Session.resume(tmp_path, s.id, "SYS").moment("again")[1] == "before first"
+
+
+def test_retry_after_model_error_keeps_roles_alternating(tmp_path):
+    s = Session.create(tmp_path, "fake", "SYS", mode="chat")
+    client = FakeClient([Response(error="offline"), Response(text="ok")])
+    s.run_turn(client, None, "first")
+    s.run_turn(client, None, "retry")
+    assert [m["role"] for m in client.seen[-1]] == ["system", "user", "assistant", "user"]
+    assert Session.resume(tmp_path, s.id, "SYS").messages == s.messages
+
+
 def test_rewind_first_message_updates_the_chat_list(tmp_path):
     s = Session.create(tmp_path, "fake", "SYS", mode="chat")
     s.run_turn(FakeClient([Response(text="old")]), None, "discard")

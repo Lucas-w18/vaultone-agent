@@ -20,7 +20,7 @@ import os
 import secrets
 from datetime import UTC, datetime
 
-from .loop import MODES, RunResult, mend, run, run_chat, spec_tokens
+from .loop import INTERRUPTED, MODES, RunResult, mend, run, run_chat, spec_tokens
 from .models.client import ModelClient
 from .scheduler import SCHEDULED_NOTE
 from .shell import middle_out
@@ -114,19 +114,45 @@ def _record(ev) -> bool:
     return isinstance(ev, dict) and (ev.get("type") != "message" or isinstance(ev.get("message"), dict) and "role" in ev["message"])
 
 
+def _records(f):
+    """Resume, search and the chat list must count a waiting request exactly once."""
+    waiting = None
+    for line in f:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if not _record(ev):
+            continue
+        kind = ev.get("type")
+        if waiting:
+            if kind == "snapshot" and "points" in ev:
+                waiting = None                       # taken back
+            elif ev.get("resumed") or kind in ("waiting", "message"):
+                msg = ev.get("message") or {}
+                if not ev.get("resumed") and msg.get("role") == "user" and msg.get("content") == waiting["message"]["content"]:
+                    ev["waiting"] = False        # its turn came
+                else:
+                    yield waiting
+                waiting = None
+        if kind == "waiting" and ev.get("text"):
+            msg = {"role": "user", "content": str(ev["text"])}
+            if ev.get("images"):
+                msg["images"] = ev["images"]
+            waiting = {"type": "message", "message": msg, "waiting": True}
+        else:
+            yield ev
+    if waiting:
+        yield waiting
+
+
 @functools.lru_cache(maxsize=1024)
 def _row(path: str, _changed: int, _size: int) -> dict:
     """What a list of chats says about one. The app asks every few seconds and nearly all are as they were."""
     first_user, last, model, mode, n, scheduled = "", "", "", "agent", 0, False
     folder = ""
     with open(path, "rb") as f:
-        for line in f:
-            try:
-                ev = json.loads(line)
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                continue
-            if not _record(ev):
-                continue
+        for ev in _records(f):
             if ev.get("type") in ("meta", "mode", "model"):
                 folder = ev.get("cloud", {}).get("folder", folder)
                 model = ev.get("model", model)
@@ -162,6 +188,7 @@ class Session:
         from .goals import Goal
         self.goal = Goal(self)
         self.turns = 0
+        self._recovered = False
         self.workspace = ""                            # the folder a terminal chat was started in
         self.cloud: dict | None = None
         self.compactions = 0
@@ -170,12 +197,15 @@ class Session:
 
     # ── persistence ──────────────────────────────────────────────────────────
     def _write(self, obj: dict) -> None:
+        if self._recovered:                    # a new turn can say the very same words, or compact the recovered chat
+            obj = dict(obj, resumed=True)
         with open(self.path, "x" if obj["type"] == "meta" else "a", encoding="utf-8") as f:
             f.write(json.dumps(obj, ensure_ascii=False) + "\n")
+        self._recovered = False
 
-    def waits(self, text: str) -> None:
+    def waits(self, text: str, images: list | None = None) -> None:
         """Written before the turn has the card and the model: a restart in those minutes lost what the person had sent."""
-        self._write({"type": "waiting", "text": text})
+        self._write({"type": "waiting", "text": text, **({"images": images} if images else {})})
 
     @classmethod
     def create(cls, sessions_dir: str, model: str, system_prompt: str, mode: str = "agent",
@@ -202,21 +232,10 @@ class Session:
             raise FileNotFoundError(f"no session {sid!r} in {sessions_dir}")
         s = cls(sessions_dir, "", sid)
         msgs: list[dict] = []
-        line, files, waiting = b"\n", None, None
-
-        def unanswered():
-            nonlocal waiting
-            for m in (msgs, history) if waiting and history is not None else (msgs,) if waiting else ():
-                m.append({"role": "user", "content": waiting})
-            waiting = None
+        files = None
         with open(path, "rb") as f:
-            for line in f:
-                try:
-                    ev = json.loads(line)
-                except (json.JSONDecodeError, UnicodeDecodeError):
-                    continue                      # a torn last line from a crash
-                if not _record(ev):
-                    continue
+            for ev in _records(f):
+                s._recovered = ev.get("waiting", False)
                 if ev.get("type") == "meta":
                     s.cloud = ev.get("cloud")
                     s.model, s.workspace = ev.get("model", ""), ev.get("workspace") or ""
@@ -229,35 +248,35 @@ class Session:
                     s.model = ev["model"]
                 elif ev.get("type") == "files":
                     files = ev.get("sha") or ""
-                elif ev.get("type") == "waiting":
-                    unanswered()
-                    waiting = str(ev.get("text") or "")
                 elif ev.get("type") == "message":
                     msg = ev["message"]
-                    if msg.get("role") == "user":
-                        if msg.get("content") == waiting:
-                            waiting = None                   # its turn came
-                        unanswered()
+                    if (files is not None or "waiting" in ev) and msg.get("role") == "user":
+                        s.points.append((msg.get("content") or "", files or ""))
+                        files = None
+                        # Only a new turn needs a closing answer. The harness also writes user prompts within a turn.
+                        for log in (msgs, history):
+                            if log and log[-1]["role"] == "user":
+                                log.append({"role": "assistant", "content": INTERRUPTED})
                     if "prompt" in ev:
                         msg = dict(msg, display=msg["content"], content=ev["prompt"])
                     msgs.append(msg)
                     if history is not None:
                         history.append(msg)
                     s.turns += ev["message"].get("role") == "user"
-                    if files is not None and ev["message"].get("role") == "user":
-                        s.points.append((ev["message"].get("content") or "", files))
-                        files = None
                 elif ev.get("type") == "snapshot":
                     msgs = list(ev["messages"])
                     if "points" in ev:
-                        waiting = None                       # taken back
+                        files = None
                         if history is not None:
                             history[:] = msgs
                         s.points = [tuple(p) for p in ev["points"]]
                     else:
                         s.compactions += 1
-        unanswered()
-        if not line.endswith(b"\n"):                # the next line written must not join the torn one
+            torn = False
+            if f.tell():
+                f.seek(-1, os.SEEK_END)
+                torn = f.read(1) != b"\n"
+        if torn:                # the next line written must not join the torn one
             with open(path, "a", encoding="utf-8") as f:
                 f.write("\n")
         s.messages = [{"role": "system", "content": system_prompt}] + [m for m in msgs if m.get("role") != "system"]
@@ -349,6 +368,8 @@ class Session:
         if agent and dispatcher is None:
             raise ValueError("agent mode needs a dispatcher (the gate)")
         specs = dispatcher.specs() if agent else None
+        if self.messages and self.messages[-1]["role"] == "user":  # a failed request had no answer
+            mend(self.messages)
         self.maybe_compact(client, spec_tokens(specs) if agent else 0, specs=specs)
         saved = len(self.messages)
 

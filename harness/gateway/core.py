@@ -35,7 +35,7 @@ from ..app import Project
 from ..checkpoints import checkpoint
 from ..goals import Goal
 from ..gpu import LongTurn, in_use, model_turn
-from ..loop import MODES
+from ..loop import MODES, mend
 from ..models.types import ToolCall
 from ..room import Room
 from ..scheduler import DAY
@@ -115,9 +115,11 @@ class Live:
         self.voice = False                    # hands-free turns must always ask, even in auto mode
         self.seen = float("-inf")             # last time a phone was waiting for events
         self.card = None
+        self.turn: LongTurn | None = None     # the card of an ordinary answer, which also holds the gateway's one turn
         self.refresh_agent = False
         self.working = False                  # a message in this chat is being answered, or stands in line
         self.published = None                 # local replies reach the session before their event is sent
+        self.before = None                    # compaction can shorten the chat before the first event
         self.queued: tuple[int, str] | None = None      # that message, and how long the chat was before it: until its turn comes the session has not got it
 
     def emit(self, kind: str, data: dict) -> None:
@@ -171,7 +173,6 @@ class Gateway:
         self._lock = threading.RLock()
         self.teacher = Teacher() if sys.platform == "win32" else None
         self._busy = threading.Lock()         # one turn at a time
-        self._card: LongTurn | None = None    # foreground turn only
         if scheduler and (own := scheduler.reload):
             scheduler.reload = lambda: [*own(), *cloud_chat.jobs(self)]
         self._restart = False                 # asked for by the main chat after it changed VaultOne's code
@@ -461,7 +462,8 @@ class Gateway:
 
     def transcript(self, live: Live) -> list[dict]:
         out = []
-        for m in live.session.messages[1:live.published]:
+        messages = live.before if live.before is not None else live.session.messages
+        for m in messages[1:live.published]:
             if "display" in m:
                 if m["display"]:
                     out.append({"role": m["role"], "text": m["display"]})
@@ -477,7 +479,7 @@ class Gateway:
                 paths = re.findall(r"media/[\w.-]+\.(?:png|jpe?g|webp|gif|mp4|webm)", m.get("content") or "", re.I)
                 if paths:
                     out.append({"role": "media", "text": " ".join(paths)})
-        if live.published is None and (q := live.queued) and len(live.session.messages) == q[0]:
+        if live.published is None and (q := live.queued) and len(messages) == q[0]:
             out.append({"role": "user", "text": q[1]})
         return out
 
@@ -494,7 +496,7 @@ class Gateway:
         if live.cloud:
             cloud_chat.switch(live, "mode", {"mode": self._check_mode(mode)}, talk=mode == "chat")
             return
-        if self._busy.locked() or live.session.goal.active:
+        if live.working or self._busy.locked() or live.session.goal.active:
             raise GatewayError("a turn is running; wait for it to finish", 409)
         live.session.set_mode(self._check_mode(mode), self._prompt(live.session.model, mode))
         live.emit("mode", {"mode": mode})
@@ -531,7 +533,7 @@ class Gateway:
     def set_model(self, live: Live, model: str) -> None:
         if live.cloud or model in self.apps:
             raise GatewayError("Start a new chat to change coding apps.")
-        if self._busy.locked() or live.session.goal.active:
+        if live.working or self._busy.locked() or live.session.goal.active:
             raise GatewayError("a turn is running; wait for it to finish", 409)
         old = self._agent(live.session.model)
         a = self._agent(self._check_model(model))
@@ -606,6 +608,9 @@ class Gateway:
                 except RuntimeError as exc:
                     live.voice, live.working, live.queued = False, False, None
                     raise GatewayError(str(exc)) from None
+                live.before = live.session.messages.copy()
+                with contextlib.suppress(OSError):           # a full disk is said by the turn itself
+                    live.session.waits(text, images)
                 live.emit("user", {"text": text, **({"images": len(images)} if images else {})})
         if wait:
             t.join()
@@ -627,7 +632,7 @@ class Gateway:
                 self.set_bypass(live, arg == "on")
             live.emit("info", {"text": f"auto-approve: {'on (every Ask runs; Nevers still refuse)' if live.auto else 'off'}"})
         elif cmd == "/undo":
-            if not self._busy.acquire(blocking=False):
+            if live.working or not self._busy.acquire(blocking=False):
                 raise GatewayError("a turn is running; undo after it finishes", 409)
             try:
                 live.emit("info", {"text": self._checkpoints(live).undo()})
@@ -675,22 +680,29 @@ class Gateway:
             return self._client
 
     def _turn(self, live: Live, text: str, images: list | None = None) -> None:
-        with contextlib.suppress(OSError):           # a full disk is said by the turn itself
-            live.session.waits(text)
+        with self._lock:                     # send saves the request before the worker can write its turn
+            s = live.session
+            name, turns, points = s.model, s.turns, len(s.points)
         # one model answers all chats: a message to another agent was refused while one was being answered, now it is next
         if not self._busy.acquire(blocking=False):
             live.emit("info", {"text": "Another chat is being answered. This one is next."})
             self._busy.acquire()
         try:
-            name = live.session.model
             with LongTurn(self.project.home, timeout=3600, who=f"Your chat with {name}", doing="Answering your message", owner=True,
-                          on_wait=lambda: live.emit("info", {"text": in_use(self.project.home)})) as self._card:
+                          on_wait=lambda: live.emit("info", {"text": in_use(self.project.home)})) as live.turn:
                 done = self._run_turn(live, text, images)
         except Exception as e:  # a turn failure is an event, never a dead server
+            if s.turns == turns:       # failed before run_turn took the request
+                s.messages.append({"role": "user", "content": text, **({"images": images} if images else {})})
+                if len(s.points) == points:
+                    s.points.append((text, ""))
+                s.turns += 1
+                s._recovered = True
+                mend(s.messages)
             live.emit("error", {"error": f"{type(e).__name__}: {e}"})
             done = {"stop": "error", "reason": str(e), "text": ""}
         finally:
-            self._card = None
+            live.turn = None
             self._busy.release()
         self._finish(live, done)
         if self._restart:
@@ -698,7 +710,7 @@ class Gateway:
 
     def _finish(self, live, done):
         with self._lock:
-            live.published = None
+            live.before = live.published = None
             live.voice, live.working, live.queued = False, False, None
             try:
                 if live.refresh_agent and (agent := self._agent(live.session.model)):
@@ -710,7 +722,7 @@ class Gateway:
     def _start_again(self) -> None:
         """Ends this program once no turn and no studio job runs; ops/supervise.ps1 starts it at once with the new code, and puts the
         change away if it doesn't start."""
-        while self._busy.locked() or any(j.get("status") == "running" for j in self.studio_jobs().get("jobs", [])):
+        while self._busy.locked() or any(x.turn for x in list(self._live.values())) or any(j.get("status") == "running" for j in self.studio_jobs().get("jobs", [])):
             time.sleep(2)
         time.sleep(1)
         os._exit(RESTART)
@@ -724,6 +736,7 @@ class Gateway:
                                      "call": data["call"]})
         if live.queued and not live.cloud and kind in ("thinking", "assistant", "tool", "compacted"):
             with self._lock:                  # describe() takes the transcript and the next event number together
+                live.before = None
                 live.published = len(live.session.messages)
                 live.emit(kind, data)
         else:
@@ -779,12 +792,18 @@ class Gateway:
                 return No()
             self._pending[p.id] = p
         live.emit("ask", self._pending_view(p))
-        card = None if live.cloud else live.card or self._card
+        card = None if live.cloud else live.card or live.turn
         answered = False
         try:
             if card:                        # an unanswered question kept the card from everything else for five minutes (12-30)
                 with card.released():
-                    answered = p.event.wait(timeout)
+                    if live.turn:          # nor may it keep the other chats waiting (2027-01-01)
+                        self._busy.release()
+                    try:
+                        answered = p.event.wait(timeout)
+                    finally:
+                        if live.turn:      # before the card: who holds the turn may be waiting for the card
+                            self._busy.acquire()
                 self._client_for(self._model_of(live.session.model)).activate()
             else:
                 answered = p.event.wait(timeout)

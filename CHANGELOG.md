@@ -30,6 +30,8 @@
 - After a lost connection the app shows each answer once. Two phones that change settings at the same moment both keep their change, and past chats with Claude Code or Codex stand under their own name.
 - **A damaged file stops nothing.** A test breaks every file VaultOne keeps in eleven ways (cut off, zeros after a power cut, the wrong kind) and opens every screen after it. Small files are written whole or not at all.
 - A message you sent while the graphics card was busy is still in the chat after a restart, and half an emoji from a model no longer locks a chat.
+- While one chat waits for your approval, the others go on answering.
+- A dead link in the agent's browser no longer stops the next page.
 - A typo in `schedule.yaml` costs only the jobs in that file, not every agent, and `errors.log` names it.
 - An agent can show what it drew in the chat: an SVG file, or a whiteboard it keeps as strokes, with `![a pine](pine.svg)` in its answer.
 - A command that only looks may open an agent's file; changing one stays Never. Back puts an open project picker away, and a terminal restart that fails says so.

@@ -537,7 +537,7 @@ def test_switching_bypass_on_answers_the_question_on_the_screen(project):
         time.sleep(0.05)
     gw.set_bypass(live, True)
     for _ in range(1500):
-        if not gw._busy.locked():
+        if not live.working:
             break
         time.sleep(0.05)
     assert Path(project.workspace, "a.txt").read_text() == "hi"
@@ -557,10 +557,33 @@ def test_a_question_that_waits_for_a_tap_gives_the_card_to_others(project):
         pass
     gw.resolve(next(iter(gw._pending)), True)
     for _ in range(1500):
-        if not gw._busy.locked():
+        if not live.working:
             break
         time.sleep(0.05)
-    assert Path(project.workspace, "a.txt").read_text() == "hi" and gw._card is None
+    assert Path(project.workspace, "a.txt").read_text() == "hi" and live.turn is None
+
+
+def test_a_question_in_one_chat_does_not_hold_up_another(project):
+    gw, _ = make_gw(project, [Response(text="", tool_calls=[ToolCall("write_file", {"path": "a.txt", "content": "hi"})]),
+                              Response(text="second answer"), Response(text="first answer")])
+    first, second = gw.create(None, "agent"), gw.create(None, "agent")
+
+    def until(check):
+        end = time.monotonic() + 30
+        while not check():
+            assert time.monotonic() < end
+            time.sleep(0.02)
+    gw.send(first, "write it")
+    until(lambda: gw._pending)
+    with pytest.raises(GatewayError, match="turn is running"):
+        gw.set_mode(first, "chat")
+    gw.send(second, "hello")
+    until(lambda: not second.working)
+    assert second.session.messages[-1]["content"] == "second answer" and first.working and gw._pending
+    gw.resolve(next(iter(gw._pending)), True)
+    until(lambda: not first.working)
+    assert first.session.messages[-1]["content"] == "first answer" and not gw._busy.locked()
+    assert Path(project.workspace, "a.txt").read_text() == "hi"
 
 
 def test_with_full_access_the_main_chat_may_change_vaultone_itself_but_not_its_gate(project, monkeypatch):
@@ -639,6 +662,57 @@ def test_failed_turn_start_leaves_chat_ready(project, monkeypatch):
             gw.send(live, "hello")
     assert not live.working and not gw.transcript(live)
     assert not live.events
+
+
+@pytest.mark.parametrize("before_worker", [True, False])
+def test_accepted_photo_survives_restart(project, monkeypatch, before_worker):
+    from harness.sessions import Session
+    gw, _ = make_gw(project, [])
+    live = gw.create(None, "chat")
+    recovered = []
+
+    def restart():
+        recovered.append(Session.resume(project.sessions_dir, live.session.id, ""))
+    if before_worker:
+        monkeypatch.setattr(threading.Thread, "start", lambda thread: None)
+        assert gw.send(live, "", images=["YWJj"])["started"]
+        restart()
+    else:
+        monkeypatch.setattr(gw, "_run_turn", lambda *_: restart() or {})
+        gw.send(live, "", images=["YWJj"], wait=True)
+    assert recovered[0].messages[1] == {"role": "user", "content": "(photo)", "images": ["YWJj"]}
+
+
+def test_reconnect_as_compaction_saves_the_shorter_chat(project, monkeypatch):
+    gw, _ = make_gw(project, [Response(text="summary"), Response(text="answer")])
+    live = gw.create(None, "chat")
+    live.session.messages += [{"role": "user", "content": "old"}, {"role": "assistant", "content": "ok"}] * 6
+    live.session.scale = 100000
+    write, views = live.session._write, []
+
+    def capture(record):
+        write(record)
+        if record["type"] == "snapshot":
+            views.append(gw.describe(live))
+    monkeypatch.setattr(live.session, "_write", capture)
+    gw.send(live, "new", wait=True)
+    assert [m["text"] for m in views[0]["transcript"]].count("new") == 1
+
+
+def test_failed_model_load_keeps_the_message_in_the_open_chat(project, monkeypatch):
+    gw, _ = make_gw(project, [])
+    live = gw.create(None, "chat")
+
+    def unavailable(name):
+        raise RuntimeError("offline")
+    monkeypatch.setattr(gw, "_client_for", unavailable)
+    gw.send(live, "hello", wait=True)
+    assert [m["text"] for m in gw.transcript(live) if m["role"] == "user"] == ["hello"]
+    live.session.maybe_compact(Scripted("m", []), force=True)
+    again, _ = make_gw(project, [])
+    assert again.transcript(again.get(live.session.id)) == gw.transcript(live)
+    gw.rewind(live, {"text": "hello"})
+    assert not gw.transcript(live)
 
 
 def test_posix_shell_releases_terminal_on_exit_and_failed_spawn(monkeypatch):
@@ -1011,3 +1085,5 @@ def test_a_message_that_still_waited_when_the_app_was_stopped_is_in_the_chat(pro
     s.waits("three")
     s._write({"type": "message", "message": {"role": "user", "content": "three"}})
     assert said() == ["one", "two", "three"]
+    messages = Session.resume(project.sessions_dir, s.id, "system").messages
+    assert [m["role"] for m in messages[1:]] == ["user", "assistant"] * 3

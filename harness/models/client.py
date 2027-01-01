@@ -21,7 +21,7 @@ import yaml
 
 from ..gpu import StepAside, breakable, chat_waits, give_way, interruptible
 from .parse import parse_prompted_tool_calls, validate_calls
-from .providers import PROVIDER_CLASSES, Provider
+from .providers import PROVIDER_CLASSES, Provider, _whole
 from .types import ConfigError, ModelConfig, ModelError, Response
 
 MAX_RETRIES = 2
@@ -98,6 +98,8 @@ class ModelClient:
         if tools and not self.cfg.native_tools:
             r = self.provider.complete(_prompted_messages(messages, tools), None)
             text, calls = parse_prompted_tool_calls(r.text)
+            for c in calls:                  # parsing a JSON escape can uncover half an emoji after the provider finished
+                c.arguments = _whole(c.arguments)
             r.text, r.tool_calls = text, calls
             return r
         if on_delta:

@@ -257,6 +257,24 @@ def test_load_prompt_jobs_validates(tmp_path):
         load_prompt_jobs(project, str(p))
 
 
+def test_written_job_cannot_take_an_agents_clock(tmp_path):
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "agents" / "one.md").write_text("---\nevery: 4h\ntask: Look around.\n---\nYou are one.")
+    (tmp_path / "schedule.yaml").write_text("jobs:\n- {name: '@one', every: 15m, prompt: hello}\n")
+    jobs = load_prompt_jobs(Project.at(str(tmp_path)), warn=pytest.fail)
+    Scheduler(jobs, str(tmp_path / "state.json"))
+    assert [(j.name, j.every) for j in jobs[:2]] == [("@one", 14400), ("@one (2)", 900)]
+
+
+def test_schedule_typo_keeps_separately_configured_jobs(tmp_path):
+    (tmp_path / "HEARTBEAT.md").write_text("- Check disk space\n")
+    (tmp_path / "notify.json").write_text('{"ntfy": "http://localhost"}')
+    (tmp_path / "schedule.yaml").write_text("jobs: [")
+    warnings = []
+    jobs = load_prompt_jobs(Project.at(str(tmp_path)), warn=warnings.append)
+    assert warnings and [j.name for j in jobs] == ["digest", "heartbeat"]
+
+
 def test_schedule_files_are_protected_from_the_agent(tmp_path):
     project = Project.at(str(tmp_path / "h"))
     g = project.gate()
