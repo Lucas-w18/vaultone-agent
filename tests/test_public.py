@@ -20,7 +20,7 @@ _spec.loader.exec_module(check)
 def test_templates_are_complete_and_valid():
     names = {str(p.relative_to(TEMPLATES_DIR)).replace("\\", "/") for p in Path(TEMPLATES_DIR).rglob("*") if p.is_file()}
     assert names == {"AGENTS.md", "SOUL.md", "USER.md", "DELEGATION.md", "state.md", "skills/example-skill/SKILL.md",
-                     "HEARTBEAT.md", "mcp.json", "agents/lens.md", "agents/captain.md", "lens/lens.md"}
+                     "HEARTBEAT.md", "mcp.json", "agents/captain.md"}
     rules = parse((Path(TEMPLATES_DIR) / "DELEGATION.md").read_text(encoding="utf-8"))
     assert {r.decision for r in rules} == {"never"}          # a new install: only the keys file; each person sets the rest
     ss = discover([(str(Path(TEMPLATES_DIR) / "skills"), True)])
@@ -32,6 +32,8 @@ def test_init_copies_and_never_overwrites(temp_home):
     assert out["SOUL.md"] == "created" and out["skills/example-skill/SKILL.md"] == "created"
     for d in ("skills", "sessions", "workspace", "vision"):
         assert (temp_home / d).is_dir()
+    from harness.app import Project
+    assert not Project.at(str(temp_home)).agents()[0]          # a new home starts with VaultOne alone
     (temp_home / "SOUL.md").write_text("MY OWN SOUL", encoding="utf-8")
     again = dict(init_home(str(temp_home)))
     assert set(again.values()) == {"kept"}

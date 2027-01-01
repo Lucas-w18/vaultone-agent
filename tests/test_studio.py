@@ -10,7 +10,7 @@ import pytest
 from PIL import Image
 
 from harness.gateway import studio
-from tests.test_dashboard import INCOME, MIND, _agent
+from tests.test_dashboard import INCOME, SEALED, _agent
 from tests.test_gateway import project, server  # noqa: F401  (fixtures)
 
 
@@ -39,7 +39,7 @@ def test_draft_make_post_kit_and_results_log(server, tmp_path):
     (ws / "playbook" / "ads.md").write_text("Hooks first.", encoding="utf-8")
     model = next(iter(gw.registry.models))
     _agent(Path(gw.project.home), "income", INCOME.format(ws=str(ws).replace("\\", "/")).replace("model: m", f"model: {model}"))
-    _agent(Path(gw.project.home), "mind", MIND)
+    _agent(Path(gw.project.home), "hermit", SEALED)
     asked, made = [], []
     gw.studio._ask = lambda prompt, images: asked.append((prompt, images)) or "Sure: " + json.dumps({
         "lines": ["Your dog hates rain.", "This fixes it."], "hooks": ["Rain again?"],
@@ -53,7 +53,7 @@ def test_draft_make_post_kit_and_results_log(server, tmp_path):
     gw.studio._make = make
 
     j = json.loads(server.authed("GET", "/api/studio").body)
-    assert j["default"] == "income" and "mind" not in j["targets"] and "TikTok" in j["where"]
+    assert j["default"] == "income" and "hermit" not in j["targets"] and "TikTok" in j["where"]
 
     form = {"images": [_jpeg()], "title": "Dog Raincoat", "price": "$19.99", "about": "for rainy walks",
             "look": "cinematic"}
@@ -82,10 +82,10 @@ def test_draft_make_post_kit_and_results_log(server, tmp_path):
 
 def test_studio_refuses_what_it_should(server, tmp_path):
     gw = server.gw
-    _agent(Path(gw.project.home), "mind", MIND)
+    _agent(Path(gw.project.home), "hermit", SEALED)
     assert server.authed("POST", "/api/studio/make", {"lines": "hi"}).status == 400            # no photo
     assert server.authed("POST", "/api/studio/make", {"images": [_jpeg()]}).status == 400      # no lines
-    assert server.authed("POST", "/api/studio/make", {"images": [_jpeg()], "lines": "hi", "to": "mind"}).status == 403
+    assert server.authed("POST", "/api/studio/make", {"images": [_jpeg()], "lines": "hi", "to": "hermit"}).status == 403
     assert server.authed("POST", "/api/studio/make", {"images": ["not base64!"], "lines": "hi"}).status == 400
     assert server.req("GET", "/api/studio").status == 401
 

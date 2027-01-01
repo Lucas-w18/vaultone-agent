@@ -24,7 +24,7 @@ def project(tmp_path):
     (home / "agents").mkdir(parents=True)
     (home / "DELEGATION.md").write_text("## Do\n- board_*: *\n")
     (home / "schedule.yaml").write_text("learn: false\n")
-    for name, front in {"writer": TOOLS, "scout": TOOLS, "plain": "", "mind": "isolated: true\n"}.items():
+    for name, front in {"writer": TOOLS, "scout": TOOLS, "plain": "", "hermit": "isolated: true\n"}.items():
         (home / "agents" / f"{name}.md").write_text(f"---\n{front}every: 6h\ntask: work\n---\nYou are {name}.\n")
     return Project.at(str(home))
 
@@ -258,7 +258,7 @@ def test_who_gets_the_tools(project):
     board.add(project.home, "one")
     assert offered(project) == offered(project, "writer") == set(board.TOOLS)
     assert offered(project, "plain") == set(board.TOOLS) - {"board_post"}    # posting is for agents told to find work
-    assert offered(project, "mind") == offered(project, "writer", depth=1) == set()
+    assert offered(project, "hermit") == offered(project, "writer", depth=1) == set()
 
 
 def test_agents_cannot_write_the_file_and_rules_apply_to_the_tools(project):

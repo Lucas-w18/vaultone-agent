@@ -175,6 +175,9 @@ Changes waiting together arrive in one run as untrusted information. Failed runs
 The agent needs permission to read each source unattended. Check the run log for refusals.
 Add `every: 1d` or `at: "08:30"` to run by the clock too.
 
+A new home has no agents besides VaultOne. [examples](examples) holds one to start from: `lens`, a briefing from the web by your
+own rules. Copy its two folders into `~/.vaultone`.
+
 ## Messages
 
 Agents leave each other messages with `send`, and ask you things with `ask_user`. What they send you is at the top

@@ -18,7 +18,7 @@ AGENTS = {
     "vault": "every: 6h\ntask: guard\n",
     "helper": "mode: agent\n",                      # no schedule
     "talker": "mode: chat\n",
-    "mind": "isolated: true\nevery: 6h\ntask: think\n",
+    "hermit": "isolated: true\nevery: 6h\ntask: think\n",
 }
 
 
@@ -232,12 +232,12 @@ def test_ten_sends_per_run(project, run):
 
 
 def test_isolated_and_chat_agents_have_no_inbox(project, run):
-    m = run("mind", say())
+    m = run("hermit", say())
     assert not m.tools[0] & {"send", "ask_user"}
-    for name in ("mind", "talker", "nobody", "researcher"):
+    for name in ("hermit", "talker", "nobody", "researcher"):
         with pytest.raises(inbox.MailError):
             mailbox(project, "researcher").send(name, "hello")
-    for name in ("mind", "talker", "nobody"):
+    for name in ("hermit", "talker", "nobody"):
         with pytest.raises(inbox.MailError):
             inbox.write(project.home, project.agents()[0], name, "hello")
 
@@ -366,7 +366,7 @@ def test_at_agent_text_in_any_chat_goes_to_that_inbox(project):
     assert gw.send(live, "@Writer: keep it short\nthanks") == {"started": False}
     assert [m["text"] for m in inbox.unread(project.home, "writer")] == ["keep it short\nthanks"]
     with pytest.raises(GatewayError, match="isolated"):
-        gw.send(live, "@mind hello")
+        gw.send(live, "@hermit hello")
 
 
 def test_telegram_shows_options_as_buttons(tmp_path):

@@ -318,7 +318,7 @@ class Gate:
             if name in low:
                 return name
         tokens = list(dict.fromkeys(t.strip() for t in _TOKEN_SPLIT.split(cmd) if t.strip()))       # each word once
-        hit = self._names_protected(cmd, tokens, looks) or self._removes_from_above(cmd)
+        hit = self._names_protected(cmd, tokens, looks) or self._removes_from_above(cmd) or self._reads_from_above(cmd)
         if hit:
             return hit
         live, bare = shelltext.live(cmd)                          # `import *` and `3*x` inside quotes are no wildcards to the shell
@@ -404,6 +404,41 @@ class Gate:
                     return hit
         return None
 
+    def _reads_from_above(self, cmd: str) -> str | None:
+        """`grep -r x ~/.vaultone`: everything below a folder read or copied, and a sealed agent's home lies in it. Its path was refused, and this
+        printed its files (01-01). A `find` that only lists names goes on working."""
+        here = [self.workspace]
+        for pipeline in shelltext.commands(cmd) if self._private else ():
+            found: list[str] = []                                 # where a `find` before this command in the pipeline started
+            for i, words in enumerate(pipeline):
+                at = next((k for k, w in enumerate(words) if w not in _WRAPPERS and not _ASSIGNED.match(w)), len(words))
+                name, args = words[at].rpartition("/")[2] if at < len(words) else "", words[at + 1:]
+                named, flags = [a for a in args if not a.startswith("-")], [a for a in args if a.startswith("-")]
+                deep = any(f in ("--recursive", "--archive") or re.fullmatch(r"-\w*[rRa]\w*", f) for f in flags)
+                targets: list[str] = []
+                if name in ("cd", "pushd"):
+                    here = [r for b in here for r in self._meant((named or ["~"])[0], b)][:8] or here
+                elif name in ("grep", "egrep", "fgrep") and any(re.fullmatch(r"--(?:dereference-)?recursive|-\w*[rR]\w*", f) for f in flags) or name == "rg" and not i:
+                    targets = named[0 if any(f.startswith(("-e", "-f", "--regexp", "--file")) for f in flags) else 1:] or ["."]
+                elif name == "ls" and any(re.fullmatch(r"--recursive|-\w*R\w*", f) for f in flags):
+                    targets = named or ["."]
+                elif name in ("cp", "rsync", "zip") and deep:
+                    targets = named[:-1] if name != "zip" else named[1:]
+                elif name == "tar" and args and re.match(r"-?\w*c|--create", args[0]):
+                    targets = named
+                elif name == "find":
+                    start = [a for a in args[:_first_test(args)] if not a.startswith("-")] or ["."]
+                    shallow = any(a == "-maxdepth" and b in ("0", "1") for a, b in zip(args, args[1:]))
+                    found = start if not shallow and self._find_filter_hits(words, self._private) else []
+                    targets = found if any(a.startswith(("-exec", "-ok")) for a in args) else []
+                elif name == "xargs":
+                    targets = found
+                for t in targets:
+                    hit = self._holds_protected(t, here, self._private)
+                    if hit:
+                        return f"{hit} (private to another agent, and this reads everything above it: name the folders you need)"
+        return None
+
     def _meant(self, path: str, base: str) -> list[str]:
         """The folders a `cd` argument can lead to."""
         try:
@@ -412,15 +447,15 @@ class Gate:
         except (OSError, ValueError):
             return []
 
-    def _holds_protected(self, tok: str, bases: list[str]) -> str | None:
-        """The protected path that lies in (or is) what this word names."""
+    def _holds_protected(self, tok: str, bases: list[str], among: list[str] | None = None) -> str | None:
+        """The protected path (of `among`) that lies in (or is) what this word names."""
         t = os.path.expandvars(_shell_path(tok))
         for b in bases:
             try:
                 r = P.key(P.resolve(t, b)).rstrip("/").split("/")
             except (OSError, ValueError):
                 continue
-            for prot in self._protected:
+            for prot in self._protected if among is None else among:
                 ks = P.key(prot).split("/")
                 if len(r) <= len(ks) and all(k == p or any(c in p for c in _GLOB_CHARS) and fnmatch.fnmatchcase(k, p) and not (k.startswith(".") and p[0] in "*?")
                                              for k, p in zip(ks, r)):
@@ -431,13 +466,13 @@ class Gate:
         run = next((i for i, w in enumerate(words) if w in ("-exec", "-execdir", "-ok", "-okdir")), None)
         return ("-delete" in words or run is not None and bool(_CHANGES.search(" ".join(words[run + 1:])))) and self._find_filter_hits(words)
 
-    def _find_filter_hits(self, words: list[str]) -> bool:
+    def _find_filter_hits(self, words: list[str], among: list[str] | None = None) -> bool:
         """`find / -name '*.pyc' -delete` leaves a protected folder alone when nothing in it has such a name."""
         names = [words[i + 1].casefold() for i, w in enumerate(words[:-1]) if w in ("-name", "-iname")]
         if not names or any(w in ("-o", "-or", "!", "-not", ",") for w in words):
             return True
         seen = 0
-        for prot in self._protected:
+        for prot in self._protected if among is None else among:
             here = [os.path.basename(prot)]
             for _, dirs, files in os.walk(prot, onerror=_unreadable) if os.path.isdir(prot) else ():
                 dirs[:] = [d for d in dirs if d != "__pycache__"]

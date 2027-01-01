@@ -2,7 +2,8 @@
 
 Copies every file under templates/ into the home (VAULTONE_HOME, default
 ~/.vaultone), keeping the same relative paths. Existing files are never
-overwritten — init is safe to re-run.
+overwritten — init is safe to re-run. A new home has no agent besides VaultOne
+itself: templates/agents stays here until something asks for one (gateway/gesture.py).
 """
 from __future__ import annotations
 
@@ -24,7 +25,9 @@ def init_home(home: str | None = None, templates: str = TEMPLATES_DIR) -> list[t
     for d in HOME_DIRS:
         os.makedirs(os.path.join(home, d), exist_ok=True)
     out = []
-    for d, _, files in os.walk(templates):
+    for d, dirs, files in os.walk(templates):
+        if d == templates and "agents" in dirs:
+            dirs.remove("agents")                       # a stranger's first start also got one that ran every 12 hours (01-01)
         for f in sorted(files):
             src = os.path.join(d, f)
             rel = os.path.relpath(src, templates)

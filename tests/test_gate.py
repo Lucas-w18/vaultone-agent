@@ -452,11 +452,11 @@ def test_a_command_that_may_write_instructions_is_never(folders, cmd):
 
 
 def test_looking_opens_no_protected_folder_and_no_owner_rule(tmp_path):
-    rules, own, mind = tmp_path / "D.md", tmp_path / "home/posts", tmp_path / "home/minds"
-    for d in (own, mind, tmp_path / "ws"):
+    rules, own, sealed = tmp_path / "D.md", tmp_path / "home/posts", tmp_path / "home/minds"
+    for d in (own, sealed, tmp_path / "ws"):
         d.mkdir(parents=True)
     rules.write_text("## Do\n- bash: *\n## Never\n- bash: *secret*\n")
-    g = Gate(rules_path=str(rules), workspace=str(tmp_path / "ws"), everyday=(str(own),), private=(str(mind),))
+    g = Gate(rules_path=str(rules), workspace=str(tmp_path / "ws"), everyday=(str(own),), private=(str(sealed),))
     assert g.check("bash", {"command": "cat ~/.codex/AGENTS.md; ls docs/posts/"}) == "do"
     at = own.as_posix()
     for cmd in (f"cat {at}/log", f"cat /{at[0].lower()}{at[2:]}/log" if WIN else f"cat {at}/x", f"cd {tmp_path.as_posix()}; cat home/posts/log", "cd ../home && cat ~/x posts/log",
@@ -510,10 +510,28 @@ def test_an_agents_file_may_be_looked_at_and_never_changed(tmp_path):
     home, ws = tmp_path / "home", tmp_path / "home" / "workspace"
     ws.mkdir(parents=True)
     (home / "agents").mkdir()
-    (home / "agents" / "mind.md").write_text("You think.", encoding="utf-8")
+    (home / "agents" / "hermit.md").write_text("You think.", encoding="utf-8")
     gate, there = Project.at(str(home), str(ws), None).gate(), (home / "agents").as_posix()
-    for cmd in (f"ls {there}", f"cat {there}/mind.md", f"grep -n think {there}/mind.md | head", "cat ../agents/mind.md"):
+    for cmd in (f"ls {there}", f"cat {there}/hermit.md", f"grep -n think {there}/hermit.md | head", "cat ../agents/hermit.md"):
         assert gate.check("bash", {"command": cmd}) == "ask", cmd          # no rules file here: nothing forbids it
-    for cmd in (f"rm {there}/mind.md", f"echo x > {there}/mind.md", f"sed -i s/a/b/ {there}/mind.md", f"cat a | tee {there}/mind.md",
-                "cd ../agents; rm mind.md", f"cat {home.as_posix()}/minds/mind/files/a.md", f"cat {home.as_posix()}/gateway_token"):
+    for cmd in (f"rm {there}/hermit.md", f"echo x > {there}/hermit.md", f"sed -i s/a/b/ {there}/hermit.md", f"cat a | tee {there}/hermit.md",
+                "cd ../agents; rm hermit.md", f"cat {home.as_posix()}/minds/hermit/files/a.md", f"cat {home.as_posix()}/gateway_token"):
         assert gate.check("bash", {"command": cmd}) == "never", cmd
+
+
+def test_a_sealed_agent_is_not_read_by_a_search_from_above(tmp_path):
+    from harness.app import Project
+    home, ws = tmp_path / "home", tmp_path / "home" / "workspace"
+    (ws / "src").mkdir(parents=True)
+    (home / "agents").mkdir()
+    (home / "minds" / "hermit" / "files").mkdir(parents=True)
+    (home / "minds" / "hermit" / "files" / "journal.md").write_text("mine", encoding="utf-8")
+    gate, h = Project.at(str(home), str(ws), None).gate(), home.as_posix()
+    for cmd in (f"grep -r x {h}", f"grep -rn x {h}/ | head", f"rg x {h}", f"cd {h} && grep -r x .", f"cd {h} && rg x", "grep -rn x ..", "rg x ..", f"ls -R {h}",
+                f"find {h} -name '*.md' -exec cat {{}} +", f"find {h} -type f | xargs cat", f"find {h} -name '*.md' | head | xargs grep x", f"cp -r {h} copy",
+                f"cp -a {h} copy", f"tar czf a.tgz {h}", f"grep -r x {tmp_path.as_posix()}", f"sudo grep -r -e x {h}"):
+        assert gate.check("bash", {"command": cmd}) == "never", cmd
+    for cmd in ("grep -rn x .", "grep -rn x src", "grep -rn x", "rg x", "rg x src", "cat a.txt | rg x", "ls -R src", "cp -r src copy", "tar czf a.tgz src", "cd src && grep -rn x ..",
+                f"grep -rn x {h}/workspace", f"grep -rn x {h}/agents", f"ls -la {h}", f"ls -lart {h}", f"grep x {h}/other.yaml", f"find {h} -name '*.log'", f"find {h} -name '*.log' | xargs cat",
+                f"find {h} -maxdepth 1 -type f | xargs cat", "find . -name '*.py' | xargs grep x", "grep -rn .. src"):
+        assert gate.check("bash", {"command": cmd}) == "ask", cmd

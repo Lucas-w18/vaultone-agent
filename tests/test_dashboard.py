@@ -30,7 +30,7 @@ task: Work shift.
 You are the income agent.
 """
 
-MIND = """---
+SEALED = """---
 mode: agent
 permissions: auto
 isolated: true
@@ -38,7 +38,7 @@ memory: [self.md]
 every: 4h
 task: Free time.
 ---
-A sealed mind.
+A sealed agent.
 """
 
 
@@ -47,18 +47,18 @@ def test_editing_on_the_phone_keeps_what_the_form_does_not_show(project, tmp_pat
     model = next(iter(reg.models))
     _agent(Path(project.home), "income",
            INCOME.format(ws=str(tmp_path).replace("\\", "/")).replace("model: m", f"model: {model}"))
-    _agent(Path(project.home), "mind", MIND)
+    _agent(Path(project.home), "hermit", SEALED)
     agents, warn = project.agents()
     assert not warn
-    for name in ("income", "mind"):
+    for name in ("income", "hermit"):
         v = agent_editor.view(agents[name])
         form = {**v, "original": name, "every": v["every"]}          # the phone sends back what it was shown
         agent_editor.save(project, reg, form)
     agents, warn = project.agents()
     assert not warn
-    inc, mind = agents["income"], agents["mind"]
+    inc, hermit = agents["income"], agents["hermit"]
     assert inc.memory == ("income/STATE.md",) and inc.every == "6h" and "make_ad" in inc.tools
-    assert mind.isolated and mind.memory == ("self.md",) and mind.every == "4h"     # still sealed
+    assert hermit.isolated and hermit.memory == ("self.md",) and hermit.every == "4h"     # still sealed
 
 
 def test_media_items_read_sidecars_and_pair_posters(tmp_path):
@@ -221,9 +221,9 @@ def test_gallery_preserves_custom_tools(project):
 
 
 def test_isolated_edit_validates_before_replacing(project, monkeypatch):
-    _agent(Path(project.home), "mind", MIND)
+    _agent(Path(project.home), "hermit", SEALED)
     reg = project.registry()
-    form = dict(agent_editor.view(project.agents()[0]["mind"]), original="mind", web=False)
+    form = dict(agent_editor.view(project.agents()[0]["hermit"]), original="hermit", web=False)
     a = agent_editor.save(project, reg, form)
     assert a.isolated and "web_fetch" not in a.tools and "read_file" in a.tools
     before = Path(a.path).read_bytes()

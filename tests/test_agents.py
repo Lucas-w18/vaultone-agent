@@ -162,13 +162,13 @@ def test_switching_plain_models_refreshes_the_model_note(home):
 
 
 def test_agent_memory_files_load_into_every_session(home, tmp_path):
-    ws = tmp_path / "mind"
+    ws = tmp_path / "hermit"
     ws.mkdir()
     (ws / "self.md").write_text("My name is Wren. I like rivers.")
     (ws / "journal.md").write_text("old " * 3000 + "newest entry")
-    agent_file(home, "mind", f"---\nworkspace: {ws.as_posix()}\nmemory: [self.md, journal.md, missing.md]\n---\nYou persist.")
+    agent_file(home, "hermit", f"---\nworkspace: {ws.as_posix()}\nmemory: [self.md, journal.md, missing.md]\n---\nYou persist.")
     gw = Gateway(Project.at(str(home)), client_factory=lambda n: Fake([]))
-    sys = gw.create("@mind", "agent").session.messages[0]["content"]
+    sys = gw.create("@hermit", "agent").session.messages[0]["content"]
     assert "## Your memory: self.md" in sys and "Wren" in sys
     assert "newest entry" in sys and "chars not shown here" in sys and "missing.md" not in sys
 
@@ -189,13 +189,13 @@ def test_delete_a_conversation_and_its_search_entries(home):
 
 def test_wake_up_shows_conversations_since_last_wake(home, tmp_path):
     from harness.learn import recap_prompt
-    ws = tmp_path / "mind"
-    agent_file(home, "mind", f"---\nworkspace: {ws.as_posix()}\nmemory: [journal.md]\nevery: 4h\ntask: Free time.\n---\nYou persist.")
+    ws = tmp_path / "hermit"
+    agent_file(home, "hermit", f"---\nworkspace: {ws.as_posix()}\nmemory: [journal.md]\nevery: 4h\ntask: Free time.\n---\nYou persist.")
     proj = Project.at(str(home))
     gw = Gateway(proj, client_factory=lambda n: Fake([Response(text="noted, friend")]))
-    gw.send(gw.create("@mind", "agent"), "my favourite colour is teal", wait=True)
+    gw.send(gw.create("@hermit", "agent"), "my favourite colour is teal", wait=True)
     gw.send(gw.create("a", "chat"), "unrelated chat", wait=True)
-    build = recap_prompt(proj, proj.agents()[0]["mind"])
+    build = recap_prompt(proj, proj.agents()[0]["hermit"])
     first = build()
     assert first.startswith("Free time.") and "favourite colour is teal" in first and "unrelated" not in first
     assert build() == "Free time."                   # already shown: not repeated
@@ -269,7 +269,7 @@ def test_isolated_agent_is_sealed_both_ways(home, tmp_path):
     vp = proj.for_agent(v)
     assert vp.home == os.path.realpath(mind_home(str(home), "vale")) and vp.workspace.startswith(vp.home)
 
-    # the mind's own view: its folder and the web, no commands, no shared memory, no other agents
+    # the sealed agent's own view: its folder and the web, no commands, no shared memory, no other agents
     d = vp.dispatcher(vp.skills(), agent=v)
     names = {s["name"] for s in d.specs()}
     assert "bash" not in names and "delegate" not in names and "search_sessions" not in names
@@ -338,10 +338,11 @@ def test_relative_workspace_is_inside_the_home(tmp_path):
     assert parse(str(home / "agents" / "lens.md")).workspace == os.path.realpath(home / "lens")
 
 
-def test_lens_agent_ships_with_a_new_home(tmp_path):
-    from harness.init import init_home
+def test_the_example_agent_works_when_it_is_copied(tmp_path):
+    import shutil
+    from pathlib import Path
     home = tmp_path / "home"
-    init_home(str(home))
+    shutil.copytree(Path(__file__).resolve().parents[1] / "docs" / "examples", home)
     a = parse(str(home / "agents" / "lens.md"))
     assert a.workspace == os.path.realpath(home / "lens") and a.memory == ("lens.md",) and a.every
     assert set(a.tools) == {"read_file", "write_file", "edit_file", "list_dir", "web_search", "web_fetch"}
