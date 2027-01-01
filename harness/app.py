@@ -94,8 +94,9 @@ class Project:
         os.makedirs(home, exist_ok=True)
         from .setup import load_keys, workspace_for  # noqa: PLC0415
         load_keys(home)                                # <home>/.env from `harness setup`
-        ws = os.path.realpath(os.path.expanduser(workspace or workspace_for(home) or os.path.join(home, "workspace")))
+        ws = os.path.expanduser(workspace or workspace_for(home) or os.path.join(home, "workspace"))
         try:
+            ws = os.path.realpath(ws)
             os.makedirs(ws, exist_ok=True)
         except (OSError, ValueError):                  # ValueError: a name no folder can have
             raise ConfigError(f"The work folder {ws} can't be opened. Connect its drive, or name another folder: workspace.txt in {home}, or `workspace:` in the agent's file.") from None
