@@ -675,6 +675,8 @@ class Gateway:
             return self._client
 
     def _turn(self, live: Live, text: str, images: list | None = None) -> None:
+        with contextlib.suppress(OSError):           # a full disk is said by the turn itself
+            live.session.waits(text)
         # one model answers all chats: a message to another agent was refused while one was being answered, now it is next
         if not self._busy.acquire(blocking=False):
             live.emit("info", {"text": "Another chat is being answered. This one is next."})

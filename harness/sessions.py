@@ -173,6 +173,10 @@ class Session:
         with open(self.path, "x" if obj["type"] == "meta" else "a", encoding="utf-8") as f:
             f.write(json.dumps(obj, ensure_ascii=False) + "\n")
 
+    def waits(self, text: str) -> None:
+        """Written before the turn has the card and the model: a restart in those minutes lost what the person had sent."""
+        self._write({"type": "waiting", "text": text})
+
     @classmethod
     def create(cls, sessions_dir: str, model: str, system_prompt: str, mode: str = "agent",
                workspace: str = "", *, cloud: dict | None = None) -> Session:
@@ -198,7 +202,13 @@ class Session:
             raise FileNotFoundError(f"no session {sid!r} in {sessions_dir}")
         s = cls(sessions_dir, "", sid)
         msgs: list[dict] = []
-        line, files = b"\n", None
+        line, files, waiting = b"\n", None, None
+
+        def unanswered():
+            nonlocal waiting
+            for m in (msgs, history) if waiting and history is not None else (msgs,) if waiting else ():
+                m.append({"role": "user", "content": waiting})
+            waiting = None
         with open(path, "rb") as f:
             for line in f:
                 try:
@@ -219,8 +229,15 @@ class Session:
                     s.model = ev["model"]
                 elif ev.get("type") == "files":
                     files = ev.get("sha") or ""
+                elif ev.get("type") == "waiting":
+                    unanswered()
+                    waiting = str(ev.get("text") or "")
                 elif ev.get("type") == "message":
                     msg = ev["message"]
+                    if msg.get("role") == "user":
+                        if msg.get("content") == waiting:
+                            waiting = None                   # its turn came
+                        unanswered()
                     if "prompt" in ev:
                         msg = dict(msg, display=msg["content"], content=ev["prompt"])
                     msgs.append(msg)
@@ -233,11 +250,13 @@ class Session:
                 elif ev.get("type") == "snapshot":
                     msgs = list(ev["messages"])
                     if "points" in ev:
+                        waiting = None                       # taken back
                         if history is not None:
                             history[:] = msgs
                         s.points = [tuple(p) for p in ev["points"]]
                     else:
                         s.compactions += 1
+        unanswered()
         if not line.endswith(b"\n"):                # the next line written must not join the torn one
             with open(path, "a", encoding="utf-8") as f:
                 f.write("\n")

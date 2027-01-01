@@ -994,3 +994,20 @@ def test_half_an_emoji_neither_ends_the_stream_nor_locks_the_chat(server):
         seen += r.fp.readline()
     c.close()
     assert b"ud83d" in seen and server.authed("GET", f"/api/sessions/{sid}").status == 200
+
+
+def test_a_message_that_still_waited_when_the_app_was_stopped_is_in_the_chat(project):
+    from harness.sessions import Session
+    s = Session.create(project.sessions_dir, "m", "system")
+    for m in ({"role": "user", "content": "one"}, {"role": "assistant", "content": "1"}):
+        if m["role"] == "user":
+            s.waits("one")
+        s._write({"type": "message", "message": m})
+    s.waits("two")                                            # killed here
+
+    def said():
+        return [m["content"] for m in Session.resume(project.sessions_dir, s.id, "system").messages if m["role"] == "user"]
+    assert said() == ["one", "two"]
+    s.waits("three")
+    s._write({"type": "message", "message": {"role": "user", "content": "three"}})
+    assert said() == ["one", "two", "three"]
