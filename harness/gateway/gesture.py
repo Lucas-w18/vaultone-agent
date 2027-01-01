@@ -1,4 +1,4 @@
-"""Gesture controls: steer one agent with earbuds, no screen and no speaking.
+"""Quick brief: steer one agent with earbuds, no screen and no speaking.
 
 The phone plays one line at a time and sends back a yes (two pinches) or a no (three). Everything else lives here:
 what is waiting for the owner, the captain (an ordinary agent, <home>/agents/captain.md) that finds out and suggests,
@@ -71,7 +71,7 @@ def _end(text: str) -> str:
 
 
 class Voice:
-    """The local voice, kept loaded while gesture controls are awake: a line takes about a second."""
+    """The local voice, kept loaded while the quick brief is awake: a line takes about a second."""
     def __init__(self, home: str):
         self.dir, self.home = os.path.join(home, "gesture"), home
         self.lock, self.worker, self.tools = threading.Lock(), None, None

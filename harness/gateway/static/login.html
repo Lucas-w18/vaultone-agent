@@ -21,9 +21,9 @@
      and autofill the token. The server ignores the username. -->
 <form method="post" action="/login" class="login-card">
   <h1>VaultOne</h1>
-  <p class="muted">Run <code>vaultone pair</code> on the PC and scan the QR code, or enter the gateway token.
-     Find it in <code>gateway_token</code> in your VaultOne home,
-     or run <code>harness serve --show-token</code>. Save it when your phone offers to.</p>
+  <p class="muted">On the computer VaultOne runs on: type <code>vaultone app</code> in a terminal, and this opens by itself.
+     On a phone: type <code>vaultone pair</code> there and scan the code.
+     Or paste the token that <code>vaultone serve --show-token</code> shows.</p>
   <label class="sr-only" for="username">User name</label>
   <input id="username" name="username" type="text" value="vaultone" autocomplete="username"
          class="sr-only" tabindex="-1" readonly>

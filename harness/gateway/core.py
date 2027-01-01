@@ -39,6 +39,7 @@ from ..loop import MODES
 from ..models.types import ToolCall
 from ..scheduler import DAY
 from ..sessions import Session
+from ..setup import NO_MODEL
 from ..teach import Teacher
 from ..tools import Dispatcher, No, ToolResult
 from . import agent_editor, cloud_chat, dashboard, gesture, roster, rules, studio, terminal
@@ -152,6 +153,8 @@ class Gateway:
         self.scheduler = scheduler                      # the gateway's own scheduled-agent loop, if running
         self.project = project
         self.registry = project.registry()
+        own = self.registry.models.get(self.registry.default)
+        self.bare = own is not None and own.model == NO_MODEL      # only the coding apps can answer
         self.apps = cloud_chat.installed().copy()
         self.acp_warnings = acp_client.register(Path(project.home), self.apps, self.registry.models)
         self.skills = project.skills()
@@ -546,6 +549,9 @@ class Gateway:
             if voice:
                 raise GatewayError("Hands-free is for your own models.")
             return live.cloud.send(text, wait, images)
+        if self.bare:
+            raise GatewayError("VaultOne has no model of its own yet. Type `vaultone setup` in a terminal, then start it again."
+                               + (" The coding apps in your list work without one." if self.apps else ""))
         goal = live.session.goal
         command = not voice and text.partition(" ")[0] == "/goal"
         with goal.lock:
@@ -943,7 +949,7 @@ class Gateway:
         except board.BoardError as e:
             raise GatewayError(str(e)) from None
 
-    # ── gesture controls: earbud presses ─────────────────────────────────────
+    # ── quick brief: earbud presses ─────────────────────────────────────
     def gesture_call(self, form: dict) -> dict:
         try:
             return self.gesture.call(form)

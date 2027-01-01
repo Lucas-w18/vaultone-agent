@@ -28,6 +28,7 @@ PROTECTED = {"delegation.md", ".claude", ".codex", ".git", "hooks", ".githooks",
 SECRET = re.compile(r"TOKEN|SECRET|PASSW|CREDENTIAL|API_?KEY|ACCESS_KEY|PRIVATE_KEY|^CLAUDE_CODE_|^CLAUDECODE$", re.I)
 LOGIN = re.compile(r"not logged in|codex login|claude auth login|/login|authentication (failed|required)|"
                    r"invalid api key|unauthorized|401\b|sign in|missing bearer", re.I)
+SIGNED_OUT = re.compile(r"not logged in\W+please run /login\W*", re.I)
 
 
 def _command(folder, job, port):
@@ -112,7 +113,8 @@ def _steps(proc, app, observe=None):
             observe(raw)
         for event in app.steps(raw):
             item = event.get("item", event)
-            if item["type"] in ("stderr", "error", "turn.failed") and LOGIN.search(json.dumps(item)):
+            if (item["type"] in ("stderr", "error", "turn.failed") and LOGIN.search(json.dumps(item))
+                    or item["type"] == "agent_message" and SIGNED_OUT.fullmatch(item["text"])):      # Claude Code says it as an answer
                 raise ValueError(f"{app.name} is not logged in. {app.login}")
             if item["type"] == "stderr":
                 line = item["message"]

@@ -66,5 +66,10 @@ def contacts(gw) -> dict:
                       every="", next=None, isolated=False, mode="agent", auto=False, provider="cloud",
                       brains=brains(key) if key in cloud_chat.LABELS else app["brains"], limits=left.get(key, [])) for key, app in gw.apps.items())
     agents.sort(key=lambda r: ({"asks": 0, "works": 1}.get(r["state"], 2), -r["ts"], r["name"]))
-    return {"contacts": [row("", "VaultOne", "Does everything, and calls the others", every="", next=None, isolated=False, mode="agent", auto=gw.project.full_access()), *agents], "doing": live.PLAIN,
+    bare = gw.bare
+    main = row("", "VaultOne", "Needs a model first: type `vaultone setup` in a terminal" if bare else "Does everything, and calls the others",
+               every="", next=None, isolated=False, mode="agent", auto=gw.project.full_access())
+    # without a model of its own only the apps can answer: they come first, and nobody meets an agent that can't
+    contacts = [*(a for a in agents if a.get("provider") == "cloud"), main] if bare else [main, *agents]
+    return {"contacts": contacts, "doing": live.PLAIN,
             "warnings": [*gw.project.agents()[1], *gw.acp_warnings]}

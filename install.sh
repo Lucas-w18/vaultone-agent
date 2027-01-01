@@ -17,8 +17,10 @@ case "$0" in
         uv tool install --quiet --upgrade --python 3.12 "${VAULTONE_PACKAGE:-vaultone}" || { echo "Installing failed (the messages above say why)."; exit 1; }
         uv tool update-shell >/dev/null 2>&1 || true
         if [ -f "${VAULTONE_HOME:-$HOME/.vaultone}/models.yaml" ]; then echo "Your settings are kept."
-        elif (: </dev/tty) 2>/dev/null; then vaultone setup </dev/tty; else vaultone setup --yes </dev/null; fi
-        echo; echo "Open a new terminal and type: vaultone     (update later: uv tool upgrade vaultone)"
+        elif (: </dev/tty) 2>/dev/null; then START=1; else vaultone setup --yes </dev/null; fi
+        echo; echo "From now on, in a new terminal: vaultone     (update later: uv tool upgrade vaultone)"
+        # the same few questions as any first start, and then straight in
+        if [ -n "${START:-}" ]; then exec vaultone </dev/tty; fi
         exit 0
     fi
     echo "Getting VaultOne into $DEST"

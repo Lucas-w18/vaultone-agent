@@ -666,6 +666,56 @@ def test_truncated_memory_is_read_only():
     """) == ["pre"]
 
 
+def test_corrupt_saved_room_does_not_block_reopening_a_chat():
+    assert _phone("""
+      who="codex"; people=[{who, provider:"cloud"}]; load=()=>"{"; drawRoom=()=>{};
+      cloudRoom({cloud:{folder:"project",hide:[],see:["project"]}});
+      return room.folder;
+    """) == "project"
+
+
+def test_new_chat_ignores_invalid_saved_project():
+    assert _phone("""
+      who="codex"; people=[{who, provider:"cloud"}]; load=()=>'{"folder":"a"}'; drawRoom=()=>{};
+      cloudRoom(null); return [room.folder,room.hide,room.see];
+    """) == ["", [], []]
+
+
+def test_daily_save_answer_stays_in_its_chat():
+    assert _phone("""
+      who="codex"; people=[{who, provider:"cloud"}]; sid="a"; room={folder:"a", hide:[]};
+      $("model").closest=()=>({}); $("agent-page").replaceChildren=function(...xs){this.children=xs};
+      api=async()=>({repeat:{text:"first",at:"00:00"}}); toast=()=>{};
+      cloudProfile();
+      const daily=$("agent-page").children.find(x=>x.children[0]?.textContent==="Every day at");
+      daily.children[1].value="00:00"; daily.children[2].value="first";
+      daily.children[3].onclick({stopPropagation(){}});
+      let redrawn=false;
+      visit++; sid="b"; room={folder:"b", hide:[]}; cloudProfile=()=>{redrawn=true};
+      await Promise.resolve(); return redrawn;
+    """) is False
+
+
+def test_approval_still_shows_the_edit_with_a_non_text_patch():
+    assert _phone("""
+      drawHead=()=>{};
+      askCard({id:"1",tool:"edit_file",arguments:{path:"a",patch:{},new_string:"new"}});
+      const card=asks.get("1"); clearInterval(card.timer);
+      return card.el.children.find(e=>e.className==="diff").children.map(e=>e.textContent);
+    """) == ["+ new"]
+
+
+def test_failed_denial_does_not_enable_allow_over_a_correction():
+    assert _phone("""
+      drawHead=()=>{}; api=async()=>{throw Error("offline")};
+      askCard({id:"1",tool:"bash",arguments:{command:"build"}});
+      const card=asks.get("1"); clearInterval(card.timer);
+      const words=card.el.children.at(-2), [yes,no]=card.el.children.at(-1).children;
+      words.value="wait"; words.oninput(); await no.onclick();
+      return [yes.disabled,no.disabled];
+    """) == [True, False]
+
+
 def test_model_change_stays_in_original_chat():
     assert _phone("""
       initHome=refreshSessions=refreshHome=()=>{};

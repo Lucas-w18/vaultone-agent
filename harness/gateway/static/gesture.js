@@ -1,4 +1,4 @@
-// Gesture controls: earbud presses answer the captain, with the phone locked and no word spoken.
+// Quick brief: earbud presses answer the captain, with the phone locked and no word spoken.
 // The talk is on the PC (gateway/gesture.py). This plays its lines and sends back yes and no. One pinch turns it on, one turns it off.
 "use strict";
 
@@ -35,7 +35,7 @@ function gestureFace(note) {
   for (const id of ["g-yes", "g-no"]) $(id).disabled = !asks;
   $("gesture").classList.toggle("current", g.on);
   if (navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata(
-    { title: g.on ? g.say || "Gesture controls" : "Off. One pinch turns it on", artist: g.on && g.state === "ask" ? "2 yes · 3 no · 1 off" : "Gesture controls" });
+    { title: g.on ? g.say || "Quick brief" : "Off. One pinch turns it on", artist: g.on && g.state === "ask" ? "2 yes · 3 no · 1 off" : "Quick brief" });
 }
 
 async function gestureCall(what) {

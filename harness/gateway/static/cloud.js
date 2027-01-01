@@ -10,7 +10,11 @@ const sees = (path) => room.see.some((r) => under(path, r)) && !room.hide.some((
 
 function cloudRoom(s) {                         // s: the chat as the server tells it, or null for a new one
   both = "";
-  const last = JSON.parse(load("vo-room-" + who) || "null");
+  let last = null;
+  if (!s && isCloud(who)) {
+    try { last = JSON.parse(load("vo-room-" + who) || "null"); } catch { /* start with no project */ }
+    if (typeof last?.folder !== "string" || !Array.isArray(last.see) || !Array.isArray(last.hide)) last = null;
+  }
   room = !isCloud(who) ? null : s ? { ...s.cloud, repeat: s.repeat, fixed: true } : last ? { ...last, kept: false, fixed: false } : { folder: "", copy: false, see: [], hide: [], brain: "" };
   drawRoom();
 }
@@ -287,7 +291,12 @@ function cloudProfile() {
   const left = limitsLine(p);
   const daily = el("div", "field");
   if (sid) {
-    const at = el("input"), words = el("textarea"), now = room.repeat || {}, save = (body, said) => async () => { room.repeat = (await api("POST", `/api/sessions/${sid}/repeat`, body())).repeat; toast(said); cloudProfile(); };
+    const at = el("input"), words = el("textarea"), now = room.repeat || {}, here = visit;
+    const save = (body, said) => async () => {
+      const result = await api("POST", `/api/sessions/${sid}/repeat`, body());
+      if (visit !== here) return;
+      room.repeat = result.repeat; toast(said); cloudProfile();
+    };
     at.type = "time"; at.value = (now.at || "").padStart(5, now.at ? "0" : ""); at.setAttribute("aria-label", "Time");
     words.rows = 2; words.value = now.text || ""; words.placeholder = "What it should do then, for example: update the dependencies and run the tests";
     daily.append(el("span", null, "Every day at"), at, words, btn(now.at ? "Save" : "Start", "wide", save(() => ({ at: at.value, text: words.value }), "It will do that every day.")),

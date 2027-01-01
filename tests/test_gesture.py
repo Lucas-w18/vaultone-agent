@@ -1,4 +1,4 @@
-"""Gesture controls: the talk a pair of earbuds can hold, and what a pinch can never do."""
+"""Quick brief: the talk a pair of earbuds can hold, and what a pinch can never do."""
 import json
 import threading
 import time

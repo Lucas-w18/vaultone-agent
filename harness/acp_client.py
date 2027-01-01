@@ -362,5 +362,7 @@ def change(home, apps, models, key, remove=False):
     entries = json.loads(path.read_bytes()) if path.exists() else {}         # a broken file is the owner's to mend, not to overwrite
     if not isinstance(entries, dict):
         raise ValueError("agents.json: expected an object keyed by agent ID")
+    if not remove and key in entries:
+        raise ValueError(f"agents.json already contains {key}. Check its settings before adding it.")
     entries.pop(key, None)
     _atomic_write(str(path), json.dumps({**entries, **({key: entry} if entry else {})}, indent=2, ensure_ascii=False))

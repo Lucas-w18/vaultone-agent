@@ -52,8 +52,18 @@ def next_at(hhmm: str, after: float) -> float:
     """The first time the local clock shows hhmm after `after`."""
     day = time.localtime(after)
     hour, minute = map(int, hhmm.split(":"))
-    today, tomorrow = (time.mktime((day.tm_year, day.tm_mon, day.tm_mday + d, hour, minute, 0, 0, 0, -1)) for d in (0, 1))
-    return today if today > after else tomorrow
+
+    def slot(offset):
+        # Libc can pick either occurrence in autumn and can move a missing spring time backwards. A Mac in a zone
+        # that never had summer time refuses dst=1 altogether.
+        times = []
+        for dst in (-1, 0, 1):
+            with contextlib.suppress(OverflowError):
+                times.append(time.mktime((day.tm_year, day.tm_mon, day.tm_mday + offset, hour, minute, 0, 0, 0, dst)))
+        times.sort()
+        return next((t for t in times if time.localtime(t)[3:5] == (hour, minute)), times[-1])
+    today = slot(0)
+    return today if today > after else slot(1)
 
 
 @dataclass
@@ -150,7 +160,9 @@ class Scheduler:
         try:
             with open(self.state_path, encoding="utf-8-sig") as f:
                 data = json.load(f)
-            return data if isinstance(data, dict) else {}
+            if not isinstance(data, dict):
+                return {}
+            return {name: s for name, s in data.items() if isinstance(s, dict) and isinstance(s.get("last", 0), (int, float))}
         except (OSError, ValueError):
             return {}
 
@@ -257,8 +269,12 @@ class Scheduler:
         return out
 
     def run_forever(self, *, stop: Callable[[], bool] = lambda: False, max_sleep: float = 60.0,
-                    on_run: Callable[[dict], None] | None = None) -> None:
+                    on_run: Callable[[dict], None] | None = None, once: bool = False, ready=None) -> None:
         with _Lock(self.state_path + ".lock"):
+            with self._state_lock:
+                self.state = self._load()
+            if ready:
+                ready()
             while not stop():
                 if self.reload:                           # pick up new/changed schedules without a restart
                     with contextlib.suppress(Exception):  # a bad edit keeps the last good job list
@@ -267,6 +283,8 @@ class Scheduler:
                     if on_run:
                         with contextlib.suppress(Exception):  # showing a result must never stop the schedule
                             on_run(rec)
+                if once:
+                    return
                 wait = min((t for j in self.jobs if (t := self.next_run(j)) is not None), default=self.clock() + max_sleep)
                 self._nap(max(1.0, min(max_sleep, wait - self.clock())))
 
@@ -416,7 +434,12 @@ def load_prompt_jobs(project, path: str | None = None) -> list[Job]:
     data = {}
     if os.path.isfile(path):
         with open(path, encoding="utf-8") as f:
-            data = yaml.safe_load(f) or {}
+            try:
+                data = yaml.safe_load(f) or {}
+            except yaml.YAMLError as e:
+                raise ValueError(f"{path}: invalid YAML at {getattr(e, 'problem_mark', 'unknown location')}") from e
+        if not isinstance(data, dict) or not isinstance(data.get("jobs") or [], list):
+            raise ValueError(f"{path}: expected a mapping with a list of jobs")
     agents, _ = project.agents()
     from .learn import recap_prompt
     jobs = [prompt_job(project, "@" + a.name, a.every, recap_prompt(project.for_agent(a) if a.isolated else project, a, defer=True) if a.memory else a.task,
@@ -445,7 +468,15 @@ def load_prompt_jobs(project, path: str | None = None) -> list[Job]:
     if at := notify.digest_at(project.home):
         from . import digest
         jobs.insert(0, digest.job(project, at))          # first, so it waits for one running job at most
-    return jobs + ([hb] if hb else [])
+    if hb:
+        jobs.append(hb)
+    names = set()
+    for job in jobs:                                     # two of one name shared one clock, and the second hardly ever ran
+        first, n = job.name, 2
+        while job.name in names:
+            job.name, n = f"{first} ({n})", n + 1
+        names.add(job.name)
+    return jobs
 
 
 HEARTBEAT_EVERY = "1h"

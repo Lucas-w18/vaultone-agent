@@ -556,10 +556,10 @@ def load_everything() -> None:
                 importlib.import_module(m.name)
 
 
-def serve(project, port: int, binds: list[str], host_names: list[str], *, out=print, scheduler=None) -> int:
+def serve(project, port: int, binds: list[str], host_names: list[str], *, out=print, scheduler=None, ready=None) -> int:
     from .security import allowed_hosts, load_or_create_token
     load_everything()
-    token, created = load_or_create_token(project.gateway_token_path)
+    token, _ = load_or_create_token(project.gateway_token_path)
     auth = Auth(token, allowed_hosts(binds, port, host_names))
     gw = Gateway(project, scheduler=scheduler)
     stopping = threading.Event()
@@ -575,10 +575,9 @@ def serve(project, port: int, binds: list[str], host_names: list[str], *, out=pr
             for h in sorted(auth.hosts):
                 out(f"  open  http://{h}/")
             out("Run vaultone pair in another window to connect a phone." if gw.pair_url else pair.LOCAL_ONLY)
-            if created:
-                out(f"\nNEW gateway token (stored in {project.gateway_token_path}):\n  {token}\n")
-            else:
-                out(f"token: {project.gateway_token_path}  (harness serve --show-token to print it)")
+            out(f"token: {project.gateway_token_path}  (vaultone serve --show-token to print it)")
+            if ready:
+                ready()
             threading.Event().wait()
     except KeyboardInterrupt:
         pass

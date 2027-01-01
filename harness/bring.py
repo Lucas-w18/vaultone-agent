@@ -85,6 +85,8 @@ def look(home: str, user: str | None = None) -> Found:
     out.skills = sum(len(glob.glob(os.path.join(user, d, "skills", "*", "SKILL.md"))) for d in (".claude", ".agents"))
     have = _load(os.path.join(home, "mcp.json")).get("mcpServers") or {}
     for where, servers in _servers(user):
+        if not isinstance(servers, dict):
+            continue
         for name, s in servers.items():
             if isinstance(s, dict) and (s.get("command") or s.get("url") or s.get("httpUrl")) and name not in have and s.get("enabled", True) and not s.get("disabled"):
                 out.connectors.setdefault(name, (where, s))
@@ -124,7 +126,7 @@ def take(home: str, f: Found, say=print) -> None:
     if f.connectors:
         path = os.path.join(home, "mcp.json")
         conf = _load(path)
-        if not conf and os.path.isfile(path) and os.path.getsize(path) > 2:      # one comma too many, and every connector in it was written over (12-31)
+        if not isinstance(conf.get("mcpServers", {}), dict) or (not conf and os.path.isfile(path) and os.path.getsize(path) > 2):
             say(f"{path} can't be read, so it stays as it is and no connectors were added. Mend it and try again.")
             f.connectors = {}
         mine = conf.setdefault("mcpServers", {})

@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from harness.gateway import GatewayError
 from tests.test_cloud import apps, repo  # noqa: F401
 from tests.test_gateway import project  # noqa: F401
 from tests.test_gateway import server as _server  # noqa: F401
@@ -382,3 +383,15 @@ def test_add_an_agent_that_is_installed(phone, crew, monkeypatch):  # noqa: F811
     phone.locator("#agent-page button", has_text="Take out of my chats").click()
     phone.locator("#home-list .person", has_text="Gemini").wait_for(state="detached")
     assert "gemini" not in crew.gw.apps
+
+
+def test_without_a_model_the_apps_come_first(phone, crew):  # noqa: F811
+    crew.gw.bare = True
+    phone.set_viewport_size(dict(width=1280, height=800))
+    phone.goto(crew.origin)
+    phone.locator("#home-list .person").first.wait_for()
+    names = [x.split("\n")[1] for x in phone.locator("#home-list .person").all_inner_texts()]
+    assert set(names[:-1]) == {"Claude", "Codex"} and names[-1] == "VaultOne"
+    phone.locator(".hello h2", has_text=names[0]).wait_for()
+    with pytest.raises(GatewayError, match="vaultone setup"):
+        crew.gw.send(crew.gw.create(None, "agent"), "hello")

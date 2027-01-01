@@ -86,3 +86,36 @@ def test_a_newcomer_needs_no_git_and_no_python_and_keeps_settings_later(newcomer
     (home / "vo" / "models.yaml").write_text("mine")
     calls.unlink()
     assert b"settings are kept" in run().stdout and "vaultone setup" not in calls.read_text()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows installer")
+def test_ps1_failed_setup_does_not_announce_success(newcomer):
+    env, home, calls = newcomer
+    (home.parent / "bin" / "vaultone.cmd").write_text("@exit /b 1\n")
+    p = subprocess.run(["powershell", "-NoProfile", "-Command",
+                        f"Set-Variable HOME '{home}' -Force; Get-Content '{ROOT / 'install.ps1'}' -Raw | Invoke-Expression"],
+                       env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+    assert calls.exists() and b"Setup failed" in p.stdout and b"From now on" not in p.stdout
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows installer")
+def test_ps1_stops_at_failed_venv_in_literal_folder(tmp_path):
+    project = tmp_path / "Müller's [copy]"
+    project.mkdir()
+    shutil.copy(ROOT / "install.ps1", project)
+    (tmp_path / "py.cmd").write_text('@if "%2"=="-c" (echo True) else (echo %cd% & exit /b 1)\n')
+    p = subprocess.run(["powershell", "-NoProfile", "-File", str(project / "install.ps1")], cwd=tmp_path,
+                       env={**os.environ, "PATH": str(tmp_path), "PIP_NO_INDEX": "1"},
+                       capture_output=True, stdin=subprocess.DEVNULL, timeout=30)
+    assert p.returncode and b"[copy]" in p.stdout and b"Could not make .venv" in p.stdout
+    assert b"Installing VaultOne" not in p.stdout
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows installer")
+def test_windows_next_steps_resolve_in_powershell(tmp_path):
+    (tmp_path / "run.cmd").touch()
+    lines = (ROOT / "install.ps1").read_text().split('Say "Done"')[-1].splitlines()
+    command = next(line.split()[0] for line in lines if "run.cmd" in line)
+    p = subprocess.run(["powershell", "-NoProfile", "-Command", f"Get-Command '{command}' -ErrorAction Stop"],
+                       env={**os.environ, "PATH": ""}, cwd=tmp_path, capture_output=True)
+    assert p.returncode == 0

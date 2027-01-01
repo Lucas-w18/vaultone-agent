@@ -262,7 +262,12 @@ def main(args) -> int:
     registry = Registry.load(project.models_path)
     model = args.model or registry.default
     skills, screen = project.skills(), TerminalScreen(con)
-    st = State(project, registry, model, registry.client(model), skills, None, args.step_cap,
+    try:
+        client = registry.client(model)
+    except (KeyError, ModelError) as e:
+        con.print(e.args[0], markup=False)
+        return 1
+    st = State(project, registry, model, client, skills, None, args.step_cap,
                project.dispatcher(skills, approve=screen.approve, as_owner=True), screen)
     resume = args.resume or (Session.latest(project.sessions_dir, project.workspace) if args.last else None)
     st.session = None if resume else _new_session(st, args.mode)

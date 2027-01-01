@@ -147,3 +147,62 @@ def test_fetch_rechecks_cached_checksum(tmp_path):
     for _ in range(2):
         engine.fetch("https://x/artifact", str(dest), 5, hashlib.sha256(b"right").hexdigest(), http=web)
     assert dest.read_bytes() == b"right" and seen == [0]
+
+
+def test_short_download_without_checksum_stays_resumable(tmp_path):
+    dest = tmp_path / "artifact"
+    with pytest.raises(OSError):
+        engine.fetch("https://x/artifact", str(dest), 5, http=_web(b"ri")[0])
+    assert not dest.exists()
+    web, seen = _web(b"right")
+    engine.fetch("https://x/artifact", str(dest), 5, http=web)
+    assert seen == [2] and dest.read_bytes() == b"right"
+
+
+def test_engine_recovers_from_non_object_settings(tmp_path, monkeypatch):
+    (tmp_path / "engine").mkdir()
+    (tmp_path / "engine" / "engine.json").write_text("null")
+    monkeypatch.setattr(engine, "_free", lambda p: True)
+    assert engine.address(str(tmp_path)) == "http://127.0.0.1:8090/v1"
+
+
+def test_bring_skips_malformed_connector_lists(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    (tmp_path / ".claude.json").write_text('{"mcpServers": ["broken"]}')
+    assert not bring.look(str(home), str(tmp_path)).connectors
+
+
+def test_bring_keeps_unusable_connector_settings(tmp_path):
+    home = tmp_path
+    path = home / "mcp.json"
+    path.write_text('{"mcpServers": ["mine"]}')
+    bring.take(str(home), bring.Found(connectors={"a": ("test", {"command": "stub"})}))
+    assert json.loads(path.read_text()) == {"mcpServers": ["mine"]}
+
+
+def test_missing_model_shard_is_not_offered():
+    assert not pick.quants([{"name": "a-Q4_K_M-00001-of-00002.gguf", "size": 500}])
+
+
+def test_full_drive_cannot_fit_a_model():
+    assert not pick.fits(pick.PC(vram=32, disk=0), 6)
+
+
+def test_disk_check_uses_the_model_destination(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    home = tmp_path / "Müller's home"
+    home.mkdir()
+    monkeypatch.setenv("VAULTONE_HOME", str(home))
+    monkeypatch.setenv("OLLAMA_MODELS", str(tmp_path))
+    monkeypatch.setattr(engine, "HOME", "")
+    monkeypatch.setattr(pick, "_card", lambda: ("", 0))
+    monkeypatch.setattr(pick, "_run", lambda *_: "")
+    monkeypatch.setattr(pick.shutil, "disk_usage", lambda path: SimpleNamespace(free=0 if Path(path) == home else 1e12))
+    assert pick.look().disk == 0
+
+
+def test_engine_does_not_use_an_invalid_port(tmp_path, monkeypatch):
+    engine._save(str(tmp_path), port="bad")
+    monkeypatch.setattr(engine, "_free", lambda _: True)
+    assert engine.address(str(tmp_path)) == "http://127.0.0.1:8090/v1"

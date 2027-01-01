@@ -331,3 +331,16 @@ def test_an_installed_agent_joins_and_leaves_the_chats(monkeypatch, tmp_path, pr
     with pytest.raises(GatewayError):
         cloud_chat.apps(gw, {"id": "goose"})
     assert path.read_text() == "{broken"
+
+
+def test_discovery_does_not_overwrite_an_unloaded_agent(tmp_path, monkeypatch):
+    from harness import acp_client
+    path = tmp_path / "agents.json"
+    custom = {"gemini": {"name": "Mine", "command": ["custom"], "needs": ["missing"]}}
+    path.write_text(json.dumps(custom))
+    monkeypatch.setattr(acp_client.shutil, "which", lambda name: name if name == "gemini" else None)
+    apps = {}
+    assert acp_client.register(tmp_path, apps, {}) and not apps
+    with pytest.raises(ValueError):
+        acp_client.change(tmp_path, apps, {}, "gemini")
+    assert json.loads(path.read_text()) == custom

@@ -1,4 +1,7 @@
-"""File boundaries for cloud chats and the command launcher used by Claude's hook."""
+"""File boundaries for cloud chats and the command launcher used by Claude's hook.
+
+Claude's commands start this file by its path, where nothing of the package can be imported: such an import at the top
+made every one of them fail (12-31)."""
 import base64
 import json
 import os
@@ -7,8 +10,6 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-
-from .instructions import FALLBACKS, MAX_FILE_CHARS, Loaded, expand_imports, instruction_file_for, read_text
 
 
 def _env(path):
@@ -130,6 +131,7 @@ def check(policy, name, args):
 
 def instructions(policy):
     """What the folder says about itself (AGENTS.md, CLAUDE.md ...), from files this chat may see and nothing above the folder."""
+    from .instructions import MAX_FILE_CHARS, Loaded, expand_imports, instruction_file_for, read_text
     path, loaded = instruction_file_for(policy["cwd"]), Loaded()
     try:
         if not path:
@@ -144,6 +146,7 @@ def instructions(policy):
 
 
 def codex_docs(policy):
+    from .instructions import FALLBACKS, instruction_file_for
     # Codex reads these files itself, outside the wall: one folder only, and none when the chat may not see its file.
     found = instruction_file_for(policy["cwd"])
     line = ["-c", "project_root_markers=[]", "-c", "project_doc_fallback_filenames=" + json.dumps(FALLBACKS)]

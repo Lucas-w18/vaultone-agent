@@ -28,8 +28,13 @@ if (-not $PSScriptRoot) {      # piped into iex: `return`, because `exit` would 
         uv tool update-shell 2>$null | Out-Null
         $mine = if ($env:VAULTONE_HOME) { $env:VAULTONE_HOME } else { Join-Path $HOME ".vaultone" }
         if (Test-Path (Join-Path $mine "models.yaml")) { Write-Host "Your settings are kept." }
-        elseif ([Console]::IsInputRedirected) { vaultone setup --yes } else { vaultone setup }
-        Write-Host "`nOpen a new terminal and type: vaultone     (update later: uv tool upgrade vaultone)" -ForegroundColor Cyan
+        elseif ([Console]::IsInputRedirected) {
+            vaultone setup --yes
+            if (-not $?) { Write-Host "Setup failed. Run vaultone setup to try again." -ForegroundColor Yellow; return }
+        }
+        else { $start = $true }
+        Write-Host "`nFrom now on, in a new terminal: vaultone     (update later: uv tool upgrade vaultone)" -ForegroundColor Cyan
+        if ($start) { vaultone }      # the same few questions as any first start, and then straight in
         return
     }
     Say "Getting VaultOne into $dest"
@@ -45,7 +50,7 @@ if (-not $PSScriptRoot) {      # piped into iex: `return`, because `exit` would 
     powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dest "install.ps1")
     return
 }
-Set-Location $PSScriptRoot
+Set-Location -LiteralPath $PSScriptRoot -ErrorAction Stop
 
 Say "Checking Python (3.12 or newer)"
 $py = $null
@@ -66,6 +71,7 @@ if (-not (Test-Path ".venv\Scripts\python.exe")) {
     Say "Making a private Python environment (.venv)"
     $exe, $arg = $py.Split(" ")
     & $exe @($arg | Where-Object { $_ }) -m venv .venv
+    if ($LASTEXITCODE -or -not (Test-Path ".venv\Scripts\python.exe")) { Stop-Setup "Could not make .venv. Check free space and write access." }
 }
 $vpy = ".venv\Scripts\python.exe"
 
@@ -77,14 +83,14 @@ if ($LASTEXITCODE) { Get-Content $log; Stop-Setup "Installing failed (the messag
 
 Say "Setting up: your model, what the agent may do, and your own context"
 & $vpy -m harness setup
-if ($LASTEXITCODE) { Stop-Setup "Setup failed (see the error above). Run it again with: run.cmd setup" }
+if ($LASTEXITCODE) { Stop-Setup "Setup failed (see the error above). Run it again with: .\run.cmd setup" }
 
 Say "Done"
 Write-Host @"
-  run.cmd                chat in this window
-  run.cmd setup          change the model or your context again
-  run.cmd permissions    see or change what the agent may do without asking
-  run.cmd serve          the phone app (needs Tailscale; see docs\GATEWAY.md)
-  run.cmd serve --show-token   the login code for your phone
-  run.cmd media          what the video studio still needs (docs\SETUP-MEDIA.md)
+  .\run.cmd                chat in this window
+  .\run.cmd setup          change the model or your context again
+  .\run.cmd permissions    see or change what the agent may do without asking
+  .\run.cmd serve          the phone app (needs Tailscale; see docs\GATEWAY.md)
+  .\run.cmd serve --show-token   the login code for your phone
+  .\run.cmd media          what the video studio still needs (docs\SETUP-MEDIA.md)
 "@

@@ -17,13 +17,16 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import time
+import zipfile
 from pathlib import Path
 
 import httpx
 import yaml
 
 from . import bring, engine, pick
+from .doctor import _is_local
 from .init import init_home
 from .instructions import read_text
 
@@ -118,10 +121,10 @@ def preset(text: str, name: str) -> str:
 
 
 def _write(path: str, text: str) -> None:
+    from .state import _atomic_write
     if os.path.exists(path):
         shutil.copyfile(path, path + ".bak")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text)
+    _atomic_write(path, text)
 
 
 def permissions(home: str, argv: list[str], say=print) -> int:
@@ -176,18 +179,35 @@ def model_entry(provider: str, model: str, base_url: str | None = None, key_env:
 def write_models(home: str, entry: dict) -> str:
     """The home's models.yaml: the chosen model as default. An existing file is kept as models.yaml.bak."""
     path = os.path.join(home, "models.yaml")
-    doc = {"default": "main", "models": {"main": entry}}
+    try:
+        doc = yaml.safe_load(read_text(path))
+    except (FileNotFoundError, yaml.YAMLError):
+        doc = {}
+    if not isinstance(doc, dict) or not isinstance(doc.get("models"), dict):
+        doc = {"models": {}}
+    doc["default"] = "main"
+    doc["models"]["main"] = entry
     _write(path, "# Written by `harness setup`. Add more models under models: (see the engine's models.yaml).\n"
            + yaml.safe_dump(doc, sort_keys=False))
     return path
+
+
+def _private_write(path: str, text: str) -> None:
+    import tempfile
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
 
 
 def save_key(home: str, name: str, value: str) -> None:
     path = os.path.join(home, ".env")
     lines = [ln for ln in (read_text(path).splitlines() if os.path.exists(path) else [])
              if not ln.startswith(name + "=")]
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join([*lines, f"{name}={value}"]) + "\n")
+    _private_write(path, "\n".join([*lines, f"{name}={value}"]) + "\n")
 
 
 def load_keys(home: str) -> None:
@@ -236,6 +256,29 @@ PLACES = (                                       # what the first question offer
 )
 
 
+NO_MODEL = "none-yet"                            # a home without a model of its own
+
+
+def _apps() -> list[str]:
+    """Claude Code and Codex on this computer, by name: with one of them there is nothing to download and no key to fetch."""
+    from .helper_apps import program
+    return [name for app, name in (("claude", "Claude Code"), ("codex", "Codex")) if program(app)]
+
+
+def no_model(home: str) -> bool:
+    """Whether this home has no model of its own (yet)."""
+    try:
+        doc = yaml.safe_load(read_text(os.path.join(home, "models.yaml")))
+        return doc["models"][doc["default"]]["model"] == NO_MODEL
+    except (OSError, LookupError, TypeError, yaml.YAMLError):
+        return False
+
+
+def only_apps(home: str) -> bool:
+    """Whether the apps are all there is to talk to."""
+    return no_model(home) and bool(_apps())
+
+
 def _ollama() -> str | None:
     """The program, also right after its installer ran, when this window's PATH doesn't have it yet."""
     new = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama.exe")
@@ -264,34 +307,40 @@ def _local_model(home: str, q, yes, say) -> tuple[str, str, str, object]:
     old = [("ollama", m, PROVIDERS["ollama"]["base_url"]) for m in (ollama_models() if yes or not _ollama() or _up() else [])]
     here = [("llamacpp", n, engine.address(home)) for n in engine.names(home)] + old
     if yes:
-        return *(here[0] if here else ("llamacpp", "none-yet", engine.address(home))), None
+        return *(here[0] if here else ("llamacpp", NO_MODEL, engine.address(home))), None
     pc = pick.look()
     say(f"\nThis PC: {pc.words()}\nLooking up the best models for it ... (public lists; nothing about your PC is sent)")
     fit = [p for p in pick.Live().best(pc) if p.name not in engine.names(home)]
     if not here and not fit:
         say("No model could be found for this PC (or there is no network). A service with a key works everywhere: `vaultone setup`, then 2.")
-        return "llamacpp", "none-yet", engine.address(home), None
+        return "llamacpp", NO_MODEL, engine.address(home), None
     n = _choose(q, say, "Which model?", [f"{p.label}: {p.words()}" for p in fit] + [f"{m}: already here" for _, m, _ in here])
     model = here[n - len(fit)][1] if n >= len(fit) else fit[n].name
     if n >= len(fit) and here[n - len(fit)][0] == "ollama":
         return *here[n - len(fit)], None
 
-    def get() -> None:
+    def get() -> bool:
         try:
             engine.install(home, "nvidia" if "nvidia" in pc.gpu.lower() else "other" if pc.vram else "", say)
             if n < len(fit):
                 engine.add(home, fit[n], say)
-        except (OSError, httpx.HTTPError) as e:
+            return True
+        except (OSError, httpx.HTTPError, zipfile.BadZipFile, tarfile.TarError) as e:
             say(f"The download stopped ({str(e)[:160]}). Run `vaultone setup` again: it goes on where it was.")
+            return False
     return "llamacpp", model, engine.address(home), get
 
 
 def _ask_key(home: str, provider: str, base_url: str, opts: dict, yes, ask) -> str | None:
     """The environment variable holding the API key, saving a key typed in now; None for a local server."""
     key_env = opts.get("key_env") or PROVIDERS[provider]["key"]
-    if provider == "openai" and base_url.startswith(("http://localhost", "http://127.")):
-        key_env = opts.get("key_env")                    # a local OpenAI-compatible server needs no key
-    if key_env and not os.environ.get(key_env):
+    if key_env and not opts.get("key_env"):
+        server = httpx.URL(base_url)
+        if server.netloc != httpx.URL(PROVIDERS[provider]["base_url"]).netloc or server.scheme != "https":
+            if not opts.get("api_key") and (yes or _is_local(base_url)):
+                return None
+            key_env = "API_KEY_" + re.sub(r"[^A-Z0-9]", "_", server.host.upper())
+    if key_env and (opts.get("api_key") or not os.environ.get(key_env)):
         key = opts.get("api_key") or ("" if yes else (getpass.getpass if ask is input else ask)(f"Paste your API key (hidden; only saved on this PC, in {home}/.env): ").strip())
         os.environ.update({key_env: key} if key else {})
         if key:
@@ -371,8 +420,9 @@ def telegram(home: str, q, say, ask=input, http: httpx.Client | None = None) -> 
                     call("getUpdates", timeout=0, offset=offset)           # that message is done: the agent must not answer it later
                     path = os.path.join(home, "notify.json")
                     cfg = json.loads(read_text(path)) if os.path.isfile(path) else {}
-                    with open(path, "w", encoding="utf-8") as f:           # no .bak beside it: only this name is shut to agents
-                        json.dump({**cfg, "telegram": {"bot_token": token, "chat_id": str(chat["id"])}}, f, indent=1)
+                    if not isinstance(cfg, dict):
+                        raise ValueError("notify.json must contain an object")
+                    _private_write(path, json.dumps({**cfg, "telegram": {"bot_token": token, "chat_id": str(chat["id"])}}, indent=1))
                     say(f"Connected. While `vaultone serve` runs, write to @{bot}. It answers nobody but you.")
                     return bot
             if q("Nothing from you yet. Enter to look again, or s to skip").lower().startswith("s"):
@@ -417,9 +467,16 @@ def first_job(q, say, cloud: str = "") -> tuple[str, str] | None:
         say(f"The names of your files and some of their text go to {cloud} for this.")
     here = next((str(p) for p in (Path.home() / "Documents", Path.home() / "OneDrive" / "Documents") if p.is_dir()), "")
     for _ in range(3):
-        said = q("Which folder?", here).strip("\"' ")
-        if said and Path(said).expanduser().is_dir():
-            folder = str(Path(said).expanduser().resolve())
+        said = q("Which folder?", here).strip()
+        if len(said) >= 2 and said[0] == said[-1] and said[0] in "\"'":
+            said = said[1:-1]
+        try:
+            path = Path(said).expanduser()
+        except RuntimeError:
+            say(f"There is no folder {said}.")
+            continue
+        if said and path.is_dir():
+            folder = str(path.resolve())
             if seen := glance(folder):
                 say(f"\nAt first glance, before any AI has looked:\n{seen}")
             return folder, FIRST
@@ -442,6 +499,20 @@ def setup(home: str, opts: dict, ask=input, say=print) -> int:
         say(f"unknown provider {provider!r}; one of {', '.join(PROVIDERS)}")
         return 2
     init_home(home)
+    apps = [] if yes or provider else _apps()
+    if apps:
+        names = " and ".join(apps)
+        where = _choose(q, say, "1. What should answer you?", [f"{names}, which you already have: on your own subscription, no key, no download",
+                                                              "A model on this PC, or a service with a key"])
+        if where == 0:
+            path = os.path.join(home, "DELEGATION.md")
+            if not os.path.exists(os.path.join(home, "models.yaml")):             # a model that is there stays
+                _write(path, preset(Path(path).read_text(encoding="utf-8"), "cautious"))
+                write_models(home, model_entry("llamacpp", NO_MODEL, engine.address(home), None))
+            opts["app"] = True
+            say(f"\nReady. In the app: open {apps[0].split()[0]}, pick a project, and write what you want.\n"
+                "Next time: `vaultone app`. A model of your own beside it: `vaultone setup`.\n")
+            return 0
     if not provider:
         ready = next((i for i, p in enumerate(PLACES, 1) if (k := p[3] or (PROVIDERS[p[1]]["key"] if i < 5 else None)) and os.environ.get(k)), 1)
         _, provider, url, key, model = PLACES[0 if yes else _choose(q, say, "1. Where should the AI run?", [p[0] for p in PLACES], ready)]
@@ -449,29 +520,43 @@ def setup(home: str, opts: dict, ask=input, say=print) -> int:
             what, url, model = found[0]
             say(f"Found {what} running here.")
     base_url = opts.get("base_url") or (q("Server address", url) if url and "localhost" in url else url) or PROVIDERS[provider]["base_url"]
-    if provider == "ollama" and not opts.get("model"):
+    try:
+        server = httpx.URL(base_url)
+        if server.scheme not in ("http", "https") or not server.host or (server.port or 0) > 65535:
+            raise httpx.InvalidURL("invalid address")
+    except httpx.InvalidURL:
+        say("Enter a server address like http://localhost:1234/v1.")
+        return 2
+    keep_model = yes and not any(opts.get(k) for k in ("provider", "model", "base_url", "key_env", "api_key")) and os.path.isfile(os.path.join(home, "models.yaml"))
+    if provider == "ollama" and not opts.get("model") and not keep_model:
         provider, model, base_url, get = _local_model(home, q, yes, say)
+        if model == NO_MODEL and not yes:
+            return 1
     elif provider == "ollama":
-        model = opts["model"]
+        model = opts.get("model")
     else:
-        model = opts.get("model") or q("Model (Enter is fine)", model or next(p[4] for p in PLACES if p[1] == provider and not p[2]))
+        model = opts.get("model") or q("Model (Enter is fine)", model or next((p[4] for p in PLACES if p[1] == provider and not p[2]), "local"))
     key_env = _ask_key(home, provider, base_url, {**opts, "key_env": opts.get("key_env") or key}, yes, ask)
     levels = list(PRESETS)
     level = opts.get("permissions") or ("cautious" if yes else levels[_choose(q, say, "\n2. How much may it do without asking you?", [
         "Careful: it asks before it changes anything", "Balanced: it may edit files in its folder and read the web",
         "Free: it asks for nothing, except what is always forbidden"])])
-    path = os.path.join(home, "DELEGATION.md")
-    _write(path, preset(Path(path).read_text(encoding="utf-8"), level))
-    add_context(home, opts.get("about") or q("\n3. What do you do, and what do you want help with? (Enter to skip)"), opts.get("style") or "", opts.get("folder") or "")
+    about = opts.get("about") or q("\n3. What do you do, and what do you want help with? (Enter to skip)")
     if opts.get("first"):
-        job = first_job(q, say, "" if re.match(r"https?://(localhost|127\.)", base_url) else httpx.URL(base_url).host)
+        job = first_job(q, say, "" if _is_local(base_url) else httpx.URL(base_url).host)
     if get:
         say("\nThat was all. Now the model comes; you can leave this window alone" + (", and it starts on your folder when it is here.\n" if job else ".\n"))
-        get()
-    entry = model_entry(provider, model, base_url, key_env)
-    if provider == "llamacpp":
-        entry.update(vision=engine.sees(home, model), thinking="separate_field")
-    write_models(home, entry)
+        if get() is False:
+            return 1
+    path = os.path.join(home, "DELEGATION.md")
+    if not yes or opts.get("permissions") or not os.path.isfile(os.path.join(home, "models.yaml")):
+        _write(path, preset(Path(path).read_text(encoding="utf-8"), level))
+    add_context(home, about, opts.get("style") or "", opts.get("folder") or "")
+    if not keep_model:
+        entry = model_entry(provider, model, base_url, key_env)
+        if provider == "llamacpp":
+            entry.update(vision=engine.sees(home, model), thinking="separate_field")
+        write_models(home, entry)
     if not yes:
         if not opts.get("first"):
             phone(home, q, say, ask)

@@ -8,6 +8,22 @@ def test_init_without_templates_says_how_to_install(tmp_path):
         init_home(str(tmp_path / "home"), templates=str(tmp_path / "none"))
 
 
+def test_parallel_init_keeps_the_first_copy(tmp_path, monkeypatch):
+    from harness.init import init_home
+    source, home = tmp_path / "source", tmp_path / "home"
+    source.mkdir()
+    (source / "sample").write_text("template")
+    real = open
+
+    def race(path, mode):
+        if mode == "xb":
+            (home / "sample").write_text("already made")
+        return real(path, mode)
+    monkeypatch.setattr("builtins.open", race)
+    assert init_home(str(home), str(source)) == [("sample", "kept")]
+    assert (home / "sample").read_text() == "already made"
+
+
 def test_the_installed_command_answers_through_a_server_that_does_not_stream(monkeypatch):
     """What GitHub runs first after an install. It failed there a day after every test here had passed (12-31)."""
     import runpy

@@ -132,6 +132,24 @@ def issue(home):
     return pair.invite(home, URL)[0].split("=")[1]
 
 
+def test_first_start_does_not_log_login_secret(tmp_path, monkeypatch):
+    from unittest.mock import Mock
+
+    from harness.gateway import telegram
+    project = SimpleNamespace(home=tmp_path, gateway_token_path=str(tmp_path / "gateway_token"))
+    monkeypatch.setattr(server, "load_everything", lambda: None)
+    monkeypatch.setattr(server, "Gateway", Mock())
+    monkeypatch.setattr(server, "_Server", lambda addr, handler: Mock(server_address=addr))
+    monkeypatch.setattr(telegram, "start", lambda *a: None)
+    monkeypatch.setattr(security, "load_or_create_token", lambda path: ("placeholder" * 4, True))
+    lines = []
+
+    def stop():
+        raise KeyboardInterrupt
+    server.serve(project, 9201, ["127.0.0.1"], [], out=lines.append, ready=stop)
+    assert "placeholder" not in str(lines) and "--show-token" in str(lines)
+
+
 def test_private_hash_only(project, monkeypatch):
     sizes = []
     random = pair.secrets.token_urlsafe

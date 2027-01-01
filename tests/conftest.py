@@ -8,6 +8,7 @@ before any test changes HOME, and handed to that test only.
 """
 import importlib
 import os
+import socket
 
 import httpx
 import pytest
@@ -27,11 +28,12 @@ def temp_home(tmp_path_factory, monkeypatch, request):
     monkeypatch.setenv("USERPROFILE", str(fake_user))
     monkeypatch.setenv("VAULTONE_HOME", str(home))
     monkeypatch.delenv("VAULTONE_CHECK_PATTERNS", raising=False)
-    from harness import caramel
+    from harness import caramel, setup
     from harness.gateway import cloud_chat, studio
     # Claude Code or Codex on this machine stood in every list a test looked at. tests/test_cloud.py brings stand-ins.
     if "test_discovery" not in request.node.name:
         monkeypatch.setattr(cloud_chat, "installed", dict)
+    monkeypatch.setattr(setup, "_apps", list)
     # A fake film shoot still found the installed narrator and recorded a real line through WSL.
     monkeypatch.setattr(caramel, "there", lambda: False)
     monkeypatch.setattr(caramel, "_shell", lambda *_a, **_kw: pytest.fail("a test tried to run the narrator"))
@@ -65,3 +67,18 @@ def _no_models(self, request):
 
 
 httpx.HTTPTransport.handle_request = _no_models
+
+
+# Nor to the internet. Setup asked one question more on a computer with Claude Code, a test's answers moved up by one, and it fetched a real 31 GB model
+# for twelve minutes while the owner's chat waited for the card (12-31).
+_look_up = socket.getaddrinfo
+
+
+def _only_here(host, *args, **kw):
+    name = host.decode() if isinstance(host, bytes) else host
+    if name and name not in ("localhost", socket.gethostname()) and not name.replace(".", "").isdigit() and ":" not in name:
+        raise socket.gaierror(f"a test asked the internet: {name}")
+    return _look_up(host, *args, **kw)
+
+
+socket.getaddrinfo = _only_here

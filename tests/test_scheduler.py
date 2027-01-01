@@ -6,7 +6,7 @@ import pytest
 
 from harness.app import Project
 from harness.models.types import Response, ToolCall
-from harness.scheduler import Job, Scheduler, SchedulerBusy, _Lock, load_prompt_jobs, parse_every, prompt_job
+from harness.scheduler import Job, Scheduler, SchedulerBusy, _Lock, load_prompt_jobs, next_at, parse_every, prompt_job
 
 
 class Clock:
@@ -118,6 +118,71 @@ def test_second_scheduler_on_the_same_state_is_refused(tmp_path):
                 pass
     with _Lock(p):                                                # released again
         pass
+
+
+def test_wake_once_obeys_the_running_scheduler(tmp_path, monkeypatch):
+    from harness import cli, scheduler
+    calls = []
+    monkeypatch.setattr(scheduler, "load_prompt_jobs", lambda *args: [Job("daily", 86400, lambda: calls.append(1))])
+    with _Lock(str(tmp_path / "schedule_state.json.lock")):
+        assert cli.main(["--home", str(tmp_path), "wake", "--once"]) == 2
+    assert not calls
+
+
+def test_second_gateway_cannot_offer_an_inactive_scheduler(tmp_path, monkeypatch):
+    from rich.console import Console
+
+    from harness import cli, scheduler
+    monkeypatch.setattr(scheduler, "load_prompt_jobs", lambda *_: [])
+    with _Lock(str(tmp_path / "schedule_state.json.lock")):
+        result = cli._start_scheduled_agents(Project.at(str(tmp_path)), Console(quiet=True))
+        assert result is None
+
+
+def test_start_reads_latest_state_under_lock(tmp_path):
+    calls, state, clock = [], str(tmp_path / "s.json"), Clock()
+    jobs = [Job("daily", 86400, lambda: calls.append(1))]
+    naps = []
+    waiting = Scheduler(jobs, state, clock=clock, sleep=naps.append)
+    Scheduler(jobs, state, clock=clock).tick()
+    waiting.run_forever(stop=lambda: bool(naps))
+    assert calls == [1]
+
+
+@pytest.mark.parametrize("bad", ["jobs: [", "- not a mapping", "jobs: 1"])
+def test_wake_reports_bad_schedule(tmp_path, bad):
+    from harness import cli
+    (tmp_path / "schedule.yaml").write_text(bad)
+    assert cli.main(["--home", str(tmp_path), "wake", "--once"]) == 2
+
+
+def test_bad_state_for_one_job_does_not_stop_the_rest(tmp_path):
+    state = tmp_path / "s.json"
+    state.write_text('{"one":null, "two":{"last": "yesterday"}}')
+    s = Scheduler([Job(n, 3600, lambda: None) for n in ("one", "two", "three")], str(state))
+    assert [r["job"] for r in s.tick()] == ["one", "two", "three"]
+
+
+def test_repeated_hour_has_one_daily_slot(monkeypatch):
+    import calendar
+
+    from harness.scheduler import next_at
+    # The local clock rolls back at 02:00. This C library resolves ambiguous times to standard time.
+    first = calendar.timegm((2026, 11, 1, 1, 30, 0))
+    monkeypatch.setattr(time, "localtime", lambda t: time.gmtime(t if t < first + 1800 else t - 3600))
+    monkeypatch.setattr(time, "mktime", lambda t: calendar.timegm(t) + (0 if t[-1] == 1 else 3600))
+    assert next_at("01:30", first) == first + 25 * 3600
+    assert next_at("01:30", first - 60) == first
+
+
+def test_missing_spring_hour_is_not_run_before_the_gap(monkeypatch):
+    import calendar
+
+    from harness.scheduler import next_at
+    jump = calendar.timegm((2026, 3, 8, 2, 0, 0))
+    monkeypatch.setattr(time, "localtime", lambda t: time.gmtime(t if t < jump else t + 3600))
+    monkeypatch.setattr(time, "mktime", lambda t: calendar.timegm(t) - (0 if t[-1] == 0 else 3600))
+    assert next_at("02:30", jump - 3600) == jump + 1800
 
 
 def test_run_forever_sleeps_until_the_next_job(tmp_path):
@@ -358,3 +423,22 @@ def test_run_soon_during_scheduler_save(tmp_path, monkeypatch):
         runs = s.tick()
         phone.result()
     assert [r["job"] for r in runs + s.tick()] == ["one", "two"]
+
+
+def test_two_jobs_of_one_name_each_get_a_clock(tmp_path):
+    p = tmp_path / "schedule.yaml"
+    p.write_text("jobs:\n- {name: a, every: 1h, prompt: x}\n- {name: a, every: 1h, prompt: y}\n", encoding="utf-8")
+    names = [j.name for j in load_prompt_jobs(Project.at(str(tmp_path / "h")), str(p))]
+    assert "a" in names and "a (2)" in names
+
+
+def test_a_zone_without_summer_time_has_a_next_time(monkeypatch):
+    real = time.mktime
+
+    def mac(t):                                  # what a Mac answers in a zone that never had summer time
+        if t[8] == 1:
+            raise OverflowError("mktime argument out of range")
+        return real(t)
+    monkeypatch.setattr(time, "mktime", mac)
+    now = time.time()
+    assert now < next_at("07:30", now) <= now + 90000

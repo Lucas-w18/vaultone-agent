@@ -30,7 +30,7 @@ python -m harness serve --no-tailscale  # loopback only
 ```
 
 If you prefer to sign in by hand, the long token still works. On first run
-the gateway creates `<home>/gateway_token` and prints it. On the phone,
+the gateway creates `<home>/gateway_token`; `vaultone serve --show-token` prints it. On the phone,
 open `http://<tailscale-ip>:8765/` (or `http://<machine>.<tailnet>.ts.net:8765/`),
 paste the token once (let your phone save it: the form is password-manager friendly),
 and the cookie keeps you logged in until you tap **Log out** or rotate the token.
@@ -228,7 +228,7 @@ and do it." Give `board_post` only to an agent whose job is to find work: in tes
 and could also post made up tasks once it was empty. The tools appear once there is a board. An agent with its own `tools:` list needs them in that list, and a
 home created before this version needs `- board_*: *` under `## Do`.
 
-## Gesture controls
+## Quick brief
 
 Today tab, top card: steer with earbuds, phone locked, without speaking. One pinch turns it on or off, two are yes,
 three are no; press and hold stays the earbuds' own. It says what needs you: all the choices, then one by one. With

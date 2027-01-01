@@ -81,6 +81,11 @@ class Provider:
             return "\nThe key was refused" + (f": check {self.cfg.api_key_env}, or run `vaultone setup`." if self.cfg.api_key_env else ".")
         return ""
 
+    def _said(self, r: httpx.Response) -> str:
+        """The server's own words, without the key: some repeat the one they refuse."""
+        key = self.cfg.api_key()
+        return (r.text.replace(key, "***") if key else r.text)[:500]
+
     @staticmethod
     def _again(tries: int, e: Exception | None = None, status: int = 0) -> bool:
         """Wait, and say whether to send the request once more. A connection that broke while the server restarted
@@ -115,7 +120,7 @@ class Provider:
             elif self._again(tries, status=status):
                 tries += 1
             else:
-                raise ModelError(f"{self.cfg.name}: HTTP {status}: {r.text[:500]}{self._advice(status)}")
+                raise ModelError(f"{self.cfg.name}: HTTP {status}: {self._said(r)}{self._advice(status)}")
 
     def _post(self, url: str, body: dict, headers: dict | None = None) -> dict:
         deadline, tries, http = time.monotonic() + BUSY_WAIT, 0, self.http
@@ -134,7 +139,7 @@ class Provider:
             else:
                 break
         if r.status_code >= 400:
-            raise ModelError(f"{self.cfg.name}: HTTP {r.status_code}: {r.text[:500]}{self._advice(r.status_code)}")
+            raise ModelError(f"{self.cfg.name}: HTTP {r.status_code}: {self._said(r)}{self._advice(r.status_code)}")
         try:
             return r.json()
         except ValueError as e:

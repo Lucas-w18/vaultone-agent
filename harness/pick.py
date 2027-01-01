@@ -31,7 +31,7 @@ class PC:
     gpu: str = ""
     vram: float = 0                       # GB of the largest card; on a Mac what the GPU may use of the shared memory
     ram: float = 0
-    disk: float = 0                       # GB free where Ollama keeps its models
+    disk: float = 0                       # GB free where VaultOne keeps its models
     cpu: int = 0
     shared: bool = False                  # one memory for both, as on Apple's chips
 
@@ -118,7 +118,9 @@ def look() -> PC:
         pc.gpu, pc.vram = _card()
         if pc.vram < 3:                                   # a chip on the mainboard: the processor does the work
             pc.gpu, pc.vram = "", 0
-    at = os.environ.get("OLLAMA_MODELS") or os.path.expanduser("~")
+    from . import engine
+    from .instructions import vaultone_home
+    at = engine.folder(os.path.abspath(os.path.expanduser(engine.HOME or vaultone_home())))
     while not os.path.exists(at) and os.path.dirname(at) != at:
         at = os.path.dirname(at)
     pc.disk = shutil.disk_usage(at).free / 1e9
@@ -135,7 +137,7 @@ def score(m: dict) -> float:
 
 def fits(pc: PC, gb: float, active: float = 0) -> str:
     """How it would run here, "" when it wouldn't run well. active: billions of parameters a model of experts uses per word."""
-    if pc.disk and gb + 10 > pc.disk:
+    if gb + 10 > pc.disk:
         return ""
     if pc.vram and gb + ROOM <= pc.vram:
         return "runs fully on the graphics card" if not pc.shared else "fits this Mac"
@@ -163,6 +165,9 @@ def quants(files: list[dict], total: float = 0) -> dict[str, list[dict]]:
         pieces = [f for f in fs if re.search(r"-\d+-of-\d+\.gguf$", f["name"])]
         one = max((f for f in fs if f not in pieces), key=lambda f: f["size"], default=None)
         got = [one] if one else sorted(pieces, key=lambda f: f["name"])
+        if not one and any(tuple(map(int, re.search(r"-(\d+)-of-(\d+)\.gguf$", f["name"]).groups())) != (i, len(got))
+                           for i, f in enumerate(got, 1)):
+            continue
         if sum(f["size"] for f in got) >= total * .3:
             whole[q] = got
     return whole

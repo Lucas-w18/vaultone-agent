@@ -258,3 +258,266 @@ def test_the_first_job_is_said_once_and_then_the_person_types(tmp_path, monkeypa
     monkeypatch.setattr(repl, "_turn", lambda st, line: turns.append(line) or SimpleNamespace(stop_reason="done", reason="", text=""))
     args = SimpleNamespace(home=home, workspace=str(tmp_path), models=None, model=None, step_cap=None, resume=None, last=False, mode="agent", first="look around")
     assert repl.main(args) == 0 and turns == ["look around", "hello"]
+
+
+def test_with_claude_code_there_is_one_question_and_then_the_app(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from harness import cli
+    monkeypatch.setattr(su, "_apps", lambda: ["Claude Code"])
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(isatty=lambda: True))
+    asked, opened, real, home = [], [], su.setup, str(tmp_path / "home")
+    monkeypatch.setattr(su, "setup", lambda h, opts: real(h, opts, lambda p: asked.append(p) or "", lambda _: None))
+    monkeypatch.setattr(cli, "cmd_serve", lambda args: opened.append((args.cmd, args.home, args.port)) or 0)
+    assert cli.main(["--home", home]) == 0 and len(asked) == 1 and opened == [("app", home, 8765)]
+    assert cli.main(["--home", home]) == 0 and len(asked) == 1 and len(opened) == 2          # the next start goes straight in
+    assert _gate(home).decide("read_file", {"path": "a"}).decision == "do" and _gate(home).decide("write_file", {"path": "a"}).decision == "ask"
+    su.write_models(home, su.model_entry("openai", "m", "http://localhost:1/v1"))
+    assert not su.only_apps(home)
+    assert real(home, {}, lambda _: "", lambda _: None) == 0 and not su.only_apps(home)      # a model that is there stays
+
+
+def test_the_app_opens_logged_in(tmp_path, monkeypatch, capsys):
+    import webbrowser
+
+    from harness import cli
+    from harness.gateway import pair
+    home, links = str(tmp_path), []
+    monkeypatch.setattr(webbrowser, "open", lambda link: links.append(link) or True)
+    assert not cli._open_app(home)
+    with pair.listening(home, ["127.0.0.1"], 8999):
+        assert cli._open_app(home)
+    url, _, code = links[0].partition("#pair=")
+    assert url == "http://127.0.0.1:8999/" and code not in capsys.readouterr().out
+    assert pair.redeem(home, code) and not pair.redeem(home, code)
+
+
+def test_a_taken_port_is_no_wall_of_errors(tmp_path, monkeypatch, capsys):
+    import socket
+
+    from harness import cli
+    from harness.gateway import server
+    home, ports = _home(tmp_path), []
+    monkeypatch.setattr(server, "serve", lambda project, port, binds, names, **_: ports.append(port) or 0)
+    monkeypatch.setattr(cli, "_start_scheduled_agents", lambda *_: None)
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        port = taken.getsockname()[1]
+        assert cli.main(["--home", home, "serve", "--no-tailscale", "--port", str(port)]) == 1 and not ports
+        assert f"Port {port} is taken" in capsys.readouterr().out
+        assert cli.main(["--home", home, "app", "--no-tailscale", "--port", str(port)]) == 0 and ports[0] > port
+
+
+def test_setup_llamacpp_without_model(tmp_path):
+    home = _home(tmp_path)
+    assert su.setup(home, {"yes": True, "provider": "llamacpp"}) == 0
+    assert yaml.safe_load(Path(home, "models.yaml").read_text())["models"]["main"]["model"]
+
+
+def test_setup_preserves_other_models_and_roles(tmp_path):
+    home = _home(tmp_path)
+    path = Path(home, "models.yaml")
+    other = su.model_entry("ollama", "small")
+    path.write_text(yaml.safe_dump({"default": "second", "models": {"second": other}, "roles": {"fast": "second"}}))
+    su.setup(home, {"yes": True, "provider": "ollama", "model": "new"})
+    doc = yaml.safe_load(path.read_text())
+    assert doc["models"]["second"] == other and doc["roles"]["fast"] == "second"
+    assert doc["models"][doc["default"]]["model"] == "new"
+
+
+def test_choosing_an_app_again_keeps_permissions(tmp_path, monkeypatch):
+    home = _home(tmp_path)
+    su.setup(home, {"yes": True, "provider": "ollama", "model": "m", "permissions": "balanced"})
+    monkeypatch.setattr(su, "_apps", lambda: ["Codex"])
+    su.setup(home, {}, lambda _: "")
+    assert _gate(home).decide("write_file", {"path": "a"}).decision == "do"
+
+
+def test_first_job_keeps_a_literal_apostrophe(tmp_path, monkeypatch):
+    folder = tmp_path / "Müller 'Test'"
+    folder.mkdir()
+    monkeypatch.setattr(su, "glance", lambda _: "")
+    assert su.first_job(lambda p, d: "1" if p == "Number" else str(folder), print) == (str(folder.resolve()), su.FIRST)
+
+
+def test_cli_reports_unwritable_home(tmp_path, capsys):
+    from harness import cli
+    path = tmp_path / "not a folder"
+    path.touch()
+    assert cli.main(["--home", str(path), "init"]) == 1
+    assert path.name in capsys.readouterr().err
+
+
+def test_cli_reports_empty_models(tmp_path, capsys):
+    from harness import cli
+    home = _home(tmp_path)
+    Path(home, "models.yaml").touch()
+    assert cli.main(["--home", home]) == 1
+    assert "vaultone setup" in capsys.readouterr().out
+
+
+def test_bad_server_address_stops_before_first_job(tmp_path, monkeypatch):
+    monkeypatch.setattr(su.pick, "servers", list)
+    answers = iter(["5", "https://example.invalid:port/v1", "", "", "", "", "2"])
+    monkeypatch.setattr(su, "answers", lambda _: "invalid")
+    said = []
+    assert su.setup(_home(tmp_path), {"first": True}, lambda _: next(answers), said.append) == 2
+    assert "address" in said[-1].lower()
+
+
+def test_custom_server_does_not_get_the_openai_key(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENAI_API_KEY", "placeholder")
+    home = _home(tmp_path)
+    su.setup(home, {"yes": True, "provider": "openai", "model": "local", "base_url": "http://[::1]:8080/v1"})
+    assert yaml.safe_load(Path(home, "models.yaml").read_text())["models"]["main"]["api_key_env"] is None
+
+
+def test_cli_rejects_out_of_range_port(tmp_path):
+    from harness import cli
+    assert cli.main(["--home", _home(tmp_path), "serve", "--no-tailscale", "--port", "65536"]) == 2
+
+
+@pytest.mark.parametrize("failure", ["offline", "archive"])
+def test_failed_download_keeps_working_model(tmp_path, monkeypatch, failure):
+    import zipfile
+    home = _home(tmp_path)
+    su.permissions(home, ["preset", "balanced"])
+    path = Path(su.write_models(home, su.model_entry("ollama", "old")))
+    monkeypatch.setattr(su, "ollama_models", list)
+    monkeypatch.setattr(su, "_ollama", lambda: None)
+    monkeypatch.setattr(su.pick, "look", su.pick.PC)
+    monkeypatch.setattr(su.pick.Live, "best", lambda *_: [su.pick.Pick("a", "a", "q", [], 1, "")])
+    monkeypatch.setattr(su.engine, "_free", lambda _: True)
+    monkeypatch.setattr(su.engine, "running", lambda _: False)
+    monkeypatch.setattr(su.pick, "taken", lambda: 0)
+    monkeypatch.setattr(su, "answers", lambda _: "no model")
+
+    def offline(*args):
+        if failure == "archive":
+            raise zipfile.BadZipFile("bad zip")
+        raise httpx.ConnectError("offline")
+    monkeypatch.setattr(su.engine, "install", offline)
+    typed = iter(["1", "", "", "", "2"])
+    assert su.setup(home, {"first": True}, lambda _: next(typed)) == 1
+    assert yaml.safe_load(path.read_text())["models"]["main"]["model"] == "old"
+    assert _gate(home).decide("write_file", {"path": "a"}).decision == "do"
+
+
+def test_setup_does_not_truncate_settings_on_disk_full(tmp_path, monkeypatch):
+    path = tmp_path / "models.yaml"
+    path.write_text("original")
+    real = open
+
+    def full(file, mode, **kw):
+        f = real(file, mode, **kw)
+        if mode == "w":
+            def fail(text):
+                raise OSError("disk full")
+            f.write = fail
+        return f
+    monkeypatch.setattr("builtins.open", full)
+    with pytest.raises(OSError):
+        su._write(str(path), "replacement")
+    assert path.read_text() == "original"
+
+
+def test_private_settings_are_created_owner_only(tmp_path, monkeypatch):
+    modes = []
+    real = os.open
+
+    def record(path, flags, mode=0o777):
+        modes.append(mode)
+        return real(path, flags, mode)
+    monkeypatch.setattr(os, "open", record)
+    su.save_key(str(tmp_path), "EMPTY", "")
+    assert modes == [0o600]
+
+
+def test_rejected_key_is_not_echoed(tmp_path, monkeypatch):
+    home = _home(tmp_path)
+    su.write_models(home, su.model_entry("openai", "m"))
+    monkeypatch.setenv("OPENAI_API_KEY", "placeholder")
+    monkeypatch.setattr(httpx.Client, "post", lambda *a, **k: httpx.Response(401, text="refused placeholder"))
+    error = su.answers(home)
+    assert "401" in error and "placeholder" not in error
+
+
+def test_custom_server_never_inherits_provider_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "placeholder")
+    assert su._ask_key(str(tmp_path), "openai", "https://example.invalid/v1", {}, True, None) is None
+
+
+def test_alternate_anthropic_host_never_inherits_provider_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "placeholder")
+    assert su._ask_key(str(tmp_path), "anthropic", "https://example.invalid", {}, True, None) is None
+
+
+def test_setup_identifies_nonlocal_host_before_folder_job(tmp_path, monkeypatch):
+    monkeypatch.setattr(su.pick, "servers", list)
+    monkeypatch.setattr(su, "answers", lambda _: "offline")
+    typed = iter(["5", "http://localhost.example.invalid/v1", "", "", "", "", "2"])
+    seen = []
+    monkeypatch.setattr(su, "first_job", lambda q, say, cloud: seen.append(cloud))
+    su.setup(_home(tmp_path), {"first": True}, lambda _: next(typed))
+    assert seen == ["localhost.example.invalid"]
+
+
+def test_windows_settings_read_the_same_before_startup(tmp_path):
+    Path(tmp_path, "models.yaml").write_text("default: main\nmodels:\n  main: {model: none-yet}\n", encoding="utf-16")
+    assert su.no_model(str(tmp_path))
+
+
+def test_telegram_keeps_corrupt_settings(tmp_path):
+    path = tmp_path / "notify.json"
+    path.write_text("[]")
+    http = _bot([[_from(1, 2, "Me")]], [])
+    assert su.telegram(str(tmp_path), lambda _: "y", print, ask=lambda _: "placeholder", http=http) is None
+    assert path.read_text() == "[]"
+
+
+def test_setup_preserves_existing_permissions_on_unattended_repeat(tmp_path):
+    home = _home(tmp_path)
+    opts = {"yes": True, "provider": "ollama", "model": "m"}
+    su.setup(home, dict(opts, permissions="balanced"))
+    su.setup(home, opts)
+    assert _gate(home).decide("write_file", {"path": "a"}).decision == "do"
+
+
+def test_unattended_repeat_does_not_replace_model_with_placeholder(tmp_path, monkeypatch):
+    home = _home(tmp_path)
+    path = Path(su.write_models(home, su.model_entry("openai", "mine")))
+    monkeypatch.setattr(su, "ollama_models", list)
+    monkeypatch.setattr(su.engine, "_free", lambda _: True)
+    su.setup(home, {"yes": True})
+    assert yaml.safe_load(path.read_text())["models"]["main"]["model"] == "mine"
+
+
+def test_explicit_key_replaces_a_rejected_value(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "old")
+    saved = []
+    monkeypatch.setattr(su, "save_key", lambda h, k, v: saved.append(v == "replacement"))
+    su._ask_key(str(tmp_path), "openai", su.PROVIDERS["openai"]["base_url"], {"api_key": "replacement"}, True, None)
+    assert saved == [True]
+
+
+def test_nonexistent_user_folder_is_rejected_without_crashing(monkeypatch):
+    original = Path.expanduser
+
+    def expand(path):
+        if str(path) == "~unknown":
+            raise RuntimeError("no such user")
+        return original(path)
+    monkeypatch.setattr(Path, "expanduser", expand)
+    assert su.first_job(lambda p, d: "1" if p == "Number" else "~unknown", print) is None
+
+
+def test_model_lookup_offline_preserves_existing_choice(tmp_path, monkeypatch):
+    home = _home(tmp_path)
+    path = Path(su.write_models(home, su.model_entry("ollama", "old")))
+    monkeypatch.setattr(su, "_local_model", lambda *_: ("llamacpp", su.NO_MODEL, "http://localhost:1", None))
+    monkeypatch.setattr(su, "answers", lambda _: "no model")
+    monkeypatch.setattr(su.pick, "taken", lambda: 0)
+    typed = iter(["1", "", "", "2"])
+    assert su.setup(home, {"first": True}, lambda _: next(typed)) == 1
+    assert yaml.safe_load(path.read_text())["models"]["main"]["model"] == "old"

@@ -33,7 +33,11 @@ def init_home(home: str | None = None, templates: str = TEMPLATES_DIR) -> list[t
                 out.append((rel.replace("\\", "/"), "kept"))
                 continue
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            with open(src, "rb") as fs, open(dst, "xb") as fd:     # "x": never clobber, even in a race
-                shutil.copyfileobj(fs, fd)
+            try:
+                with open(src, "rb") as fs, open(dst, "xb") as fd:
+                    shutil.copyfileobj(fs, fd)
+            except FileExistsError:                     # another first start copied it after the check
+                out.append((rel.replace("\\", "/"), "kept"))
+                continue
             out.append((rel.replace("\\", "/"), "created"))
     return sorted(out)

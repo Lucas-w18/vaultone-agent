@@ -9,7 +9,7 @@ also git. Every path is safe to run again and keeps your settings.
 python -m pip install vaultone      # in a virtual environment
 pipx install vaultone               # or: its own environment, on your PATH
 uv tool install vaultone            # the same with uv
-vaultone setup                      # model, permissions, your context
+vaultone                            # a few questions, then you can start
 ```
 
 ## One line
@@ -27,7 +27,8 @@ irm https://raw.githubusercontent.com/Lucas-w18/vaultone-agent/main/install.ps1 
 ```
 
 Both get [uv](https://docs.astral.sh/uv/) if it is missing, which brings its own
-Python, install `vaultone` as a command and ask the three setup questions.
+Python, install `vaultone` as a command and start it: with Claude Code or Codex on the
+computer one question, for a model of your own three.
 Update with `uv tool upgrade vaultone`, remove with `uv tool uninstall vaultone`;
 your own files stay in `~/.vaultone`. With no terminal to ask in (CI, a
 container) they take the defaults and download no model.

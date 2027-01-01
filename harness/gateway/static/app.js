@@ -158,9 +158,10 @@ const WANTS = { bash: ["run a command", "command"], write_file: ["write a file",
 const EDITS = ["old_string", "new_string", "content", "patch"];
 function editView(args) {                       // the change itself: what goes in red, what comes in green
   let rows;
-  if (args.patch) rows = args.patch.split("\n").map((r) => [r[0] === "+" ? "plus" : r[0] === "-" ? "minus" : r.startsWith("@@") || r.startsWith("***") ? "at" : "", r]);
+  if (typeof args.patch === "string" && args.patch) rows = args.patch.split("\n").map((r) => [r[0] === "+" ? "plus" : r[0] === "-" ? "minus" : r.startsWith("@@") || r.startsWith("***") ? "at" : "", r]);
   else {
-    const was = args.old_string ? args.old_string.split("\n") : [], now = (args.content ?? args.new_string ?? "").split("\n");
+    const was = typeof args.old_string === "string" && args.old_string ? args.old_string.split("\n") : [];
+    const now = (typeof args.content === "string" ? args.content : typeof args.new_string === "string" ? args.new_string : "").split("\n");
     let top = 0, end = 0;
     while (top < was.length && top < now.length && was[top] === now[top]) top++;
     while (end < was.length - top && end < now.length - top && was.at(-1 - end) === now.at(-1 - end)) end++;
@@ -215,7 +216,7 @@ function askCard(a) {
   const answer = async (ok) => {
     yes.disabled = no.disabled = true;
     try { await api("POST", "/api/approvals/" + a.id, { approve: ok, words: ok ? "" : words.value.trim(), always: ok && !!always?.checked }); }
-    catch (e) { notice(e.message); yes.disabled = no.disabled = false; }
+    catch (e) { notice(e.message); no.disabled = false; yes.disabled = !!words.value.trim(); }
   };
   yes.onclick = () => answer(true);
   no.onclick = () => answer(false);
@@ -437,7 +438,7 @@ async function send(ev) {
 async function init() {
   initHome();
   await Promise.all([refreshSessions(), refreshHome()]);
-  const was = history.state && "who" in history.state ? history.state : wide.matches ? { who: "" } : null;
+  const was = history.state && "who" in history.state ? history.state : wide.matches ? { who: people[0]?.who || "" } : null;
   if (was) await backTo(was);
 
   $("composer").addEventListener("submit", send);

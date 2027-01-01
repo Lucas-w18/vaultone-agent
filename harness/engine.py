@@ -61,7 +61,14 @@ def folder(home: str) -> str:
 def _read(home: str) -> dict:
     try:
         with open(os.path.join(folder(home), "engine.json"), encoding="utf-8") as f:
-            return json.load(f)
+            data = json.load(f)
+            if not isinstance(data, dict):
+                return {}
+            port = data.get("port")
+            if type(port) is not int or not 1 <= port <= 65535:
+                data.pop("port", None)
+                data.pop("pid", None)
+            return data
     except (OSError, ValueError):
         return {}
 
@@ -80,8 +87,10 @@ def fetch(url: str, to: str, size: int = 0, sha256: str = "", say=print, http: h
     shown, began, first, name = 0.0, time.monotonic(), 0, os.path.basename(to)
     for attempt in range(6):
         have = os.path.getsize(part) if os.path.isfile(part) else 0
-        if size and have >= size:
+        if size and have == size:
             break
+        if size and have > size:
+            have = 0
         try:
             with http.stream("GET", url, headers={"Range": f"bytes={have}-"} if have else {}) as r:
                 if r.status_code in (401, 403, 404):          # asking again won't change it
@@ -104,6 +113,8 @@ def fetch(url: str, to: str, size: int = 0, sha256: str = "", say=print, http: h
                 raise
             time.sleep(2 * attempt + 1)
             began = time.monotonic()
+    if size and os.path.getsize(part) != size:
+        raise OSError(f"{name} has the wrong size; try again")
     if sha256 and _sha256(part) != sha256:
         os.remove(part)
         raise OSError(f"{name} arrived damaged and was thrown away; try again")

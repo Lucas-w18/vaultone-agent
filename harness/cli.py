@@ -189,11 +189,37 @@ def cmd_pair(args) -> int:
     return 0 if show(_home(args)) else 1
 
 
+def _open_app(home: str) -> bool:
+    """The app in this computer's browser, logged in: nobody copies a token from a terminal to start. False when no gateway runs."""
+    import webbrowser
+
+    from .gateway import pair
+    if not (link := pair.on_this_computer(home)):
+        return False
+    opened = webbrowser.open(link)
+    print(f"VaultOne is open in your browser: {link.partition('#')[0]}" if opened else f"Open this on this computer within five minutes, it works once:\n{link}")
+    return True
+
+
+def _free(binds: list[str], port: int) -> bool:
+    import socket
+    for b in binds:
+        with socket.socket(socket.AF_INET6 if ":" in b else socket.AF_INET) as s:
+            try:
+                s.bind((b, port))
+            except OSError:
+                return False
+    return True
+
+
 def cmd_serve(args) -> int:
     from .app import Project
     from .gateway.security import BindRefused, check_bind, load_or_create_token, rotate_token, tailscale_info
     con = Console()
     project = Project.at(args.home, args.workspace, args.models)
+    app = args.cmd == "app"
+    if app and _open_app(project.home):
+        return 0
     tok_path = project.gateway_token_path
     if args.rotate_token:
         rotate_token(tok_path)
@@ -214,16 +240,28 @@ def cmd_serve(args) -> int:
     except BindRefused as e:
         con.print(f"[red]{e}[/]")
         return 2
+    port = args.port                             # another program, or the gateway of another home, can have it
+    if not 1 <= port <= 65535:
+        con.print("Choose a port between 1 and 65535.")
+        return 2
+    if app:
+        port = next((p for p in range(port, min(port + 20, 65536)) if _free(binds, p)), port)
+    if not _free(binds, port):
+        con.print(f"[red]Port {port} is taken by another program, maybe a VaultOne that already runs.[/] Choose one: vaultone {args.cmd} --port {port + 1 if port < 65535 else 65534}")
+        return 1
     gi = os.path.join(project.home, ".gitignore")
     if os.path.isdir(os.path.join(project.home, ".git")):
         txt = Path(gi).read_text(encoding="utf-8") if os.path.isfile(gi) else ""
         if "gateway_token" not in txt or "gateway_token.pair" not in txt:
             con.print(f"[yellow]warning: your home is a git repo; add gateway_token and gateway_token.pair/ to {gi}[/]")
     _check_sandbox(project, con)
-    sch = _start_scheduled_agents(project, con)
+    sch = _start_scheduled_agents(project, Console(quiet=True) if app else con)
     from .gateway.server import serve
-    return serve(project, args.port, binds, names, out=lambda m: con.print(m, markup=False, highlight=False),
-                 scheduler=sch)
+    def ready():
+        if _open_app(project.home):
+            print("Keep this window open while you use it. Ctrl+C stops it.")
+    return serve(project, port, binds, names, out=(lambda _: None) if app else lambda m: con.print(m, markup=False, highlight=False),
+                 scheduler=sch, ready=ready if app else None)
 
 
 def _check_sandbox(project, con) -> None:
@@ -248,23 +286,40 @@ def _start_scheduled_agents(project, con):
 
     from .gpu import paused
     from .scheduler import Scheduler, SchedulerBusy, load_prompt_jobs
+    from .setup import no_model
+    load = lambda: [] if no_model(project.home) else load_prompt_jobs(project)  # noqa: E731  (without a model each of them failed, again and again)
     try:
-        jobs = load_prompt_jobs(project)
+        jobs = load()
     except (OSError, ValueError) as e:
         con.print(f"[yellow]scheduled agents not started: {e}[/]")
         return None
     sch = Scheduler(jobs, os.path.join(project.home, "schedule_state.json"),
-                    os.path.join(project.home, "schedule_log.jsonl"), reload=lambda: load_prompt_jobs(project),
+                    os.path.join(project.home, "schedule_log.jsonl"), reload=load,
                     paused=lambda: paused(project.home))
     show = lambda r: con.print(f"{r['ts']} {r['job']} {'ok' if r['ok'] else 'FAILED'} "   # noqa: E731
                                f"{r.get('result') or r.get('error', '')}"[:300], markup=False, highlight=False)
 
+    started = threading.Event()
+    active = False
+
+    def ready():
+        nonlocal active
+        active = True
+        started.set()
+
     def run():
         try:
-            sch.run_forever(on_run=show)
+            sch.run_forever(on_run=show, ready=ready)
         except SchedulerBusy:
             con.print("scheduled agents: another `harness wake` is running them")
+        except OSError as e:
+            con.print(f"scheduled agents stopped: {e}", markup=False)
+        finally:
+            started.set()
     threading.Thread(target=run, daemon=True, name="scheduler").start()
+    started.wait()
+    if not active:
+        return None
     con.print("scheduled agents: " + (", ".join(f"{j.name} every {j.every:g}s" for j in jobs) or "none yet")
               + " (new schedules are picked up within a minute)")
     return sch
@@ -355,7 +410,11 @@ def cmd_wake(args) -> int:
     for w in project.agents()[1]:
         con.print(f"[yellow]skipped {w}[/]")
     _check_sandbox(project, con)
-    jobs = load_prompt_jobs(project, path)
+    try:
+        jobs = load_prompt_jobs(project, path)
+    except ValueError as e:
+        con.print(str(e), markup=False)
+        return 2
     if not jobs:
         con.print(f"[red]nothing to run:[/] no {path} and no agent with every/task in {project.home}/agents")
         return 2
@@ -366,12 +425,8 @@ def cmd_wake(args) -> int:
         con.print(f"  {j.name}: every {j.every:g}s")
     show = lambda r: con.print(f"{r['ts']} {r['job']} {'ok' if r['ok'] else 'FAILED'} {r['seconds']}s "
                                f"{r.get('result') or r.get('error', '')}", markup=False, highlight=False)
-    if args.once:
-        for r in sch.tick():
-            show(r)
-        return 0
     try:
-        sch.run_forever(on_run=show)
+        sch.run_forever(on_run=show, once=args.once)
     except SchedulerBusy as e:
         con.print(f"[red]{e}[/]")
         return 2
@@ -401,8 +456,9 @@ def cmd_init(args) -> int:
 def cmd_setup(args) -> int:
     from . import setup as su
     try:
-        return su.setup(_home(args), {k: getattr(args, k) for k in ("provider", "model", "base_url", "key_env", "api_key",
-                                                                   "permissions", "about", "style", "folder", "yes")})
+        opts = {k: getattr(args, k) for k in ("provider", "model", "base_url", "key_env", "api_key", "permissions", "about", "style", "folder", "yes")}
+        code = su.setup(_home(args), opts)
+        return _app(args) if opts.get("app") else code
     except (EOFError, KeyboardInterrupt):
         print("\nStopped; run `vaultone setup` again when you like.")
         return 1
@@ -574,11 +630,13 @@ def _parser() -> argparse.ArgumentParser:
     pm = sub.add_parser("permissions", help="show or change what agents may do: show | preset NAME | set TOOL GLOB do|ask|never")
     pm.add_argument("rest", nargs="*")
     sub.add_parser("pair", help="show a QR code to connect a phone")
-    g = sub.add_parser("serve", help="phone gateway: web UI on 127.0.0.1 + your Tailscale IP")
-    g.add_argument("--port", type=int, default=8765, help="port (default: 8765)")
-    g.add_argument("--bind", action="append", help="address to listen on (repeatable; loopback or Tailscale only)")
-    g.add_argument("--no-tailscale", action="store_true", help="listen on 127.0.0.1 only")
-    g.add_argument("--allow-host", action="append", help="extra Host name to accept (e.g. a MagicDNS name)")
+    for name, what in (("app", "open the app in your browser, logged in (starts it if it doesn't run)"), ("serve", "phone gateway: web UI on 127.0.0.1 + your Tailscale IP")):
+        g = sub.add_parser(name, help=what)
+        g.add_argument("--port", type=int, default=8765, help="port (default: 8765)")
+        g.add_argument("--bind", action="append", help="address to listen on (repeatable; loopback or Tailscale only)")
+        g.add_argument("--no-tailscale", action="store_true", help="listen on 127.0.0.1 only")
+        g.add_argument("--allow-host", action="append", help="extra Host name to accept (e.g. a MagicDNS name)")
+        g.set_defaults(show_token=False, rotate_token=False)
     g.add_argument("--show-token", action="store_true", help="print the login token and exit")
     g.add_argument("--rotate-token", action="store_true", help="replace the token (logs out every device) and exit")
     md = sub.add_parser("media", help="pictures, video and music: `media setup` gets the best pieces for this computer; alone it shows what is installed")
@@ -611,7 +669,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 COMMANDS = {"init": cmd_init, "setup": cmd_setup, "permissions": cmd_permissions, "skills": cmd_skills, "bring": cmd_bring, "share": cmd_share, "lessons": cmd_lessons, "report": cmd_report,
-            "models": cmd_models, "doctor": cmd_doctor, "word": cmd_word, "scout": cmd_scout, "eval": cmd_eval, "improve": cmd_improve, "serve": cmd_serve, "wake": cmd_wake,
+            "models": cmd_models, "doctor": cmd_doctor, "word": cmd_word, "scout": cmd_scout, "eval": cmd_eval, "improve": cmd_improve, "serve": cmd_serve, "app": cmd_serve, "wake": cmd_wake,
             "run": cmd_run, "helper": cmd_helper, "media": cmd_media, "mcp": cmd_mcp, "acp": cmd_acp, "pair": cmd_pair}
 MAKERS = {"clip": "clip_edit", "flight": "flight"}       # they read their own arguments. An installed VaultOne has its own Python: `python -m harness.flight` was not found there
 
@@ -638,23 +696,35 @@ def main(argv: list[str] | None = None) -> int:
     from .models import ConfigError
     try:
         return COMMANDS[args.cmd](args) if args.cmd in COMMANDS else _chat(args)
-    except ConfigError as e:
+    except (ConfigError, OSError) as e:
+        if isinstance(e, OSError) and e.errno is None:     # not a file or the system: a wait that ran out has more to tell than one line
+            raise
         print(e, file=sys.stderr)
         return 1
+
+
+def _app(args) -> int:
+    return cmd_serve(argparse.Namespace(**{**vars(_parser().parse_args(["app"])), "home": args.home, "workspace": args.workspace, "models": args.models}))
 
 
 def _chat(args) -> int:
     if not args.models and sys.stdin.isatty() and _new_here(_home(args)):
         from . import setup as su  # the very first start: set up, then chat
-        print("Welcome to VaultOne. Three questions, then you can start.\n")
+        print("Welcome to VaultOne. Three questions at most, then you can start.\n")
         try:
             if code := su.setup(_home(args), opts := {"first": True}):
                 return code
+            if opts.get("app"):
+                return _app(args)
             if job := opts.get("job"):
                 args.workspace, args.first = job
         except (EOFError, KeyboardInterrupt):
             print("\nStopped. Type vaultone to go on another time.")
             return 1
+    if not args.models and sys.stdin.isatty() and not args.model:
+        from . import setup as su
+        if su.only_apps(_home(args)):             # Claude Code or Codex are all this person has: their chats are in the app
+            return _app(args)
     from .repl import main as repl_main  # noqa: PLC0415
     return repl_main(args)
 

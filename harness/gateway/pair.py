@@ -45,10 +45,9 @@ def listening(home, binds, port):
         yield
 
 
-def _running(home):
-    """Return a phone URL, an empty string for local only, or None if stopped."""
-    folder = _folder(home)
-    active = None
+def _listening(home):
+    """(port, binds) of every gateway of this home that runs now."""
+    folder, found = _folder(home), []
     with file_lock(str(folder / "lock")):
         for path in folder.glob("listen-*"):
             try:
@@ -58,13 +57,23 @@ def _running(home):
                 with path.open("rb") as f:
                     f.seek(1)  # Windows locks byte zero.
                     port, *binds = f.read().decode().split()
-                active = address(binds, int(port)) or ""
-                if active:
-                    return active
+                found.append((int(port), binds))
             else:
                 if path.name.removeprefix("listen-").isdigit():
                     path.unlink()
-    return active
+    return found
+
+
+def _running(home):
+    """Return a phone URL, an empty string for local only, or None if stopped."""
+    urls = [address(binds, port) or "" for port, binds in _listening(home)]
+    return max(urls, default=None)
+
+
+def on_this_computer(home):
+    """A link that logs this computer's browser in, once; None while no gateway runs."""
+    ports = [port for port, binds in _listening(home) if "127.0.0.1" in binds]
+    return invite(home, f"http://127.0.0.1:{ports[0]}/")[0] if ports else None
 
 
 def _digest(code):

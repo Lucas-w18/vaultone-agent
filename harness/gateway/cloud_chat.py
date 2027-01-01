@@ -64,7 +64,7 @@ def projects(gw):
         paths = {}
         for row in Session.list(gw.project.sessions_dir):
             if row.get("folder") and (path := Path(row["folder"])).is_dir() and wall.selectable(path.resolve(), blocked):
-                paths[path] = row["updated"]
+                paths[path] = max(paths.get(path, 0), row["updated"])
         recent = sorted(paths, key=paths.get, reverse=True)
         for parent in dict.fromkeys(p.parent for p in recent):
             with contextlib.suppress(OSError):
@@ -200,16 +200,26 @@ def action(gw, sid, name, form=None):
 
 def repeats(gw):
     try:
-        return json.loads((Path(gw.project.home) / "cloud_repeats.json").read_bytes())
+        rows = json.loads((Path(gw.project.home) / "cloud_repeats.json").read_bytes())
     except (OSError, ValueError):
         return {}
+    good = {}
+    if isinstance(rows, dict):
+        for sid, row in rows.items():
+            if isinstance(row, dict) and isinstance(row.get("text"), str) and row["text"].strip():
+                with contextlib.suppress(ValueError):
+                    if at := clock_time(row):
+                        good[sid] = dict(at=at, text=row["text"])
+    return good
 
 
 def repeat(gw, live, form):
     """One message this chat gets every day at a time; without a time it stops."""
     sid, rows = live.session.id, repeats(gw)
     rows.pop(sid, None)
-    if form.get("at"):
+    if form:
+        if not form.get("at"):
+            raise core.GatewayError("Choose a time for the daily message.")
         if not gw.scheduler:
             raise core.GatewayError("This needs the schedule of `vaultone serve`.")
         if not isinstance(form.get("text"), str) or not form["text"].strip():
@@ -224,10 +234,12 @@ def repeat(gw, live, form):
 
 def jobs(gw):
     """For the gateway's own schedule. A job only hands the message over: an app that works for an hour keeps nobody else waiting."""
-    def run(sid, text):
-        gw.send(gw.get(sid), text)
+    def run(sid, row):
+        if repeats(gw).get(sid) != row:            # stopped or edited while another job ran
+            return "schedule changed"
+        gw.send(gw.get(sid), row["text"])
         return "sent"
-    return [Job(f"chat {sid}", DAY, lambda sid=sid, text=row["text"]: run(sid, text), at=row["at"], details=row["text"])
+    return [Job(f"chat {sid}", DAY, lambda sid=sid, row=row: run(sid, row), at=row["at"], details=row["text"])
             for sid, row in repeats(gw).items() if gw._session_path(sid)]
 
 
@@ -243,7 +255,8 @@ def tasks(gw, where):
 def limits(gw):
     """What each subscription had left when it was last used: {app: [{name, used, resets}]}. The apps say it; nobody is asked."""
     try:
-        return json.loads((Path(gw.project.home) / "cloud_limits.json").read_bytes())
+        rows = json.loads((Path(gw.project.home) / "cloud_limits.json").read_bytes())
+        return rows if isinstance(rows, dict) else {}
     except (OSError, ValueError):
         return {}
 

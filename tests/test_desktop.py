@@ -343,6 +343,8 @@ def test_hosted_child(form, tmp_path):
     try:
         wait_for(lambda: (tmp_path / "ready").exists())
         window = number(call(form, "list"), "Paperwork")
+        # the other program's window is there before it takes input: on GitHub's Windows the button was still disabled (12-31)
+        wait_for(lambda: re.search(r"Button Five in HostedApp", call(form, "read", window=window).content))
         page = call(form, "read", window=window)
         detail = call(form, "read", ref=number(page, "Five"))
         assert form.log[-1]["args"]["name"] == "read HostedApp"

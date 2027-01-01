@@ -1,6 +1,7 @@
 """Persistent app turns with the same fake CLIs as the terminal helper."""
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -544,3 +545,70 @@ def test_a_chat_works_every_day_at_its_time(apps, project, repo, tmp_path):
         with pytest.raises(GatewayError):
             cloud_chat.action(gw, live.session.id, "repeat", bad)
     assert cloud_chat.action(gw, live.session.id, "repeat", {})["repeat"] is None and sch.reload() == []
+
+
+def test_signed_out_is_said_once_and_plainly(gw, repo, apps):
+    script = Path(apps["claude"])
+    script.write_text(CLAUDE.replace('emit("system", session_id="session-1")',
+                                    'emit("assistant", message=dict(content=[dict(type="text", text="Not logged in \\u00b7 Please run /login")]))\nsys.exit(1)'), encoding="utf-8")
+    live = gw.create("claude", None, folder=str(repo))
+    turn(gw, live, "one")
+    said = [m["text"] for m in gw.transcript(live) if m["role"] == "assistant"]
+    assert len(said) == 1 and said[0].startswith("Claude Code is not logged in.")
+
+
+@pytest.mark.parametrize("bad", ["null", "[]", '{"SID":null}', '{"SID":{"at":"oops","text":"hello"}}'])
+def test_bad_repeat_settings_do_not_hide_a_chat(gw, repo, bad):
+    live = gw.create("codex", None, folder=str(repo))
+    path = Path(gw.project.home, "cloud_repeats.json")
+    path.write_text(bad.replace("SID", live.session.id))
+    assert gw.describe(live)["repeat"] is None
+    assert cloud_chat.jobs(gw) == []
+
+
+def test_malformed_limits_do_not_hide_contacts(gw):
+    Path(gw.project.home, "cloud_limits.json").write_text("null")
+    assert gw.contacts()["contacts"]
+
+
+def test_invalid_daily_time_does_not_cancel_saved_job(apps, project, repo, tmp_path):
+    from harness.scheduler import Scheduler
+    gw = Gateway(project, scheduler=Scheduler([], str(tmp_path / "s"), reload=list))
+    live = gw.create("codex", None, folder=str(repo))
+    cloud_chat.repeat(gw, live, {"at": "00:00", "text": "hello"})
+    with pytest.raises(GatewayError):
+        cloud_chat.repeat(gw, live, {"at": "", "text": "hello"})
+    assert live.cloud.view()["repeat"]["at"] == "00:00"
+
+
+def test_recent_project_uses_latest_of_its_chats(gw, repo, tmp_path, monkeypatch):
+    other = tmp_path / "Müller's project"
+    other.mkdir()
+    monkeypatch.setattr(cloud_chat.Session, "list", lambda _: [
+        {"folder": str(repo), "updated": 3}, {"folder": str(other), "updated": 2}, {"folder": str(repo), "updated": 1}])
+    assert cloud_chat.projects(gw)["projects"][0]["path"] == str(repo)
+
+
+def test_stopped_daily_message_is_not_sent_from_an_old_job_list(apps, project, repo, tmp_path, monkeypatch):
+    from harness.scheduler import Scheduler
+    now = [time.mktime((2026, 12, 31, 23, 59, 0, 0, 0, -1))]
+    sch = Scheduler([], str(tmp_path / "s"), reload=list, clock=lambda: now[0])
+    gw = Gateway(project, scheduler=sch)
+    live = gw.create("codex", None, folder=str(repo))
+    sent = []
+    monkeypatch.setattr(gw, "send", lambda live, text: sent.append(text))
+    cloud_chat.repeat(gw, live, {"at": "00:00", "text": "hello"})
+    sch.jobs = sch.reload()
+    cloud_chat.repeat(gw, live, {})
+    now[0] += 60
+    sch.tick()
+    assert not sent
+
+
+def test_a_command_of_claude_really_starts(tmp_path):
+    """The line the hook hands to Claude, started by its path and from another folder, as Claude does."""
+    from harness import wall
+    (tmp_path / "room.json").write_text(json.dumps({"sandbox": []}), encoding="utf-8")
+    tool = "powershell" if os.name == "nt" else "bash"
+    out = subprocess.run(wall.wrap(tmp_path, tool, "echo it-ran").split(), cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    assert (out.returncode, out.stdout.strip()) == (0, "it-ran"), out.stderr
