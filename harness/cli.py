@@ -496,6 +496,11 @@ def cmd_media(args) -> int:
     return media_setup.main(media.config(_home(args)), args.rest, home=_home(args))
 
 
+def cmd_helper(args) -> int:
+    from . import helper
+    return helper.main(Path(_home(args)), Path(args.workspace or ".").expanduser().resolve(), args.action, args.id, args.app)
+
+
 def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="vaultone", description="VaultOne: local agents under a permission gate. "
                                  "With no command, starts the chat; `vaultone <folder>` starts it there.")
@@ -509,6 +514,11 @@ def _parser() -> argparse.ArgumentParser:
     ap.add_argument("-c", "--continue", dest="last", action="store_true", help="go on with this folder's last chat")
     ap.add_argument("--step-cap", type=int, default=100, help="most model steps in one turn of the chat")
     sub = ap.add_subparsers(dest="cmd")
+    helper = sub.add_parser("helper", help='give Codex or Claude Code a task in a copy, or list | show ID | keep ID | drop ID')
+    helper.add_argument("--with", dest="app", choices=("codex", "claude"), default="codex")
+    helper.add_argument("action", metavar="TASK|list|show|keep|drop")
+    helper.add_argument("id", nargs="?", metavar="ID")
+    helper.add_argument("--workspace", default=argparse.SUPPRESS, help="Git project (default: current folder)")
     m = sub.add_parser("models", help="list or smoke-test registered models; `models best` finds what suits this computer, `models trial` puts a new one against yours")
     m.add_argument("action", choices=["list", "test", "best", "trial"])
     m.add_argument("--only", help="a single model (even if disabled)")
@@ -602,7 +612,7 @@ def _parser() -> argparse.ArgumentParser:
 
 COMMANDS = {"init": cmd_init, "setup": cmd_setup, "permissions": cmd_permissions, "skills": cmd_skills, "bring": cmd_bring, "share": cmd_share, "lessons": cmd_lessons, "report": cmd_report,
             "models": cmd_models, "doctor": cmd_doctor, "word": cmd_word, "scout": cmd_scout, "eval": cmd_eval, "improve": cmd_improve, "serve": cmd_serve, "wake": cmd_wake,
-            "run": cmd_run, "media": cmd_media, "mcp": cmd_mcp, "acp": cmd_acp, "pair": cmd_pair}
+            "run": cmd_run, "helper": cmd_helper, "media": cmd_media, "mcp": cmd_mcp, "acp": cmd_acp, "pair": cmd_pair}
 MAKERS = {"clip": "clip_edit", "flight": "flight"}       # they read their own arguments. An installed VaultOne has its own Python: `python -m harness.flight` was not found there
 
 

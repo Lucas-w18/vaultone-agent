@@ -77,6 +77,7 @@ vaultone run "Find one likely bug here, show how to reproduce it, and fix it wit
 | `vaultone bring` | plugs in what you already have in other AI tools (below) |
 | `vaultone skills add anthropics/skills --skill pdf` | skills from GitHub |
 | `vaultone serve` | the app on your phone, over Tailscale ([how](docs/GATEWAY.md)) |
+| `vaultone helper "task"` | watch Codex (default) or Claude Code (`--with claude`) work in a copy of the latest Git commit under your rules. Answer Ask with `y` once, `a` for this rule in this job or `n` with an optional reason. Use `helper list`, `helper show ID`, `helper keep ID` or `helper drop ID` to review, apply or discard its work |
 | `vaultone doctor` | checks everything and says how to fix what is missing |
 | `vaultone share NAME` / `vaultone bring NAME.zip` | one of your agents and its skills as one file for somebody else; what arrives follows your rules and starts nothing by itself |
 | `vaultone report` | the facts to paste into an [issue](https://github.com/Lucas-w18/vaultone-agent/issues) when something goes wrong, without anything private |
@@ -94,6 +95,7 @@ VaultOne reads the common file formats and protocols, so what you made in one to
 | MCP connectors in Claude Code, Claude Desktop, Cursor, Codex, Gemini or VS Code | `vaultone bring` |
 | Claude Code subagents and hooks | the same files work |
 | Models in LM Studio or Ollama | found by `bring` and by setup |
+| Claude Code or Codex, signed in with your subscription | two more [chats in the app](docs/GATEWAY.md#claude-and-codex-chats): pick a project, tick what they may see |
 | Your own server (vLLM, LM Studio, llama.cpp) or a key | `vaultone setup` |
 | Another program that should use VaultOne | `vaultone run --json "task"`, or `vaultone mcp` as an MCP server |
 

@@ -117,9 +117,9 @@ function emptyTalk(p) {
   box.append(face({ ...p, state: "rest" }, true), el("h2", null, p.name), el("p", null, p.about));
   if (rhythm(p)) box.appendChild(el("p", "muted small", "Works " + rhythm(p)));
   const row = el("div", "starts");
-  for (const s of p.who ? ["What did you do last?", "What can you do for me?"] : ["What can you do?", "Make a short video about ", "Look something up: "])
+  for (const s of isCloud(p.who) ? ["Explain this project to me", "Find a bug and fix it"] : p.who ? ["What did you do last?", "What can you do for me?"] : ["What can you do?", "Make a short video about ", "Look something up: "])
     row.appendChild(btn(s.trim(), "chip", () => { $("text").value = s; $("text").dispatchEvent(new Event("input")); $("text").focus(); }));
-  if (p.mode !== "chat") row.appendChild(btn("Work until done", "chip", () => {
+  if (p.mode !== "chat" && !isCloud(p.who)) row.appendChild(btn("Work until done", "chip", () => {
     $("text").value = "/goal "; $("text").dispatchEvent(new Event("input")); $("text").focus();
   }));
   if (!p.who && teaching !== null) row.appendChild(btn("Teach it a task", "chip", () => teach(true)));
@@ -171,13 +171,13 @@ function freshTalk(w) {
   if (es) { es.close(); es = null; }
   sid = null; sidModel = ""; clearLog(); setBusy(false);
   setMode(p.mode || "agent"); setBypass(!!p.auto); if (w) $("model").value = w; else if ($("model").value.startsWith("@")) $("model").value = (models.find((m) => m.default) || {}).name;
-  enterTalk(w); emptyTalk(person(w));
+  enterTalk(w); cloudRoom(null); emptyTalk(person(w));
   if (!wide.matches) return;
   $("text").focus();
 }
 async function ensureSession() {                // the chat's id: hold on to it, `sid` changes when another one is opened
   if (sid) return sid;
-  const at = visit, s = await api("POST", "/api/sessions", { model: who || ($("model").value.startsWith("@") ? null : $("model").value), mode: document.querySelector(".modes button.on")?.dataset.mode || "agent" });
+  const at = visit, s = await api("POST", "/api/sessions", { model: who || ($("model").value.startsWith("@") ? null : $("model").value), mode: document.querySelector(".modes button.on")?.dataset.mode || "agent", ...cloudForm() });
   if (at !== visit || !await openSession(s.id)) throw new Error("Not sent: you opened another chat.");
   return s.id;
 }
@@ -194,7 +194,7 @@ async function openProfile() {
   $("agent-page").textContent = "";
   $("profile").hidden = false;
   $("profile-close").focus();
-  if (who) await showAgent(who.slice(1));
+  if (!cloudProfile() && who) await showAgent(who.slice(1));
 }
 function behind(on) { for (const x of document.querySelectorAll("section.tab, #tabs")) x.inert = on; }      // Tab stays in what is open
 function closeProfile() {

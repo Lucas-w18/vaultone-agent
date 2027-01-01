@@ -304,6 +304,9 @@ def _braces(text: str) -> list[str]:
 
 # Programs with no option that writes a file or starts another program. Not here, for that reason: find (-delete), sort (-o), uniq, tree, file (-C), sed.
 _READERS = frozenset({"cat", "head", "tail", "ls", "wc", "pwd", "echo", "grep", "cut", "stat", "true", "cd"})
+# The same in PowerShell, where Codex on Windows starts every job by reading AGENTS.md. Not with a block or a variable: those can run anything.
+_PS_READERS = frozenset({"get-content", "gc", "type", "get-childitem", "gci", "dir", "get-location", "test-path", "get-command"})
+_IF_THERE = re.compile(r"\bif \(Test-Path [^(){}$;|&<>]*\) ?\{([^{}]*)\}", re.I)
 _QUIET = re.compile(r"(?<=\s)(?:2>&1|[12]?>\s?/dev/null)(?=[\s;|]|$)")              # sends output nowhere: writes no file
 _NOT_PLAIN = re.compile(r"[\\`\x00-\x08\x0a-\x1f\x7f]|\$[({'\"]")                    # escapes, substitutions, more than one line
 
@@ -311,7 +314,8 @@ _NOT_PLAIN = re.compile(r"[\\`\x00-\x08\x0a-\x1f\x7f]|\$[({'\"]")               
 def only_reads(cmd: str) -> bool:
     """Whether this command can do nothing but look: one line, every program in it a reader, no output into a file. `False` means "not
     sure". Reading AGENTS.md this way is what the read tool may do anyway; 12 of 66 refusals in two weeks were `cat ~/.codex/AGENTS.md`."""
-    cmd = _QUIET.sub(" ", cmd.strip())
+    cmd = re.sub(r"(?<=[\w.])\\(?=[\w.])", "/", _QUIET.sub(" ", cmd.strip()).replace("\r", "").replace("\n", " ; "))
+    cmd = re.sub(r";[;\s]*;", ";", _IF_THERE.sub(r" ; \1 ; ", cmd)).strip("; ")
     if _NOT_PLAIN.search(cmd):
         return False
     lex = shlex.shlex(cmd, posix=True, punctuation_chars=True)
@@ -335,7 +339,7 @@ def only_reads(cmd: str) -> bool:
 
 def _reads(part: list[str]) -> bool:
     if part[0] != "git":
-        return part[0] in _READERS
+        return part[0] in _READERS or part[0].lower() in _PS_READERS and not any(re.search(r"[{}$@]", w) for w in part)
     rest = part[3:] if part[1:2] == ["-C"] else part[1:]
     if any(w.startswith("--ou") or re.search(r"[$*?\[{]", w) for w in rest):          # git takes `--outp=x` for --output; a variable or star may hold one
         return False

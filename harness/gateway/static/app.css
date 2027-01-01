@@ -404,3 +404,19 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .msg.user { cursor: pointer; }
 .ask .always { display: flex; gap: 10px; align-items: center; margin-top: 10px; min-height: 32px; font-size: 13.5px; color: var(--muted); overflow-wrap: anywhere; } .ask.done .always { display: none; }
 .gate.allowed span { overflow-wrap: anywhere; }
+
+/* Claude and Codex: where they work, what they see, what they changed */
+.room { display: flex; gap: 6px; overflow-x: auto; padding: 6px 12px 0; }
+.room .stop { margin-left: auto; color: var(--bad); border-color: var(--bad); }
+.in-room #voice, .in-room label:has(> #photo) { display: none; }
+.folders .row-btn, .field .row-btn { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; min-height: 48px; }
+.folders .row-btn span, .field .row-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tick { display: flex; align-items: center; border-top: 1px solid var(--line); min-height: 48px; }
+.tick label { flex: 1; display: flex; align-items: center; gap: 12px; min-height: 48px; min-width: 0; overflow-wrap: anywhere; }
+.tick input { width: 22px; height: 22px; flex: none; }
+.tick .link { min-width: 48px; min-height: 48px; font-size: 22px; }
+.diff { font-family: var(--mono); font-size: 12px; line-height: 1.5; overflow-x: auto; margin: 6px 0; }
+.diff span { display: block; white-space: pre; }
+.diff .plus { background: color-mix(in srgb, var(--ok, #3fb950) 18%, transparent); }
+.diff .minus { background: color-mix(in srgb, var(--bad) 18%, transparent); }
+.diff .at { color: var(--muted); }

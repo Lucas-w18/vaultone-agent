@@ -94,7 +94,8 @@ function stats(u) {
 function setBusy(b) {
   busy = b;
   if (!b) goalRound = 0;
-  $("send").disabled = b && !goalRound;
+  $("send").disabled = b && !goalRound && !room;
+  if (halt) halt.hidden = !b;
   if (b && !typingEl) { typingEl = el("div", "typing"); typingEl.append(el("i"), el("i"), el("i")); logEl.appendChild(typingEl); }
   if (!b && typingEl) { typingEl.remove(); typingEl = null; }
   if (!b) foldSteps();
@@ -286,7 +287,8 @@ async function openSession(id) {
   conversation?.stop();
   sid = s.id;
   clearLog();
-  enterTalk(s.model.startsWith("@") ? s.model : "");
+  enterTalk(s.model.startsWith("@") || s.cloud ? s.model : "");
+  cloudRoom(s.cloud ? s : null);
   s.transcript.forEach((t, i) => {
     if (t.role === "tool") step(el("div", "line", t.text), false);
     else if (t.role === "media") showMedia(t.text);
@@ -312,6 +314,7 @@ async function refreshSessions() {
   groups.model.label = "Models"; groups.agent.label = "Hand this chat to an agent";
   for (const m of models) {
     const agent = m.provider === "agent";
+    if (m.provider === "cloud") continue;       // Claude and Codex have their own place in the list
     groups[agent ? "agent" : "model"].appendChild(el("option", null, agent ? (m.about ? `${m.name}: ${m.about}` : m.name) : brainLabel(m.name) + (m.default ? ", the usual one" : ""))).value = m.name;
   }
   for (const g of [groups.model, groups.agent]) if (g.children.length) msel.appendChild(g);
@@ -391,7 +394,7 @@ async function speak() {
 async function send(ev) {
   ev.preventDefault();
   const t = $("text"), text = t.value.trim();
-  if ((!text && !photos.length) || (busy && !goalRound)) return;
+  if ((!text && !photos.length) || (busy && !goalRound && !room)) return;
   conversation?.stop();
   const images = photos, to = who;
   t.value = ""; photos = []; showPhotos();      // gone from the field at once: what you type or attach meanwhile is the next message

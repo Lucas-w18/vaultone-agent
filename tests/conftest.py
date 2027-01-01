@@ -28,7 +28,10 @@ def temp_home(tmp_path_factory, monkeypatch, request):
     monkeypatch.setenv("VAULTONE_HOME", str(home))
     monkeypatch.delenv("VAULTONE_CHECK_PATTERNS", raising=False)
     from harness import caramel
-    from harness.gateway import studio
+    from harness.gateway import cloud_chat, studio
+    # Claude Code or Codex on this machine stood in every list a test looked at. tests/test_cloud.py brings stand-ins.
+    if "test_discovery" not in request.node.name:
+        monkeypatch.setattr(cloud_chat, "installed", dict)
     # A fake film shoot still found the installed narrator and recorded a real line through WSL.
     monkeypatch.setattr(caramel, "there", lambda: False)
     monkeypatch.setattr(caramel, "_shell", lambda *_a, **_kw: pytest.fail("a test tried to run the narrator"))

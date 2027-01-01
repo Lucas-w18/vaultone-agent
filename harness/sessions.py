@@ -112,6 +112,7 @@ def compact(client: ModelClient, messages: list[dict], keep_tail: int = KEEP_TAI
 def _row(path: str, _changed: int, _size: int) -> dict:
     """What a list of chats says about one. The app asks every few seconds and nearly all are as they were."""
     first_user, last, model, mode, n, scheduled = "", "", "", "agent", 0, False
+    folder = ""
     with open(path, "rb") as f:
         for line in f:
             try:
@@ -119,6 +120,7 @@ def _row(path: str, _changed: int, _size: int) -> dict:
             except (json.JSONDecodeError, UnicodeDecodeError):
                 continue
             if ev.get("type") in ("meta", "mode", "model"):
+                folder = ev.get("cloud", {}).get("folder", folder)
                 model = ev.get("model", model)
                 mode = ev.get("mode") if ev.get("mode") in MODES else mode
             elif ev.get("type") == "message":
@@ -131,7 +133,8 @@ def _row(path: str, _changed: int, _size: int) -> dict:
                     last = text
             elif ev.get("type") == "snapshot" and "points" in ev:            # rewound: what came after is not what this chat says last
                 last = next((m["content"] for m in reversed(ev["messages"]) if m.get("role") in ("user", "assistant") and m.get("content")), "")
-    return {"id": os.path.basename(path)[:-6], "model": model, "mode": mode, "messages": n, "first": first_user, "last": " ".join(last[:400].split()), "scheduled": scheduled}
+    return {"id": os.path.basename(path)[:-6], "model": model, "mode": mode, "messages": n, "first": first_user, "last": " ".join(last[:400].split()), "scheduled": scheduled,
+            **({"folder": folder} if folder else {})}
 
 
 class Session:
@@ -148,6 +151,7 @@ class Session:
         self.goal = Goal(self)
         self.turns = 0
         self.workspace = ""                            # the folder a terminal chat was started in
+        self.cloud: dict | None = None
         self.compactions = 0
         self.points: list[tuple[str, str]] = []       # the person's messages, each with the files as they were before it
         self.scale = 1.0      # real tokens per estimated one, as the server last counted: code packs ~1.3x more than 4 chars a token
@@ -159,10 +163,12 @@ class Session:
 
     @classmethod
     def create(cls, sessions_dir: str, model: str, system_prompt: str, mode: str = "agent",
-               workspace: str = "") -> Session:
+               workspace: str = "", *, cloud: dict | None = None) -> Session:
         """`workspace`: the folder a terminal chat was started in, for `vaultone --continue`."""
         s = cls(sessions_dir, model, mode=mode)
+        s.cloud = cloud
         s._write({"type": "meta", "id": s.id, "model": model, "created": now(), "mode": mode,
+                  **({"cloud": cloud} if cloud else {}),
                   **({"workspace": workspace} if workspace else {})})
         s.messages = [{"role": "system", "content": system_prompt}]
         return s
@@ -183,8 +189,11 @@ class Session:
                 except (json.JSONDecodeError, UnicodeDecodeError):
                     continue                      # a torn last line from a crash
                 if ev.get("type") == "meta":
+                    s.cloud = ev.get("cloud")
                     s.model, s.workspace = ev.get("model", ""), ev.get("workspace") or ""
                     s.mode = ev.get("mode") if ev.get("mode") in MODES else "agent"
+                elif ev.get("type") == "cloud":
+                    s.cloud = ev["cloud"]
                 elif ev.get("type") == "mode" and ev.get("mode") in MODES:
                     s.mode = ev["mode"]
                 elif ev.get("type") == "model" and ev.get("model"):
@@ -214,7 +223,8 @@ class Session:
             with open(path, "a", encoding="utf-8") as f:
                 f.write("\n")
         s.messages = [{"role": "system", "content": system_prompt}] + [m for m in msgs if m.get("role") != "system"]
-        mend(s.messages)
+        if not s.cloud:
+            mend(s.messages)
         if history is not None:
             mend(history)
         return s

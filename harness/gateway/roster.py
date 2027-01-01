@@ -4,15 +4,19 @@ from __future__ import annotations
 import re
 
 from .. import inbox, live
-from . import dashboard
+from ..helper_apps import brains
+from . import cloud_chat, dashboard
 
 LINE = 140
 _NOTES = re.compile(r" \[(?:memory|the harness saw): .*", re.S)      # what scheduler.py adds behind a run's own words
-_MARKS = re.compile(r"\*\*|`+|(?<!\w)__(?=\w)|(?<=\w)__(?!\w)|(?:^|(?<=\n)|(?<=: ))(?:#{1,6}|[-*>])\s+")
+_SAY = re.compile(r'^\s*(?:```(?:json)?\s*)?\{\s*"say"\s*:\s*"((?:[^"\\]|\\.)*)', re.S)      # an agent that answers in JSON, cut off or whole
+_MARKS = re.compile(r"\*\*|(?<!\w)\*(?=[\w\"“‘'])|(?<=[\w\"”’'.!?])\*(?!\w)|`+|(?<!\w)__(?=\w)|(?<=\w)__(?!\w)|(?:^|(?<=\n)|(?<=: ))(?:#{1,6}|[-*>])\s+")
 
 
 def _preview(text: str) -> str:
-    """One line in plain words: marks and the notes for the record stood in the list as they are (12-31)."""
+    """One line in plain words: marks, the notes for the record and an agent's JSON stood in the list as they are (12-31)."""
+    if said := _SAY.match(text):
+        text = re.sub(r"\\(.)", lambda m: " " if m[1] in "nrt" else m[1], said[1])
     return " ".join(_MARKS.sub("", re.sub(r"\[([^\]]+)\]\([^)\s]+\)", r"\1", _NOTES.sub("", text))).split())
 
 
@@ -29,7 +33,7 @@ def contacts(gw) -> dict:
     # the talk that waits for you, else the one at work, else the last: an older one's question was hidden behind a newer chat until it ran out
     for s in sorted(gw.sessions(), key=lambda s: 0 if s["id"] in asks else 1 if s["id"] in works else 2):
         if not s["scheduled"]:
-            talks.setdefault(s["model"] if s["model"].startswith("@") else "", s)
+            talks.setdefault(s["model"] if s["model"].startswith("@") or "folder" in s else "", s)
     letters = {"@" + m["from"]: m for m in inbox.unread(gw.project.home, inbox.YOU)}      # the newest from each
     runs: dict[str, dict] = {}
     for r in dashboard.runs(gw.project.home, None, 500):
@@ -57,6 +61,8 @@ def contacts(gw) -> dict:
                 "run": {"ts": dashboard.stamp(run.get("ts")), "ok": bool(run.get("ok")), "text": _said(run)[:2000]} if run else None, **more}
     agents = [row("@" + a.name, (a.name[:1].upper() + a.name[1:]).replace("-", " "), a.about(), every=a.every or "", at=a.at, on=[{k: v} for k, v in a.on], next=gw._next("@" + a.name), isolated=a.isolated, mode=a.mode, auto=a.auto)
               for a in gw.project.agents()[0].values()]
+    agents.extend(row(key, cloud_chat.LABELS[key], "Works in your project, on your subscription",
+                      every="", next=None, isolated=False, mode="agent", auto=False, provider="cloud", brains=brains(key)) for key in gw.apps)
     agents.sort(key=lambda r: ({"asks": 0, "works": 1}.get(r["state"], 2), -r["ts"], r["name"]))
     return {"contacts": [row("", "VaultOne", "Does everything, and calls the others", every="", next=None, isolated=False, mode="agent", auto=gw.project.full_access()), *agents], "doing": live.PLAIN,
             "warnings": gw.project.agents()[1]}

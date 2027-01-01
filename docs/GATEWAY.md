@@ -52,6 +52,43 @@ In agent mode:
   If nobody answers within 5 minutes, the action is **denied**.
 - **Never**: a red notice explains what was blocked.
 
+## Claude and Codex chats
+
+The gateway checks for installed programs at startup. Sign in with the apps themselves.
+Look for `provider: "cloud"` in `GET /api/contacts` and `GET /api/state`. The contact's
+`who` and the model's `name` are `claude` or `codex`. Each task has its own conversation.
+These routes use the same login and CSRF header as other chats.
+
+| Request | Body and result |
+|---|---|
+| `GET /api/projects` | Returns `{"projects":[{"name":"demo","path":"C:/src/demo"}]}` with recent projects first, then nearby Git projects. |
+| `POST /api/sessions` | Send `{"model":"claude","folder":"C:/src/demo","copy":false,"see":["C:/src/demo"],"hide":["private"],"permission":"edits"}`. Only model and folder are required. Returns the session view. |
+| `GET /api/sessions/<id>` | The usual transcript, busy flag, pending cards and event cursor, plus `queued` (array of waiting texts) and `cloud` (the five project settings, actual `cwd`, and `branch`, `kept` or `dropped` when applicable). |
+| `POST /api/sessions/<id>/send` | Send `{"text":"Run the tests"}`. Returns `{"started":true,"queued":false}` or the reverse. Waiting messages emit `queued` with `text` and one-based `position`, then `user` at the start of each turn. |
+| `GET /api/sessions/<id>/events` | Usual event stream including `thinking`, `assistant`, `tool`, `ask`, `notice` and `done`. The last includes `stop`, `reason`, `text` and app-reported `usage`. |
+| `POST /api/approvals/<id>` | Send `{"approve":true}` or `{"approve":false,"words":"Leave this one alone"}` for the card's ID. |
+| `POST /api/sessions/<id>/stop` | Send `{}` to stop the current process tree. Returns `{"ok":true}`. Queued turns still run. |
+| `POST /api/sessions/<id>/permission`, `/see`, `/hide` | Send the matching field, e.g. `{"permission":"ask"}`, `{"see":["C:/src/demo","C:/spec.txt"]}` or `{"hide":["private"]}`. Lists replace the previous selection. Returns `cloud` and `queued`. |
+| `GET /api/sessions/<id>/changes` | Returns `{"files":["M main.py"],"diff":"…","truncated":false}`. Unified diff up to 256,000 bytes against the worktree branch point, project HEAD or last non-Git checkpoint. |
+| `POST /api/sessions/<id>/keep` | Send `{}` to apply a copy's changes uncommitted. A conflict leaves the project untouched. Returns `{"ok":true,"files":[...]}`. Protected paths are left out. A kept copy is read-only. |
+| `POST /api/sessions/<id>/drop` | Send `{}` to remove the worktree and its branch. Returns `{"ok":true}`. The transcript stays. |
+
+Use a Git root with a commit for `copy:true`. The worktree starts at HEAD on
+`vaultone/<id>`. Paths inside the project refer to their counterparts in the copy.
+Change settings, inspect changes and keep or drop while the chat is idle.
+Send `/undo` to restore files or `/new` to start another chat with the same settings
+and receive `{"started":false,"id":"…"}`. Cloud chats accept text only.
+
+The default `edits` approves Ask rules for file edits inside the workspace. Other
+Ask rules show a card. Use `ask` for every Ask or `full` to approve all Asks.
+Never still applies. The project needs a regular DELEGATION.md or one in VaultOne home.
+The folder is shared by default. VaultOne home, .env files and paths listed in
+`{"private":["C:/private"]}` in `<home>/cloud.json` stay private. Hiding a file in
+the project hides Git history too. Commands use Codex filesystem permissions with
+network access and read access to program directories. If Claude cannot use the
+command sandbox, it warns once and asks for each command in every mode.
+**Approving an unsandboxed command allows access beyond the shared files.**
+
 ## Work until done
 
 In a chat with tools, type `/goal The export opens and contains all twelve months`. On an empty

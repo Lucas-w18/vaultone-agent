@@ -41,7 +41,7 @@ from ..scheduler import DAY
 from ..sessions import Session
 from ..teach import Teacher
 from ..tools import Dispatcher, No, ToolResult
-from . import agent_editor, dashboard, gesture, roster, rules, studio, terminal
+from . import agent_editor, cloud_chat, dashboard, gesture, roster, rules, studio, terminal
 
 APPROVAL_TIMEOUT = 300.0
 SID_RE = re.compile(r"^\d{8}-\d{6}-[0-9a-f]{4}$")
@@ -104,6 +104,7 @@ class Live:
     def __init__(self, session: Session, dispatcher: Dispatcher | None):
         self.session = session
         self.dispatcher = dispatcher
+        self.cloud: cloud_chat.Chat | None = None
         self.events: list[dict] = []
         self.cond = threading.Condition()
         self.base = 0                         # id of events[0] after trimming
@@ -151,6 +152,7 @@ class Gateway:
         self.scheduler = scheduler                      # the gateway's own scheduled-agent loop, if running
         self.project = project
         self.registry = project.registry()
+        self.apps = cloud_chat.installed()
         self.skills = project.skills()
         self.agents, self.agent_warnings = project.agents()
         self.approval_timeout = approval_timeout
@@ -229,7 +231,7 @@ class Gateway:
         agents = [{"name": "@" + n, "model": a.model or self.registry.default, "provider": "agent",
                    "default": False, "about": a.about(), "mode": a.mode, "permissions": a.permissions, "isolated": a.isolated}
                   for n, a in self.agents.items()]
-        return agents + [{"name": n, "model": m.model, "provider": m.provider, "default": n == self.registry.default}
+        return agents + cloud_chat.models(self.apps) + [{"name": n, "model": m.model, "provider": m.provider, "default": n == self.registry.default}
                          for n, m in self.registry.models.items() if m.enabled]
 
     # ── agent editor (the phone's Agents screen) ─────────────────────────────
@@ -269,6 +271,8 @@ class Gateway:
     def media_file(self, sid: str, rel: str) -> tuple[str, str]:
         """(path, content type) of a generated file in this session's media/ folder; nothing else."""
         live = self.get(sid)
+        if live.cloud:
+            raise GatewayError("no such media file", 404)
         root = os.path.realpath(os.path.join(live.dispatcher.workspace, "media"))
         path = os.path.realpath(os.path.join(live.dispatcher.workspace, rel))
         ctype = self.MEDIA_TYPES.get(os.path.splitext(path)[1].lower())
@@ -286,6 +290,8 @@ class Gateway:
             path = self._session_path(sid)
             if not path:
                 raise GatewayError("no such session", 404)
+            if (chat := self.get(sid).session.cloud) and chat["copy"] and not chat.get("dropped"):
+                raise GatewayError("Drop the worktree before deleting its chat.", 409)
             self._live.pop(sid, None)
             os.remove(path)
             Path(path).with_suffix(".goal").unlink(missing_ok=True)
@@ -393,6 +399,11 @@ class Gateway:
         return d
 
     def _wrap(self, session: Session) -> Live:
+        if session.cloud:
+            live = Live(session, None)
+            live.cloud = cloud_chat.Chat(self, live)
+            self._live[session.id] = live
+            return live
         ref: list = [None]
         agent = self._agent(session.model)
         live = Live(session, self._dispatcher(ref, agent))
@@ -401,8 +412,12 @@ class Gateway:
         self._live[session.id] = live
         return live
 
-    def create(self, model: str | None, mode: str | None) -> Live:
+    def create(self, model: str | None, mode: str | None, **options) -> Live:
         model = self._check_model(model or self.registry.default)
+        if model in self.apps:
+            session = cloud_chat.create(self, model, options)
+            with self._lock:
+                return self._wrap(session)
         a = self._agent(model)
         # what is set before the first message counts; it can only take tools away from an agent, never give it any
         mode = ("chat" if mode == "chat" else a.mode) if a else self._check_mode(mode or "chat")
@@ -419,7 +434,9 @@ class Gateway:
             path = self._session_path(sid)
             if not path:
                 raise GatewayError("no such session", 404)
-            s = Session.resume(os.path.dirname(path), sid, self.project.system_prompt(self.skills))
+            s = Session.resume(os.path.dirname(path), sid, "")
+            if s.cloud:
+                return self._wrap(s)
             if s.model not in {m["name"] for m in self.models()}:
                 s.model = self.registry.default
             s.messages[0]["content"] = self._prompt(s.model, s.mode)
@@ -450,12 +467,16 @@ class Gateway:
     def describe(self, live: Live) -> dict:
         with self._lock:
             s = live.session
-            return {"id": s.id, "model": s.model, "mode": s.mode, "transcript": self.transcript(live),
+            return {"id": s.id, "model": s.model, "mode": "chat" if s.cloud and s.cloud.get("talk") else s.mode, "transcript": self.transcript(live),
+                    **(live.cloud.view() if live.cloud else {}),
                     "goal_round": max(1, s.goal.p.number) if s.goal.active else 0,
-                    "next_event": live.next_id(), "busy": live.working, "bypass": live.auto,
+                    "next_event": live.next_id(), "busy": live.working, "bypass": s.cloud["permission"] == "full" if s.cloud else live.auto,
                     "pending": [self._pending_view(p) for p in self._pending.values() if p.sid == s.id]}
 
     def set_mode(self, live: Live, mode: str) -> None:
+        if live.cloud:
+            cloud_chat.switch(live, "mode", {"mode": self._check_mode(mode)}, talk=mode == "chat")
+            return
         if self._busy.locked() or live.session.goal.active:
             raise GatewayError("a turn is running; wait for it to finish", 409)
         live.session.set_mode(self._check_mode(mode), self._prompt(live.session.model, mode))
@@ -464,6 +485,9 @@ class Gateway:
     def set_bypass(self, live: Live, on: bool) -> None:
         """The switch under the chat. In the main chat it is full access, kept for every main chat from now on: any folder, commands as the
         owner, no questions. In a chat with an agent it answers yes to what that agent would ask, in this chat."""
+        if live.cloud:
+            cloud_chat.switch(live, "bypass", {"on": on}, permission="full" if on else "edits")
+            return
         if self._agent(live.session.model) is not None:
             live.auto = on
             live.emit("bypass", {"on": on})
@@ -473,7 +497,7 @@ class Gateway:
             json.dump({"enabled": on}, f)
         os.replace(path + ".tmp", path)
         for chat in list(self._live.values()):
-            if self._agent(chat.session.model) is None:
+            if not chat.cloud and self._agent(chat.session.model) is None:
                 chat.dispatcher, chat.auto = self._dispatcher([chat], None), on
                 chat.emit("bypass", {"on": on})
         if on:                                     # the question on the screen is why it was switched on
@@ -490,6 +514,8 @@ class Gateway:
         live.emit("bypass", {"on": live.auto})
 
     def set_model(self, live: Live, model: str) -> None:
+        if live.cloud or model in self.apps:
+            raise GatewayError("Start a new chat to change coding apps.")
         if self._busy.locked() or live.session.goal.active:
             raise GatewayError("a turn is running; wait for it to finish", 409)
         old = self._agent(live.session.model)
@@ -513,6 +539,10 @@ class Gateway:
             text = "(photo)"
         if not text:
             raise GatewayError("empty message")
+        if live.cloud:
+            if images or voice:
+                raise GatewayError("Cloud chats take text messages.")
+            return live.cloud.send(text, wait)
         goal = live.session.goal
         command = not voice and text.partition(" ")[0] == "/goal"
         with goal.lock:
@@ -588,6 +618,8 @@ class Gateway:
 
     def rewind(self, live: Live, form: dict) -> dict:
         """Back to before one of the person's messages. form: {text, nth: counted from the end, files: put the files back too}."""
+        if live.cloud:
+            raise GatewayError("Use /undo for files or /new for a new conversation.")
         text, nth = str(form.get("text") or ""), form.get("nth", 1)
         if type(nth) is not int:
             raise GatewayError("which message?")
@@ -712,9 +744,11 @@ class Gateway:
         if live.dispatcher and (rule := rules.always(live.dispatcher.gate, call.name, call.arguments)):
             p.rule, p.action["always"] = rule, rule[1]
         with self._lock:
+            if live.cloud and (not live.cloud.turn or live.cloud.turn.stopped.is_set()):
+                return No()
             self._pending[p.id] = p
         live.emit("ask", self._pending_view(p))
-        card = live.card or self._card
+        card = None if live.cloud else live.card or self._card
         answered = False
         try:
             if card:                        # an unanswered question kept the card from everything else for five minutes (12-30)
@@ -1106,6 +1140,9 @@ class Gateway:
 
     def shutdown(self) -> None:
         self.gesture.voice.rest()
+        for chat in list(self._live.values()):
+            if chat.cloud:
+                chat.cloud.stop(shutdown=True)
         with self._lock:
             for p in self._pending.values():
                 p.event.set()                 # approved stays False -> deny

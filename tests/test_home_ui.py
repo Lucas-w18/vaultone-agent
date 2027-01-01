@@ -359,3 +359,5 @@ def test_a_line_in_the_list_is_plain_words_without_marks_or_notes_for_the_record
     assert _preview("Done — hook is now a **variation** of: - `one`\n- [two](http://x.y/z)") == "Done — hook is now a variation of: one two"
     assert _preview("Nothing to report [memory: journal.md: condensed] [the harness saw: 3 files read]") == "Nothing to report"
     assert _preview("2 * 3 - 1 is 5, see my__file") == "2 * 3 - 1 is 5, see my__file" and _preview("## Plan") == "Plan"
+    assert _preview('{"say": "No sales yet.\\nThe \\"rose\\" bear waits", "do": []}') == 'No sales yet. The "rose" bear waits'
+    assert _preview('{"say": "cut off in the mid') == "cut off in the mid" and _preview("now: *“how it began”* and *this*") == "now: “how it began” and this"

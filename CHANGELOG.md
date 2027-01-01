@@ -2,6 +2,8 @@
 
 ## 0.5.0 (not released yet)
 
+- **Claude Code and Codex in your chat list**, on the subscriptions you have. Pick a project, tick what they may see, watch the steps, answer questions in the chat, look at the changes. On Windows the limit on what they see is held by the system (Codex's own sandbox), not by asking them nicely.
+- `vaultone helper "task"` runs Codex by default or Claude Code with `--with claude` in a disposable Git clone. Both show their steps and pause for Ask rules. Review the changes and keep them uncommitted or drop the copy.
 - **Fixed: `vaultone-gate on codex` could hold nothing back on Windows.** When the gate was written with its full path, Codex never started it and said nothing.
   Run `vaultone-gate on codex` again in each project and accept the hook under `/hooks`. Claude Code was not affected.
 - The first start is three questions and then a first result: it looks through a folder of yours and says what is in it.
