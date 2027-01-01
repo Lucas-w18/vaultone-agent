@@ -20,6 +20,7 @@ import re
 import shlex
 import shutil
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,6 +43,7 @@ WRITING = threading.Lock()         # one file tool at a time: two agents edited 
 PICTURES = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
 LIST_LIMIT = 500
 GLOB_SCAN_LIMIT = 20_000
+GREP_SECONDS = 60
 _DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 
 
@@ -876,12 +878,15 @@ class Dispatcher:
         root = self._root_for(base)
         wanted = [w for p in _braces((include or "").replace("\\", "/").removeprefix("./")) if p
                   for w in (p, p.replace("**/", ""))]
-        out, searched = [], 0
+        out, searched, end = [], 0, time.monotonic() + GREP_SECONDS
 
         def walk():
             for d, dirs, names in os.walk(base):
                 dirs[:] = [x for x in dirs if not x.startswith(".")]
                 yield from (os.path.join(d, f) for f in names)
+                if time.monotonic() > end:            # a search of C:/ took two minutes, and nobody could stop it
+                    out.append(f"[stopped after {GREP_SECONDS} seconds, before every folder was searched: name a smaller folder]")
+                    return
         for fp in [base] if os.path.isfile(base) else walk():
             if wanted and not _fits(wanted, os.path.basename(fp), [os.path.relpath(fp, base).replace("\\", "/"),
                                                                    self._rel(fp).replace("\\", "/")]):
@@ -902,7 +907,7 @@ class Dispatcher:
                                 return "\n".join(out) + "\n[... limit reached]"
             except (UnicodeDecodeError, OSError):
                 continue
-        if wanted and not searched:
+        if wanted and not searched and not out:
             return f"(no matches: no file in {path} fits include {include!r})"
         return "\n".join(out) or "(no matches)"
 

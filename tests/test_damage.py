@@ -120,3 +120,14 @@ def test_a_bad_edit_keeps_the_jobs_and_is_named_once(temp_home):
     s = Scheduler([], str(temp_home / "schedule_state.json"), reload=reload, sleep=lambda _: None)
     s.run_forever(stop=lambda: len(looks) >= 3)
     assert (temp_home / "errors.log").read_text(encoding="utf-8").count("ValueError: line 3") == 1
+
+
+def test_a_search_of_a_whole_drive_ends_and_says_so(project, monkeypatch):  # noqa: F811
+    from harness import tools
+    d = project.dispatcher(project.skills())
+    for n in ("one", "two"):
+        os.makedirs(os.path.join(d.workspace, n))
+        with open(os.path.join(d.workspace, n, "a.txt"), "w") as f:
+            f.write("fog")
+    monkeypatch.setattr(tools, "GREP_SECONDS", -1)
+    assert "stopped after" in d._t_grep("fog") and "stopped after" in d._t_grep("fog", include="*.py")
