@@ -33,6 +33,8 @@ from dataclasses import dataclass
 
 from . import events, inbox, notify
 from .agents import after_cycle, clock_time, triggers
+from .instructions import read_text
+from .state import _atomic_write
 
 _EVERY = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([smhd]?)\s*$")
 DAY = 86400.0
@@ -158,8 +160,7 @@ class Scheduler:
 
     def _load(self) -> dict:
         try:
-            with open(self.state_path, encoding="utf-8-sig") as f:
-                data = json.load(f)
+            data = json.loads(read_text(self.state_path))
             if not isinstance(data, dict):
                 return {}
             return {name: s for name, s in data.items() if isinstance(s, dict) and isinstance(s.get("last", 0), (int, float))}
@@ -167,10 +168,7 @@ class Scheduler:
             return {}
 
     def _save(self) -> None:
-        tmp = self.state_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(json.dumps(self.state, separators=(",", ":")))
-        os.replace(tmp, self.state_path)
+        _atomic_write(self.state_path, json.dumps(self.state, separators=(",", ":")))
 
     def next_run(self, job: Job) -> float | None:
         s = self.state.get(job.name, {})

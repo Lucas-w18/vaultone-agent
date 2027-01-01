@@ -22,6 +22,7 @@ from pathlib import Path
 import httpx
 
 from ..media import LLAMA
+from ..state import _atomic_write
 
 MEDIA_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
                ".gif": "image/gif", ".mp4": "video/mp4", ".webm": "video/webm",
@@ -203,10 +204,7 @@ def write_text(ws: str, rel: str, text: str) -> dict:
     if os.path.commonpath([root, p]) != root:
         raise NotFound("outside the workspace")
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    tmp = p + ".tmp"
-    with open(tmp, "w", encoding="utf-8", newline="") as f:
-        f.write(text)
-    os.replace(tmp, p)
+    _atomic_write(p, text)
     return {"ok": True, "path": rel, "ts": os.path.getmtime(p)}
 
 

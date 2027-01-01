@@ -29,6 +29,7 @@ from . import bring, engine, pick
 from .doctor import _is_local
 from .init import init_home
 from .instructions import read_text
+from .state import _atomic_write
 
 SECTIONS = ("Do", "Ask", "Never")
 # A new install starts with one rule, the keys file, and everything else asks: each person sets the rest. A preset adds to Do.
@@ -121,7 +122,6 @@ def preset(text: str, name: str) -> str:
 
 
 def _write(path: str, text: str) -> None:
-    from .state import _atomic_write
     if os.path.exists(path):
         shutil.copyfile(path, path + ".bak")
     _atomic_write(path, text)
@@ -192,22 +192,11 @@ def write_models(home: str, entry: dict) -> str:
     return path
 
 
-def _private_write(path: str, text: str) -> None:
-    import tempfile
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.replace(tmp, path)
-    finally:
-        Path(tmp).unlink(missing_ok=True)
-
-
 def save_key(home: str, name: str, value: str) -> None:
     path = os.path.join(home, ".env")
     lines = [ln for ln in (read_text(path).splitlines() if os.path.exists(path) else [])
              if not ln.startswith(name + "=")]
-    _private_write(path, "\n".join([*lines, f"{name}={value}"]) + "\n")
+    _atomic_write(path, "\n".join([*lines, f"{name}={value}"]) + "\n", private=True)
 
 
 def load_keys(home: str) -> None:
@@ -422,7 +411,7 @@ def telegram(home: str, q, say, ask=input, http: httpx.Client | None = None) -> 
                     cfg = json.loads(read_text(path)) if os.path.isfile(path) else {}
                     if not isinstance(cfg, dict):
                         raise ValueError("notify.json must contain an object")
-                    _private_write(path, json.dumps({**cfg, "telegram": {"bot_token": token, "chat_id": str(chat["id"])}}, indent=1))
+                    _atomic_write(path, json.dumps({**cfg, "telegram": {"bot_token": token, "chat_id": str(chat["id"])}}, indent=1), private=True)
                     say(f"Connected. While `vaultone serve` runs, write to @{bot}. It answers nobody but you.")
                     return bot
             if q("Nothing from you yet. Enter to look again, or s to skip").lower().startswith("s"):

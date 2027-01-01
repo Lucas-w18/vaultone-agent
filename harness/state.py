@@ -8,8 +8,11 @@ system prompt; rewritten at session end.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
+import time
+import uuid
 from datetime import UTC, datetime
 
 from .instructions import read_text
@@ -50,11 +53,25 @@ def render(sections: dict[str, str], *, model: str = "", session: str = "", stop
     return "\n".join(lines)
 
 
-def _atomic_write(path: str, text: str) -> None:
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8", newline="") as f:
-        f.write(text)
-    os.replace(tmp, path)
+def _atomic_write(path: str, text: str, private: bool = False) -> None:
+    """The one way to write a small file that others read: whole or not at all. Two taps on one switch wrote the same `.tmp` at once and the second
+    broke (12-31), so each write has a name of its own. `private`: only for this user, where the system knows that."""
+    path = os.path.realpath(path)                    # a link stays a link
+    tmp = f"{path}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600 if private else 0o666), "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        for wait in (0.02, 0.05, 0.2, 0.5, None):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:                  # Windows: somebody reads it, or a virus scanner looks at it, for a moment
+                if wait is None:
+                    raise
+                time.sleep(wait)
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
 
 
 def update_section(path: str, section: str, content: str) -> str:

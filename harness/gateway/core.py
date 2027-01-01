@@ -40,6 +40,7 @@ from ..models.types import ToolCall
 from ..scheduler import DAY
 from ..sessions import Session
 from ..setup import NO_MODEL
+from ..state import _atomic_write
 from ..teach import Teacher
 from ..tools import Dispatcher, No, ToolResult
 from . import agent_editor, cloud_chat, dashboard, gesture, roster, rules, studio, terminal
@@ -499,9 +500,7 @@ class Gateway:
             live.emit("bypass", {"on": on})
             return
         path = os.path.join(self.project.home, "full_access.json")
-        with open(path + ".tmp", "w", encoding="utf-8") as f:
-            json.dump({"enabled": on}, f)
-        os.replace(path + ".tmp", path)
+        _atomic_write(path, json.dumps({"enabled": on}))
         for chat in list(self._live.values()):
             if not chat.cloud and self._agent(chat.session.model) is None:
                 chat.dispatcher, chat.auto = self._dispatcher([chat], None), on
@@ -1148,7 +1147,7 @@ class Gateway:
                 media.Comfy(cfg).free()
 
     def shutdown(self) -> None:
-        self.gesture.voice.rest()
+        self.gesture.voice.rest(now=True)
         for chat in list(self._live.values()):
             if chat.cloud:
                 chat.cloud.stop(shutdown=True)

@@ -6,7 +6,6 @@ description: "How to plan a short vertical product video ad that the local image
 # Planning a UGC product ad the models can render
 
 Studio's drafter reads this whole page as its rules; an agent writing make_ad scenes follows it too.
-Why each rule exists, with the test that taught it: `evidence.md` in this skill.
 
 How a scroll-stopping ad is built (follow it):
 - Structure: hook, then the problem shown (or the demo), then proof (the product visibly working: the before

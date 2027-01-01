@@ -73,3 +73,23 @@ def test_task_subheading_survives_close(tmp_path):
     state.update_section(path, "tasks", tasks)
     Session.create(str(tmp_path / "sessions"), "fake", "").close(path)
     assert state.read(path)["tasks"] == tasks
+
+
+def test_many_writers_and_readers_of_one_file(tmp_path):
+    """Two taps on one switch wrote the same temporary file at once (12-31)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from harness.instructions import read_text
+    from harness.state import _atomic_write
+    path = tmp_path / "f.json"
+    _atomic_write(str(path), "0" * 5000)
+
+    def one(n):
+        if n % 2:
+            _atomic_write(str(path), str(n % 10) * 5000)
+            return True
+        text = read_text(str(path))
+        return len(set(text)) == 1 and len(text) == 5000
+    with ThreadPoolExecutor(8) as pool:
+        assert all(pool.map(one, range(300)))
+    assert [p.name for p in tmp_path.iterdir()] == ["f.json"]

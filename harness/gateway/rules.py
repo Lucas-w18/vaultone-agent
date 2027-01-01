@@ -7,11 +7,11 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
-import os
 import tempfile
 from pathlib import Path
 
 from ..setup import SECTIONS, parse, set_rule
+from ..state import _atomic_write
 
 # what it means -> the tools it stands for, with the rule that covers all of their use
 THINGS = {
@@ -74,9 +74,7 @@ def _save(path: Path, text: str) -> None:
     before = path.read_text(encoding="utf-8")
     if text != before:
         path.with_suffix(".md.bak").write_text(before, encoding="utf-8", newline="\n")
-        tmp = path.with_suffix(".md.tmp")
-        tmp.write_text(text, encoding="utf-8", newline="\n")
-        os.replace(tmp, path)
+        _atomic_write(str(path), text)
 
 
 def always(gate, tool: str, args: dict) -> tuple[str, str] | None:

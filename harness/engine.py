@@ -24,6 +24,9 @@ import zipfile
 
 import httpx
 
+from .instructions import read_text
+from .state import _atomic_write
+
 HOME = ""                                 # the home in use, when it was named on the command line
 RELEASES = "https://api.github.com/repos/ggml-org/llama.cpp/releases"
 TUNED = """; Written by VaultOne. llama.cpp's own settings; change what you like, VaultOne only adds models.
@@ -60,15 +63,14 @@ def folder(home: str) -> str:
 
 def _read(home: str) -> dict:
     try:
-        with open(os.path.join(folder(home), "engine.json"), encoding="utf-8") as f:
-            data = json.load(f)
-            if not isinstance(data, dict):
-                return {}
-            port = data.get("port")
-            if type(port) is not int or not 1 <= port <= 65535:
-                data.pop("port", None)
-                data.pop("pid", None)
-            return data
+        data = json.loads(read_text(os.path.join(folder(home), "engine.json")))
+        if not isinstance(data, dict):
+            return {}
+        port = data.get("port")
+        if type(port) is not int or not 1 <= port <= 65535:
+            data.pop("port", None)
+            data.pop("pid", None)
+        return data
     except (OSError, ValueError):
         return {}
 
@@ -216,8 +218,7 @@ def _wont_start(exe: str) -> str:
 def _save(home: str, **more) -> dict:
     conf = {**_read(home), **more}
     os.makedirs(folder(home), exist_ok=True)
-    with open(os.path.join(folder(home), "engine.json"), "w", encoding="utf-8") as f:
-        json.dump(conf, f, indent=1)
+    _atomic_write(os.path.join(folder(home), "engine.json"), json.dumps(conf, indent=1))
     return conf
 
 

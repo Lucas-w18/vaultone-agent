@@ -13,8 +13,10 @@ import time
 
 from . import board, inbox, notify
 from .gateway import dashboard
+from .instructions import read_text
 from .learn import NOTHING_NEW
 from .scheduler import DAY, QUIET, Job
+from .state import _atomic_write
 
 NAME = "digest"
 UNFINISHED = ("blocked", "step_cap")       # stop reasons of a run that ended without finishing its task
@@ -95,14 +97,12 @@ def job(project, at: str) -> Job:
     def fn() -> str:
         now = time.time()
         try:
-            with open(path, encoding="utf-8") as f:
-                since = float(json.load(f)["sent"])
+            since = float(json.loads(read_text(path))["sent"])
         except (OSError, ValueError, KeyError, TypeError):
             since = now - DAY
         d = collect(project.home, since)
         if any(d.values()) and not notify.send(project.home, "Your day", render(d)):
             raise RuntimeError("no phone service accepted the digest")           # retried; `sent` stays where it was
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump({"sent": now}, f)
+        _atomic_write(path, json.dumps({"sent": now}))
         return f"{len(d['waiting'])} waiting, {len(d['failed'])} failed, {len(d['done'])} done"
     return Job(NAME, DAY, fn, at=at)

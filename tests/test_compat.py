@@ -153,7 +153,7 @@ def test_ad_edit_and_companion_skills_load_without_extra_permissions(gated):
         assert f"- {name}:" in gated.skills.index()
         result = gated.execute(ToolCall("load_skill", {"name": name}))
         assert not result.is_error and gated.skills.get(name).body in result.content
-    evidence = gated.execute(ToolCall("load_skill", {"name": "ugc-ad-shots", "file": "evidence.md"}))
+    evidence = gated.execute(ToolCall("load_skill", {"name": "ad-review", "file": "references/closer-checks.md"}))
     assert not evidence.is_error and evidence.content.strip()
     assert not gated.preapproved
 

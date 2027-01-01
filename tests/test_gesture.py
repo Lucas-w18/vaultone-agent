@@ -167,3 +167,17 @@ def test_a_spoken_line_has_no_way_out_of_its_folder(talk):
     from harness.gateway import GatewayError
     with pytest.raises(GatewayError):
         talk.gw.gesture_voice("../../gateway_token")
+
+
+def test_closing_the_app_does_not_wait_for_a_line_being_spoken(tmp_path, monkeypatch):
+    from harness.gateway.gesture import Voice
+    voice, speaking, go = Voice(str(tmp_path)), threading.Event(), threading.Event()
+    monkeypatch.setattr(voice, "_make", lambda *a: (speaking.set(), go.wait(10)))
+    t = threading.Thread(target=voice.speak, args=("hello",))
+    t.start()
+    assert speaking.wait(5)
+    began = time.monotonic()
+    voice.rest(now=True)
+    assert time.monotonic() - began < 1
+    go.set()
+    t.join(5)

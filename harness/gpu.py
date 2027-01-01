@@ -214,6 +214,8 @@ def give_way(clean=None) -> bool:
         return False
     if clean:
         clean()
+    if mine.get("on_wait"):                     # it stood for 45 seconds without a word, and looked frozen (12-31)
+        mine["on_wait"]()
     _note(mine, on=False)
     _held = None
     _unlock(mine["file"])
@@ -415,7 +417,7 @@ def model_turn(home: str | None = None, *, timeout: float = 3600.0, poll: float 
             began = time.time()
             threading.Thread(target=_watch, args=(over, seen), daemon=True).start()
             try:
-                with _turn(f, home, note, who, doing, owner, soon, kind, since or came):
+                with _turn(f, home, note, who, doing, owner, soon, kind, since or came, on_wait):
                     yield
             finally:
                 if owner or soon:               # while the lock is still ours, or a self-test slips in
@@ -434,13 +436,13 @@ def model_turn(home: str | None = None, *, timeout: float = 3600.0, poll: float 
 
 
 @contextmanager
-def _turn(f, home, note: str, who: str, doing: str, owner: bool, soon: bool, kind: str, came: float):
+def _turn(f, home, note: str, who: str, doing: str, owner: bool, soon: bool, kind: str, came: float, on_wait):
     global _held
     if owner or soon:
         with contextlib.suppress(OSError):  # our wait is over; anyone else still waiting writes it again
             os.remove(note)
     script = os.path.splitext(os.path.basename(sys.argv[0] or "python"))[0]
-    _held = {"file": f, "home": home, "owner": owner, "kind": kind, "came": came,
+    _held = {"file": f, "home": home, "owner": owner, "kind": kind, "came": came, "on_wait": on_wait,
              "note": {"who": who or f"The {script} script", "doing": doing, "since": time.time(), "owner": owner}}
     _note(_held)
     try:

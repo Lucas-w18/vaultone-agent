@@ -14,6 +14,7 @@ Nothing runs while it is asleep, and the captain only thinks after a yes. What a
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -129,12 +130,13 @@ class Voice:
             guard.cancel()
 
     def _stop(self) -> None:
-        if self.worker is not None:
-            self.worker.kill()
-            self.worker = None
+        worker, self.worker = self.worker, None
+        if worker is not None:
+            worker.kill()
 
-    def rest(self) -> None:
-        with self.lock:
+    def rest(self, now: bool = False) -> None:
+        """`now`: the app closes, and a line being spoken is cut off. Waiting for it kept the app closed for half a minute (12-31)."""
+        with contextlib.nullcontext() if now else self.lock:
             self._stop()
 
 

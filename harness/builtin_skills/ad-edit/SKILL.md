@@ -14,7 +14,7 @@ timeline, outside generation prompts. For each line, fill in one row.
 
 Use zero-based export frames and record the frame rate. When you only have a
 plan, leave frame numbers pending. The examples below come from earlier ad
-reviews. Load `load_skill("ugc-ad-shots", file="evidence.md")` for comparisons.
+reviews.
 
 ## Direct the viewer's attention
 
@@ -33,14 +33,14 @@ reviews. Load `load_skill("ugc-ad-shots", file="evidence.md")` for comparisons.
 ## Choose the cut
 
 - [ ] Mark the start of each line that names a feature. Compare the first
-  readable view with that cue at playback speed. In a 24 fps rose bear edit,
+  readable view with that cue at playback speed. In a 24 fps toy edit,
   equal cuts showed ears nine frames early, the bow six late and the whole
-  bear 33 late. Cutting at frames 81, 138 and 183 matched all three cues.
+  toy 33 late. Cutting at frames 81, 138 and 183 matched all three cues.
   Leave the full silhouette visible under the call to action.
 - [ ] If two adjacent shots serve the same purpose, try holding one moving
   take across the join. Compare the background and product size either side
   of the old cut, then watch the far edge through the new ending. A single
-  130-frame arc removed a lamp jump at frame 295 in the bear quiz. A longer
+  130-frame arc removed a lamp jump at frame 295 in a quiz ad. A longer
   feeder pan grew extra ridges. Reject that pan even though the join improved.
 
 ## Decide what the footage supports

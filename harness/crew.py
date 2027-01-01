@@ -582,7 +582,7 @@ def staged(b: dict) -> dict:
         else:
             out.append(x)
     b["set"], b["shots"] = out, _seated(b["shots"], out)
-    thing = b["props"][0]["thing"] if b.get("product") and b.get("props") else ""      # bind() puts it first; by its name the "rose-bear-heart" was not found (12-27)
+    thing = b["props"][0]["thing"] if b.get("product") and b.get("props") else ""      # bind() puts it first; by its name the "red-lamp-small" was not found (12-27)
     ware = next((x for x in out if x["thing"] == thing), None)
     if not ware:
         return b

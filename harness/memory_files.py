@@ -20,6 +20,8 @@ import re
 import tempfile
 from pathlib import Path
 
+from .state import _atomic_write
+
 CHARS_PER_TOKEN = 4
 MEMORY_SHARE = 0.2            # of the context, for all of an agent's memory files together
 MIN_FILE_CHARS = 6000         # every file shows at least this much, on any model
@@ -130,10 +132,7 @@ def condense(path: str, client) -> str | None:
             f.write(older if older.endswith("\n") else older + "\n")
         archive = os.path.basename(f"{stem}.archive{ext}")
         out = f"{CONDENSED} (every entry, word for word: {archive})\n\n{notes}\n\n{recent.lstrip()}"
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8", newline="") as f:
-            f.write(out)
-        os.replace(tmp, path)
+        _atomic_write(path, out)
     return f"{name}: {len(older)} chars of older entries condensed to {len(notes)}, kept in {archive}"
 
 

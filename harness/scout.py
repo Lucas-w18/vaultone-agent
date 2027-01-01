@@ -118,6 +118,8 @@ def look(home: str, http: httpx.Client | None = None) -> str:
     own = http is None
     http = http or httpx.Client(timeout=30, follow_redirects=True)
     try:
+        if all(_get(http, url, limit=1) is None for url in ("https://huggingface.co/api/models", "https://api.github.com/rate_limit")):
+            raise RuntimeError("could not reach huggingface.co or github.com")           # it used to say "nothing new" (12-31)
         text = report(models(http, cfg, seen), releases(http, cfg, known), time.strftime("%Y-%m-%d"))
     finally:
         if own:

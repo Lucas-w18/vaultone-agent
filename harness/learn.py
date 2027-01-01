@@ -25,6 +25,7 @@ import time
 
 from .instructions import read_text
 from .loop import NUDGES
+from .state import _atomic_write
 
 DIR = "learned-skills"
 MAX_SKILL = 8_000
@@ -108,8 +109,7 @@ def _read_json(path: str) -> dict:
     """A JSON file's contents, or {} when it does not exist yet."""
     if not os.path.isfile(path):
         return {}
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+    return json.loads(read_text(path))
 
 
 def mark_used(home: str, skill_dir: str) -> None:
@@ -121,8 +121,7 @@ def mark_used(home: str, skill_dir: str) -> None:
         p = os.path.join(root, ".usage.json")
         usage = _read_json(p)
         usage[os.path.basename(skill_dir)] = time.time()
-        with open(p, "w", encoding="utf-8") as f:
-            json.dump(usage, f)
+        _atomic_write(p, json.dumps(usage))
     except (OSError, ValueError):
         pass
 
@@ -267,9 +266,7 @@ def learn_job(project, every: str = "1d"):
         state = _read_json(state_path)
 
         def save():
-            with open(state_path + ".tmp", "w", encoding="utf-8") as f:
-                json.dump(state, f)
-            os.replace(state_path + ".tmp", state_path)
+            _atomic_write(state_path, json.dumps(state))
         archived, told, reviewed = curate(project.home), [], set()
         for _ in range(MOST_PASSES):
             digest, used = "", []
@@ -346,8 +343,7 @@ def recap_prompt(project, agent, *, defer=False):
                 parts.append(f"### Conversation {n[:-6]}\n{text}")
 
         def save():
-            with open(state_path, "w", encoding="utf-8") as f:
-                json.dump(state, f)
+            _atomic_write(state_path, json.dumps(state))
 
         task = render(parts) if parts else agent.task
         if defer:

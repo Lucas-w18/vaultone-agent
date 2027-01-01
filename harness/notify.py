@@ -21,6 +21,8 @@ import sys
 
 import httpx
 
+from .instructions import read_text
+
 MAX = 1500
 DIGEST_AT = "08:00"
 
@@ -30,8 +32,7 @@ def config(home: str) -> dict:
     if not os.path.isfile(p):
         return {}
     try:
-        with open(p, encoding="utf-8") as f:
-            return json.load(f) or {}
+        return json.loads(read_text(p)) or {}
     except (OSError, ValueError) as e:
         print(f"notify.json unreadable: {e}", file=sys.stderr)
         return {}

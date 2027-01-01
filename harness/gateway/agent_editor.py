@@ -19,6 +19,7 @@ from pathlib import Path
 import yaml
 
 from ..agents import ISOLATED_TOOLS, NAME_RE, Agent, after_cycle, parse, triggers
+from ..state import _atomic_write
 
 FILE_TOOLS = ("read_file", "view_image", "write_file", "edit_file", "list_dir", "glob", "grep", "load_skill", "memory_read",
               "search_sessions", "todo_write", "repo_map", "send", "ask_user",
@@ -199,12 +200,9 @@ def _apply_schedule(front: dict, form: dict, old: dict, task: str) -> None:
 def _write(path: str, front: dict, role: str) -> Agent:
     """Validate under the final name before replacing a working agent."""
     text = "---\n" + yaml.safe_dump(front, sort_keys=False, allow_unicode=True, width=1000) + "---\n" + role + "\n"
-    tmp = path + ".tmp"
     try:
         agent = parse(path, text=text)
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(text)
-        os.replace(tmp, path)
+        _atomic_write(path, text)
         return agent
     except Exception as e:
         raise FormError(f"could not save: {e}") from None

@@ -6,6 +6,9 @@
 - **Setup is careful with what is there.** Running it again keeps your other models, and a download that breaks off changes no settings. A file that arrives with the wrong size is not accepted.
   A key for one service is never sent to another server, and a key or login code is no longer written to the screen by an error or a first start.
 - Schedules: a time that happens twice or not at all when the clocks change is met once, two jobs of one name each get their turn, and `vaultone wake --once` leaves the work to a schedule that already runs.
+- **The app no longer gets stuck when the connection does.** Send works even when the first request of the page got lost, a chat comes back by itself after the app restarts, and a button that failed can be tapped again.
+  Two taps on one switch no longer end in an error, and closing the app does not wait for a voice. What goes wrong is kept in `errors.log`, and `vaultone report` names it without quoting your chats.
+- Two tasks started together in one folder both get an undo point, and a task that waits for the graphics card says so. `vaultone scout` without internet says that, not "nothing new".
 - A taken port, a broken settings file or a missing model is said in a sentence, not in a page of code.
 - **Any other coding agent that speaks [ACP](docs/GATEWAY.md#other-coding-agents-acp)** can be a chat too. **New agent** lists the ones already on your computer, one tap adds them; for any other, one entry in `agents.json`.
 - An approval card for a file shows the edit itself, red out and green in.

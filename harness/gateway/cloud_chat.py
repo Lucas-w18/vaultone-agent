@@ -11,6 +11,7 @@ from .. import acp_client, cloud, helper, notify, wall
 from ..agents import clock_time
 from ..checkpoints import Checkpoints
 from ..helper_apps import APPS, program
+from ..instructions import read_text
 from ..models.types import ToolCall
 from ..scheduler import DAY, Job
 from ..sessions import Session
@@ -200,7 +201,7 @@ def action(gw, sid, name, form=None):
 
 def repeats(gw):
     try:
-        rows = json.loads((Path(gw.project.home) / "cloud_repeats.json").read_bytes())
+        rows = json.loads(read_text(Path(gw.project.home) / "cloud_repeats.json"))
     except (OSError, ValueError):
         return {}
     good = {}
@@ -255,7 +256,7 @@ def tasks(gw, where):
 def limits(gw):
     """What each subscription had left when it was last used: {app: [{name, used, resets}]}. The apps say it; nobody is asked."""
     try:
-        rows = json.loads((Path(gw.project.home) / "cloud_limits.json").read_bytes())
+        rows = json.loads(read_text(Path(gw.project.home) / "cloud_limits.json"))
         return rows if isinstance(rows, dict) else {}
     except (OSError, ValueError):
         return {}

@@ -86,7 +86,10 @@ def _eval_tasks(args, home: str) -> list:
     from .evals import swebench
     names = args.tasks.split(",") if args.tasks else None
     if args.suite == "builtin":
-        return evals.load_tasks(names)
+        try:
+            return evals.load_tasks(names)
+        except ValueError as e:
+            raise SystemExit(str(e)) from None
     tasks = swebench.load(os.path.join(home, "evals", "swe"), {"swe-train": "train", "swe-holdout": "holdout"}.get(args.suite, ""))
     if not tasks:
         raise SystemExit("no SWE-bench tasks yet: run `vaultone eval --setup-swe 40` first")
@@ -165,7 +168,11 @@ def cmd_word(args) -> int:
 def cmd_scout(args) -> int:
     """Look at what is new at the frontier, once."""
     from . import scout
-    print(scout.look(_home(args)) or "nothing new since last time")
+    try:
+        print(scout.look(_home(args)) or "nothing new since last time")
+    except RuntimeError as e:
+        print(e, file=sys.stderr)
+        return 1
     return 0
 
 

@@ -22,7 +22,7 @@ from .browser import available as browser_available
 from .hooks import load as load_hooks
 from .inbox import DIR as INBOX_DIR
 from .inbox import Mailbox
-from .instructions import Loaded, find_repo_root, load_identity, load_instructions, vaultone_home
+from .instructions import Loaded, find_repo_root, load_identity, load_instructions, read_text, vaultone_home
 from .media import config as media_config
 from .models import ModelClient, Registry
 from .notes import DIR as NOTES_DIR
@@ -138,8 +138,7 @@ class Project:
     def full_access(self) -> bool:
         """Has the owner given the main chat full access? Only the main chat: an agent has its own `permissions`."""
         try:
-            with open(self._h("full_access.json"), encoding="utf-8") as f:
-                return json.load(f).get("enabled") is True
+            return json.loads(read_text(self._h("full_access.json"))).get("enabled") is True
         except (OSError, ValueError, AttributeError):
             return False
 

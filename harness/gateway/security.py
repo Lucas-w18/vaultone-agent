@@ -23,6 +23,8 @@ import subprocess
 import threading
 import time
 
+from ..state import _atomic_write
+
 COOKIE = "vaultone_gw"
 COOKIE_MAX_AGE = 400 * 24 * 3600     # browsers cap cookies at 400 days; renewed on every visit, so
                                      # in practice you stay logged in until you log out or rotate the token
@@ -103,11 +105,7 @@ def load_or_create_token(path: str) -> tuple[str, bool]:
 def rotate_token(path: str) -> str:
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     tok = secrets.token_urlsafe(32)
-    tmp = path + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        f.write(tok + "\n")
-    os.replace(tmp, path)
+    _atomic_write(path, tok + "\n", private=True)
     return tok
 
 

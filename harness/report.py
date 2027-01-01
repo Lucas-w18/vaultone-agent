@@ -10,10 +10,14 @@ import getpass
 import os
 import platform
 import re
+import time
+import traceback
 from importlib import metadata
 from urllib.parse import urlsplit
 
 from . import doctor, engine, pick
+from .instructions import read_text
+from .state import _atomic_write
 
 ISSUES = "https://github.com/Lucas-w18/vaultone-agent/issues/new?template=bug_report.yml"
 PRIVATE = ("agents", "mcp.json", "gateway", "home")          # their details name things of the person: only how they are is told
@@ -55,6 +59,28 @@ def _log(home: str) -> list[str]:
     return [re.sub(r"^(\[\d+\] )?[\d.]+ ", "", r)[:220] for r in rows if re.search(r"\berror\b|failed|unable|cannot|out of memory|abort", r, re.I)][-12:]
 
 
+def keep_error(home: str, doing: str) -> None:
+    """The error being handled, in <home>/errors.log. It stood only in a log that every start of the app overwrites (12-31)."""
+    path = os.path.join(home, "errors.log")
+    with contextlib.suppress(OSError):
+        before = read_text(path)[-100_000:] if os.path.isfile(path) else ""
+        _atomic_write(path, f"{before}{time.strftime('%Y-%m-%d %H:%M:%S')} {doing}\n{traceback.format_exc()}\n")
+
+
+def _errors(home: str) -> list[str]:
+    """When and where in our code, and the kind of error: its words may quote a chat."""
+    try:
+        parts = re.split(r"(?m)^(?=\d{4}-\d\d-\d\d \d\d:\d\d:\d\d )", read_text(os.path.join(home, "errors.log")))
+    except OSError:
+        return []
+    out = []
+    for p in parts[-5:]:
+        at, kind = re.findall(r'File ".*[\\/]((?:harness|delegation)[\\/][^"]+)", line (\d+)', p), re.findall(r"(?m)^([A-Za-z_][\w.]*)(?::|$)", p)
+        if at and kind:
+            out.append(f"- {p[:16]} {kind[-1]} at {at[-1][0]}:{at[-1][1]}")
+    return out
+
+
 def text(home: str, models_path: str) -> str:
     try:
         version = metadata.version("vaultone")
@@ -70,6 +96,8 @@ def text(home: str, models_path: str) -> str:
     out += ["", "Checks"]
     for c in doctor.run(home, models_path):
         out.append(f"- {c.status:4} {c.name}" + ("" if c.name.startswith(PRIVATE) else f": {c.detail}"))
+    if errors := _errors(home):
+        out += ["", "Last errors of the app", *errors]
     if log := _log(home):
         out += ["", "Model server", *log]
     return clean("\n".join(out), home)

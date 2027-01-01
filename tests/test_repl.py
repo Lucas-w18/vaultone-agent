@@ -182,3 +182,14 @@ def test_a_goal_goes_on_only_in_its_own_folder(st, tmp_path, monkeypatch):
         repl._go_on(st, said.append)
         st.session.goal.release()
     assert len(started) == 1 and len(said) == 1 and "elsewhere" in said[0]
+
+
+def test_two_runs_started_together_both_have_an_undo_point(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from harness.checkpoints import Checkpoints
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "a.txt").write_text("1", encoding="utf-8")
+    with ThreadPoolExecutor(4) as pool:
+        assert all(pool.map(lambda n: Checkpoints(str(ws), str(tmp_path / "home")).mark(f"before turn: {n}"), range(4)))

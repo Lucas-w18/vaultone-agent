@@ -9,14 +9,33 @@ very large workspaces are skipped rather than slowed down.
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import os
 import shutil
 import subprocess
 
+from .gpu import file_lock
+
 MAX_FILES = 20_000
 MAX_BYTES = 500_000_000         # copying a few videos or model files takes minutes, and a run waits for it
 TURN = "before turn: "
+
+
+def _alone(fn):
+    """One at a time in a store: of two runs started together in a folder, the second had no undo point (12-31)."""
+    @functools.wraps(fn)
+    def one(self, *args):
+        if self._held or not self.available:
+            return fn(self, *args)
+        os.makedirs(os.path.dirname(self.store), exist_ok=True)
+        with file_lock(self.store + ".lock", timeout=120, busy="another task is saving this folder"):
+            self._held = True
+            try:
+                return fn(self, *args)
+            finally:
+                self._held = False
+    return one
 
 
 class Checkpoints:
@@ -25,6 +44,7 @@ class Checkpoints:
         key = hashlib.sha256(os.path.normcase(self.ws).encode()).hexdigest()[:16]
         self.store = os.path.join(home, "checkpoints", key)
         self.git_exe = shutil.which("git")
+        self._held = False
 
     @property
     def available(self) -> bool:
@@ -55,6 +75,7 @@ class Checkpoints:
                 total += os.lstat(os.path.join(self.ws, f)).st_size
         return total
 
+    @_alone
     def snapshot(self, label: str) -> str | None:
         """Commit the workspace if it changed. Returns the commit id, or None."""
         if not self.available:
@@ -71,6 +92,7 @@ class Checkpoints:
         self._git("commit", "-q", "--allow-empty", "-m", label[:200])
         return self._git("rev-parse", "HEAD").strip()
 
+    @_alone
     def diff(self) -> str:
         """What changed since the last snapshot, new files included."""
         if not self.available or not os.path.isdir(self.store):
@@ -78,6 +100,7 @@ class Checkpoints:
         self._git("add", "-A")
         return self._git("diff", "--cached", "HEAD")
 
+    @_alone
     def mark(self, label: str) -> str:
         """The files as they are now, as a commit to come back to; "" where nothing is kept."""
         sha = self.snapshot(label)
@@ -85,6 +108,7 @@ class Checkpoints:
             return sha or ""                           # not committed though changed: the folder is too large to keep
         return self._git("rev-parse", "HEAD", check=False).strip()
 
+    @_alone
     def back_to(self, sha: str) -> None:
         """Every file of the workspace as it was at `sha`. What is there now is committed first."""
         if not sha or not self.available or self._git("cat-file", "-t", sha, check=False).strip() != "commit":
@@ -100,6 +124,7 @@ class Checkpoints:
         out = self._git("log", "--format=%H %s", check=False)
         return [(ln[:40], ln[41:]) for ln in out.splitlines() if ln[41:].startswith(TURN)]
 
+    @_alone
     def undo(self) -> str:
         """Back to the workspace as it was before the last turn that changed it."""
         if not self.available:

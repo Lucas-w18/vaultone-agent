@@ -20,7 +20,7 @@ async function api(method, path, body) {
     opt.headers["Content-Type"] = "application/json";
     opt.body = JSON.stringify(body || {});
   }
-  const r = await fetch(path, opt);
+  const r = await fetch(path, opt).catch(() => { throw new Error("No connection to your computer. Try again in a moment."); });
   if (r.status === 401) { location.reload(); throw new Error("logged out"); }
   const ver = r.headers.get("X-App-Version");          // the PC has a newer app: load it (once a minute at most)
   if (ver && ver !== APP_VERSION && !(typeof gesture !== "undefined" && gesture.on) && Date.now() - Number(load("reloaded") || 0) > 60000) {
@@ -275,7 +275,7 @@ function onEvent(e) {
     case "done":
       streamEl = null; setBusy(false);
       if (d.stop && d.stop !== "done" && d.stop !== "error") info("stopped: " + d.stop + (d.reason ? " — " + d.reason : ""));
-      refreshSessions();
+      refreshSessions().catch(() => {});
       break;
   }
   conversation?.event(e.kind, d);
@@ -285,10 +285,13 @@ function subscribe(after) {
   if (es) es.close();
   const mine = sid;
   es = new EventSource(`/api/sessions/${mine}/events?after=${after}`);
-  es.onmessage = (m) => { try { onEvent(JSON.parse(m.data)); } catch (err) {} };
+  const line = es;
+  es.onmessage = (m) => { try { onEvent(JSON.parse(m.data)); } catch (err) { console.error(err); } };
   // a restarted app counts its events from 0 and has forgotten a message that stood in line: the page waited for it for ever (12-30)
   let lost = false;
-  es.onerror = () => { lost = true; };
+  // an error page in place of the app (a proxy while it restarts) ends the line for good, and the chat stood still until a reload (12-31)
+  const again = (wait) => setTimeout(() => { if (es === line && sid === mine) openSession(mine).catch(() => again(Math.min(wait * 2, 60000))); }, wait);
+  es.onerror = () => { lost = true; if (line.readyState === EventSource.CLOSED) again(2000); };
   es.onopen = async () => {
     if (!lost || sid !== mine) return;
     const waited = busy, said = [...logEl.querySelectorAll(".msg.user")].pop()?.textContent || "";
@@ -437,10 +440,6 @@ async function send(ev) {
 
 async function init() {
   initHome();
-  await Promise.all([refreshSessions(), refreshHome()]);
-  const was = history.state && "who" in history.state ? history.state : wide.matches ? { who: people[0]?.who || "" } : null;
-  if (was) await backTo(was);
-
   $("composer").addEventListener("submit", send);
   $("photo").addEventListener("change", pickPhotos);
   $("mic").onclick = speak;
@@ -478,6 +477,14 @@ async function init() {
   for (const b of document.querySelectorAll(".modes button")) {
     b.onclick = () => sid ? api("POST", `/api/sessions/${sid}/mode`, { mode: b.dataset.mode }).catch((err) => toast(err.message)) : setMode(b.dataset.mode);
   }
+  // the buttons work before the first answer is here: a phone that had no connection for a second when it opened the app could not send until a reload (12-31)
+  const at = visit;
+  for (let wait = 1000; ; wait = Math.min(wait * 2, 15000)) {
+    try { await Promise.all([refreshSessions(), refreshHome()]); break; }
+    catch (e) { if (wait < 2000) toast(e.message); await new Promise((ok) => setTimeout(ok, wait)); }
+  }
+  const was = history.state && "who" in history.state ? history.state : wide.matches ? { who: people[0]?.who || "" } : null;
+  if (was && at === visit) await backTo(was);
 }
 
 // ── shared helpers for the tabs ──────────────────────────────────────────
@@ -539,7 +546,11 @@ function section(parent, title, open) {
 }
 function btn(text, cls, fn) {
   const b = el("button", cls || null, text);
-  b.onclick = (e) => { e.stopPropagation(); Promise.resolve(fn(b)).catch((err) => toast(err.message)); };
+  b.onclick = (e) => {
+    e.stopPropagation();
+    const was = b.textContent;
+    Promise.resolve(fn(b)).catch((err) => { toast(err.message); if (b.disabled) { b.disabled = false; b.textContent = was; } });   // it can be tapped again
+  };
   return b;
 }
 function toast(text) {

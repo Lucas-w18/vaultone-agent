@@ -27,6 +27,7 @@ from dataclasses import asdict, dataclass, field
 
 from .gpu import file_lock
 from .inbox import MAIN, YOU
+from .state import _atomic_write
 
 FILE = "board.md"
 TOOLS = ("board_list", "board_post", "board_claim", "board_finish")
@@ -138,19 +139,6 @@ def _expire(items: list[str | Task]) -> None:
             t.status, t.who, t.ts = "open", "", ""
 
 
-def _replace(path: str, text: str) -> None:
-    with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
-    for wait in (0.05, 0.2, 0.5, None):
-        try:
-            os.replace(path + ".tmp", path)
-            return
-        except PermissionError:                      # Windows: an editor or virus scanner has it open for a moment
-            if wait is None:
-                raise
-            time.sleep(wait)
-
-
 @contextmanager
 def _board(home: str) -> Iterator[list[str | Task]]:
     """The board's items, locked. Changes are saved on leaving, unless an error was raised."""
@@ -172,7 +160,7 @@ def _board(home: str) -> Iterator[list[str | Task]]:
         yield items
         after = _render(items)
         if after != before:
-            _replace(path, after)
+            _atomic_write(path, after)
 
 
 # ── shared steps ─────────────────────────────────────────────────────────────

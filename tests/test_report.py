@@ -29,3 +29,18 @@ def test_the_report_names_the_facts_but_not_agents_and_connectors(tmp_path, monk
     got = "\n".join(said)
     assert "big-one (elsewhere" in got and "llama.cpp b99" in got and "\nE error: out of memory" in got and "all fine" not in got and "Nothing was sent" in got
     assert not [x for x in ("divorce", "my-bank", "my-firm", home) if x in got]
+
+
+def test_an_error_of_the_app_is_kept_and_told_without_its_words(tmp_path):
+    for _ in range(2):
+        try:
+            report.clean(None)
+        except Exception:
+            report.keep_error(str(tmp_path), "POST /api/x")
+    try:
+        raise ValueError("what somebody wrote in a chat")
+    except ValueError:
+        report.keep_error(str(tmp_path), "POST /api/y")
+    assert "what somebody wrote" in (tmp_path / "errors.log").read_text(encoding="utf-8")
+    told = report._errors(str(tmp_path))
+    assert len(told) == 2 and "report.py:" in told[0] and not any("somebody" in t for t in told)

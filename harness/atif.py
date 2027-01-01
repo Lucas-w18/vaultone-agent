@@ -9,6 +9,8 @@ import os
 from datetime import UTC, datetime
 from importlib import metadata
 
+from .state import _atomic_write
+
 
 def version() -> str:
     try:
@@ -62,6 +64,4 @@ class Recorder:
         self.doc["final_metrics"] = {"total_steps": len(spent),
                                      "total_prompt_tokens": sum(m.get("prompt_tokens", 0) for m in spent),
                                      "total_completion_tokens": sum(m.get("completion_tokens", 0) for m in spent)}
-        with open(self.path + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(self.doc, f, ensure_ascii=False)
-        os.replace(self.path + ".tmp", self.path)
+        _atomic_write(self.path, json.dumps(self.doc, ensure_ascii=False))

@@ -22,6 +22,7 @@ from collections.abc import Callable
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from .. import report
 from ..models import ConfigError, ModelError
 from . import cloud_chat, pair
 from .core import Gateway, GatewayError
@@ -151,7 +152,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self._err(502, str(e)[:500])
             else:
                 traceback.print_exc()
-                self._err(500, "that went wrong on the PC; its log says why")
+                report.keep_error(self.gw.project.home, f"{self.command} {urllib.parse.urlsplit(self.path).path}")
+                self._err(500, "That went wrong on the PC. errors.log in VaultOne's folder says why.")
 
     do_GET = do_HEAD = do_POST = _dispatch
 

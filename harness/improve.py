@@ -27,6 +27,7 @@ import time
 
 from . import evals, friction
 from .gpu import model_turn
+from .state import _atomic_write
 
 MAX_CHARS = 2500
 START, END = "<!-- vaultone improve: start -->", "<!-- vaultone improve: end -->"
@@ -229,7 +230,4 @@ def _read(path: str) -> str:
 
 
 def _write(path: str, text: str) -> None:
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(text.rstrip() + "\n")
-    os.replace(tmp, path)
+    _atomic_write(path, text.rstrip() + "\n")

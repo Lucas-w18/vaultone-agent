@@ -11,12 +11,12 @@ def test_ampersand_and_runs():
 
 
 def test_edges_trimmed_and_non_latin_dropped():
-    assert slugify("  ***Rose Bear***  ") == "rose-bear"
+    assert slugify("  ***Red Lamp***  ") == "red-lamp"
     assert slugify("熊 Bear 🐻") == "bear"
 
 
 def test_cut_at_word_boundary():
-    assert slugify("Everbloom rose bear with gift box and card", max_len=20) == "everbloom-rose-bear"
+    assert slugify("Everbright red lamp with gift box and card", max_len=20) == "everbright-red-lamp"
     assert slugify("abcdefghijklmnopqrstuvwxyz", max_len=10) == "abcdefghij"
 
 
