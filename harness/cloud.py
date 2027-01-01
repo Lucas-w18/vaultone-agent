@@ -1,5 +1,8 @@
 """One persistent CLI chat turn, translated into the loop's messages and events."""
+import base64
+import contextlib
 import json
+import os
 import re
 import tempfile
 import threading
@@ -7,7 +10,7 @@ from pathlib import Path
 
 from . import helper, wall
 from .checkpoints import checkpoint
-from .helper_apps import APPS, Unchecked, _plain
+from .helper_apps import APPS, PNG, Unchecked, _plain
 from .models.types import ToolCall
 
 UNKNOWN = re.compile(r"(?:no (?:saved |previous )?(?:conversation|session|thread) (?:found|with)|"
@@ -38,16 +41,41 @@ def save(session, **changes):
         session.cloud = chat
 
 
+def claude_limits(info):
+    windows = info.get("unifiedWindows") or {}
+    return [dict(name=name, used=windows[key]["utilization"], resets=windows[key]["resetsAt"])
+            for key, name in (("five_hour", "5 hours"), ("seven_day", "Week")) if {"utilization", "resetsAt"} <= set(windows.get(key) or {})]
+
+
+def codex_limits(ident):
+    """`codex exec` keeps its limits out of what it prints, and writes them into its own record of this chat."""
+    root = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "sessions"
+    for path in sorted(root.glob(f"*/*/*/rollout-*{ident}.jsonl"), reverse=True)[:1]:
+        with path.open("rb") as f:
+            f.seek(max(0, path.stat().st_size - 200_000))
+            lines = [x for x in f.read().splitlines() if b'"rate_limits":{' in x]
+        if lines:
+            with contextlib.suppress(ValueError, KeyError, TypeError):
+                rows = json.loads(lines[-1])["payload"]["rate_limits"]
+                return [dict(name="5 hours" if r["window_minutes"] <= 300 else "Week", used=r["used_percent"] / 100, resets=r["resets_at"])
+                        for r in (rows["primary"], rows["secondary"]) if r]
+    return []
+
+
 class Turn:
-    def __init__(self, session, emit):
+    def __init__(self, session, emit, lock=None):
         self.session, self.emit = session, emit
+        self.lock = lock or contextlib.nullcontext()
+        self.chat = session.cloud                 # save replaces this dict when a switch changes mid-turn
         self.stopped = threading.Event()
         self.proc = None
         self.calls = {}
         self.step = 1
-        self.text = self.error = ""
+        self.text = self.error = self.pending = ""
         self.usage = {}
         self.complete = False
+        self.limits = []
+        self.images = []                          # base64, as the phone sent them
 
     def stop(self):
         self.stopped.set()
@@ -60,8 +88,15 @@ class Turn:
         self.session.messages.append(msg)
 
     def say(self, text="", calls=None):
-        self.message("assistant", text, **({"tool_calls": calls} if calls else {}))
-        self.emit("assistant", dict(text=text, thinking="", calls=calls or [], usage=self.usage))
+        # A reconnect takes the transcript and event cursor together under this lock.
+        with self.lock:
+            self.message("assistant", text, **({"tool_calls": calls} if calls else {}))
+            self.emit("assistant", dict(text=text, thinking="", calls=calls or [], usage=self.usage))
+
+    def flush(self):
+        if self.pending:
+            self.text, self.pending = self.pending, ""
+            self.say(self.text)
 
     def warn(self, key, text):
         if not self.session.cloud.get(key):
@@ -78,6 +113,14 @@ class Turn:
                 if self.session.cloud.get("resume"):
                     self.say(RESTARTED)
                 save(self.session, resume=ident)
+        if kind == "stream_event":
+            words = raw.get("event", {}).get("delta", {}).get("text")
+            if words and not raw.get("parent_tool_use_id"):
+                self.pending += words
+                self.emit("delta", {"text": words})
+            return
+        if kind == "rate_limit_event":
+            self.limits = claude_limits(raw.get("rate_limit_info") or {}) or self.limits
         if raw.get("usage"):
             self.usage = raw["usage"]
         if kind == "stderr" and (UNKNOWN.search(raw["message"]) or LIMIT.search(raw["message"])):
@@ -112,12 +155,21 @@ class Turn:
         self.step += 1
         self.emit("thinking", {"step": self.step})
 
+    def photos(self, folder):
+        paths = []
+        for n, image in enumerate(self.images):
+            raw = base64.b64decode(image)
+            paths.append(folder / f"photo-{n}{'.png' if raw.startswith(PNG) else '.jpg'}")
+            paths[-1].write_bytes(raw)
+        return paths
+
     def watch(self, proc, app, text):
         with proc.stdin:
-            proc.stdin.write(text)
+            proc.stdin.write(app.say(text, self.images))
         for event, item in helper._steps(proc, app, self.observe):
             kind = item["type"]
             if kind == "agent_message":
+                self.pending = ""
                 self.text = item["text"]
                 self.say(self.text)
             elif kind == "turn.completed":
@@ -134,7 +186,7 @@ class Turn:
             raise ValueError(self.error or self.text or f"{app.name} exited before finishing.")
 
     def attempt(self, home, apps, text, ask, resume, policy):
-        chat, name = self.session.cloud, self.session.model
+        chat, name = self.chat, self.session.model
         if policy["git"]:
             self.warn("git_notice", "This folder has hidden files. Git history is hidden too.")
         with tempfile.TemporaryDirectory(dir=home) as tmp:
@@ -142,10 +194,11 @@ class Turn:
             (folder / "checks").mkdir()
             (folder / "questions").mkdir()
             app = APPS[name](folder, Path(chat["cwd"]))
-            options = dict(resume=resume, brain=chat.get("brain", ""))
+            options = dict(resume=resume, brain=chat.get("brain", ""), photos=self.photos(folder))
             if name == "codex":
-                options["settings"] = wall.settings(policy, home)
+                options["settings"] = [*wall.settings(policy, home), *wall.codex_docs(policy)]
             else:
+                (folder / "instructions.md").write_text(wall.instructions(policy), encoding="utf-8")
                 policy["sandbox"] = wall.sandbox(apps.get("codex"), policy, home, folder)
                 if not policy["sandbox"]:
                     self.warn("sandbox_notice", "Command sandbox unavailable. Claude will ask before every command, which can access files outside this folder.")
@@ -159,7 +212,7 @@ class Turn:
                     self.watch(proc, app, text)
 
     def start(self, home, apps, text, ask):
-        policy = wall.room(home, self.session.cloud)
+        policy = wall.room(home, self.chat)
         if self.stopped.is_set():
             return
         if self.session.model not in apps:
@@ -169,7 +222,7 @@ class Turn:
             self.attempt(home, apps, text, ask, resume, policy)
         except ValueError:
             # Replaying after a tool ran could perform the same edit twice.
-            if (not resume or self.step > 1 or self.text or self.stopped.is_set()
+            if (not resume or self.step > 1 or self.text or self.pending or self.stopped.is_set()
                     or not UNKNOWN.search(self.error) or LIMIT.search(self.error)):
                 raise
             save(self.session, resume="")
@@ -191,6 +244,10 @@ class Turn:
         except Exception as exc:
             reason = helper.UNCHECKED if isinstance(exc, (Unchecked, json.JSONDecodeError, KeyError, TypeError)) else str(exc)
             stop = "error"
+        self.flush()
+        if self.session.model == "codex" and (ident := self.session.cloud.get("resume")):
+            with contextlib.suppress(OSError):
+                self.limits = codex_limits(ident)
         if self.stopped.is_set():
             stop, reason = "stopped", "Stopped."
         if stop in ("error", "stopped") and reason != self.text:

@@ -8,7 +8,7 @@ PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32700, -32600,
 
 
 @contextlib.contextmanager
-def stdio(inp=None, out=None):
+def stdio(inp=None, out=None, *, client=False):
     inp, out = inp or sys.stdin.buffer, out or sys.stdout.buffer
     lock = threading.Lock()
 
@@ -22,10 +22,13 @@ def stdio(inp=None, out=None):
             if line.strip():
                 try:
                     yield json.loads(line)
-                except ValueError:
+                except ValueError as exc:
+                    if client:
+                        raise ValueError("Invalid JSON from ACP agent.") from exc
                     send(error(None, PARSE_ERROR, "parse error"))
 
-    with contextlib.redirect_stdout(sys.stderr):
+    # A client owns child pipes. Redirecting the gateway's stdout would affect every thread.
+    with contextlib.nullcontext() if client else contextlib.redirect_stdout(sys.stderr):
         yield messages(), send
 
 

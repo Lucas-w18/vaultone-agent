@@ -61,8 +61,10 @@ def contacts(gw) -> dict:
                 "run": {"ts": dashboard.stamp(run.get("ts")), "ok": bool(run.get("ok")), "text": _said(run)[:2000]} if run else None, **more}
     agents = [row("@" + a.name, (a.name[:1].upper() + a.name[1:]).replace("-", " "), a.about(), every=a.every or "", at=a.at, on=[{k: v} for k, v in a.on], next=gw._next("@" + a.name), isolated=a.isolated, mode=a.mode, auto=a.auto)
               for a in gw.project.agents()[0].values()]
-    agents.extend(row(key, cloud_chat.LABELS[key], "Works in your project, on your subscription",
-                      every="", next=None, isolated=False, mode="agent", auto=False, provider="cloud", brains=brains(key)) for key in gw.apps)
+    left = cloud_chat.limits(gw) if gw.apps else {}
+    agents.extend(row(key, cloud_chat.label(gw.apps, key), "Works in your project, on your subscription",
+                      every="", next=None, isolated=False, mode="agent", auto=False, provider="cloud",
+                      brains=brains(key) if key in cloud_chat.LABELS else app["brains"], limits=left.get(key, [])) for key, app in gw.apps.items())
     agents.sort(key=lambda r: ({"asks": 0, "works": 1}.get(r["state"], 2), -r["ts"], r["name"]))
     return {"contacts": [row("", "VaultOne", "Does everything, and calls the others", every="", next=None, isolated=False, mode="agent", auto=gw.project.full_access()), *agents], "doing": live.PLAIN,
-            "warnings": gw.project.agents()[1]}
+            "warnings": [*gw.project.agents()[1], *gw.acp_warnings]}

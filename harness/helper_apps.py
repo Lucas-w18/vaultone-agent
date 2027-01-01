@@ -1,4 +1,5 @@
 """Start each helper CLI and translate its event stream to the steps saved by VaultOne."""
+import base64
 import json
 import os
 import re
@@ -9,6 +10,9 @@ from pathlib import Path
 from .helper_questions import WAIT
 
 TIMEOUT = WAIT + 30
+
+
+PNG = b"\x89PNG"
 
 
 class Unchecked(Exception):
@@ -63,15 +67,18 @@ class Codex:
         self.cloud = workspace is not None
         self.workspace = workspace or folder / "copy"
 
-    def argv(self, command, *, resume=None, settings=(), brain=""):
+    def argv(self, command, *, resume=None, settings=(), brain="", photos=()):
         quoted = "'" + command + "'" if "'" not in command else json.dumps(command, ensure_ascii=False)
         hook = f'type="command",timeout={TIMEOUT},command={quoted}'
         config = 'hooks.PreToolUse=[{matcher="*",hooks=[{' + hook + '}]}]'
         args = ["exec", "--json", "--ephemeral", "-C", str(self.workspace)]
         if resume is not None:
-            args = ["exec", *(["resume", resume] if resume else []), "--json", "--skip-git-repo-check", *(["-m", brain] if brain else []), *settings]
+            args = ["exec", *(["resume", resume] if resume else []), "--json", "--skip-git-repo-check", *(["-m", brain] if brain else []), *(f"--image={p}" for p in photos), *settings]
         return [*args, "-c", config,
                 "--dangerously-bypass-hook-trust", "-"]
+
+    def say(self, text, _images=()):
+        return text
 
     def probe(self, command):
         return ["powershell", "-NoProfile", "-Command", command] if os.name == "nt" else ["sh", "-c", command]
@@ -129,7 +136,7 @@ class Claude:
         self.workspace = workspace or folder / "copy"
         self.last = ""
 
-    def argv(self, command, *, resume=None, brain=""):
+    def argv(self, command, *, resume=None, brain="", photos=()):
         # Inline JSON loses its quotes when the Windows launcher is claude.cmd.
         settings = self.folder / "settings.json"
         hook = dict(type="command", command=command, timeout=TIMEOUT)
@@ -137,8 +144,19 @@ class Claude:
         persistence = ["--no-session-persistence"] if resume is None else (["--resume", resume] if resume else [])
         # Git's bash does not start behind the Windows wall (0xC0000142, measured 12-31); PowerShell does.
         shells = ["--disallowedTools", "Bash"] if os.name == "nt" and self.cloud else []
-        return ["-p", "--output-format", "stream-json", "--verbose", *shells, "--setting-sources", "",
-                "--strict-mcp-config", *persistence, *(["--model", brain] if brain else []), "--settings", str(settings)]
+        live = ["--include-partial-messages"] if self.cloud else []      # the words as they are written
+        # Its own settings stay out (--setting-sources ""), and with them the folder's CLAUDE.md: it is given by hand.
+        said = self.folder / "instructions.md"
+        told = ["--append-system-prompt-file", str(said)] if said.is_file() and said.stat().st_size else []
+        return ["-p", "--output-format", "stream-json", "--verbose", *told, *live, *shells, "--setting-sources", "",
+                "--strict-mcp-config", *persistence, *(["--model", brain] if brain else []), *(["--input-format", "stream-json"] if photos else []), "--settings", str(settings)]
+
+    def say(self, text, images=()):
+        if not images:
+            return text
+        kind = lambda i: "image/png" if base64.b64decode(i[:16]).startswith(PNG) else "image/jpeg"       # noqa: E731
+        shown = [dict(type="image", source=dict(type="base64", media_type=kind(i), data=i)) for i in images]
+        return json.dumps(dict(type="user", message=dict(role="user", content=[*shown, dict(type="text", text=text)]))) + "\n"
 
     def probe(self, command):
         return f'cmd /d /s /c "{command}"' if os.name == "nt" else ["sh", "-c", command]

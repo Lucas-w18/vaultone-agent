@@ -175,10 +175,18 @@ function freshTalk(w) {
   if (!wide.matches) return;
   $("text").focus();
 }
-async function ensureSession() {                // the chat's id: hold on to it, `sid` changes when another one is opened
-  if (sid) return sid;
+let creating = null;
+function ensureSession() {
+  if (sid) return Promise.resolve(sid);
+  if (creating?.at !== visit) {
+    const at = visit;
+    creating = { at, id: createSession().finally(() => { if (creating?.at === at) creating = null; }) };
+  }
+  return creating.id;
+}
+async function createSession() {
   const at = visit, s = await api("POST", "/api/sessions", { model: who || ($("model").value.startsWith("@") ? null : $("model").value), mode: document.querySelector(".modes button.on")?.dataset.mode || "agent", ...cloudForm() });
-  if (at !== visit || !await openSession(s.id)) throw new Error("Not sent: you opened another chat.");
+  if (at !== visit || !await openSession(s.id, s)) throw new Error("Not sent: you opened another chat.");
   return s.id;
 }
 

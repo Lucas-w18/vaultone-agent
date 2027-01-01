@@ -222,7 +222,7 @@ function onEvent(e) {
     case "thinking": setBusy(true); drawHead("Thinking"); break;
     case "delta":
       if (!streamEl) { streamEl = add(el("div", "msg assistant", "")); drawHead("Writing"); }
-      streamEl.textContent += d.text;
+      streamEl.append(d.text);
       if (nearBottom()) logEl.scrollTop = logEl.scrollHeight;
       break;
     case "assistant": {
@@ -234,8 +234,8 @@ function onEvent(e) {
         drawHead(doing[name] || "Using " + name);
       } else {
         foldSteps();
-        if (streamEl) { streamEl.textContent = d.text; streamEl = null; }
-        else if (d.text) add(el("div", "msg assistant", d.text));
+        if (streamEl) { const stick = nearBottom(); streamEl.replaceWith(rich(d.text)); streamEl = null; if (stick) logEl.scrollTop = logEl.scrollHeight; }
+        else if (d.text) add(rich(d.text));
         stats(d.usage);
       }
       break;
@@ -281,8 +281,8 @@ function subscribe(after) {
   };
 }
 
-async function openSession(id) {
-  const at = ++visit, s = await api("GET", "/api/sessions/" + id);
+async function openSession(id, created) {
+  const at = ++visit, s = created || await api("GET", "/api/sessions/" + id);
   if (at !== visit) return false;                // another chat was opened meanwhile: this answer would take its place
   conversation?.stop();
   sid = s.id;
@@ -293,7 +293,7 @@ async function openSession(id) {
     if (t.role === "tool") step(el("div", "line", t.text), false);
     else if (t.role === "media") showMedia(t.text);
     else if (t.role === "assistant" && (s.transcript[i + 1] || {}).role === "tool") step(el("p", "aside", t.text));
-    else { foldSteps(); if (t.role === "user") said(t.text); else add(el("div", "msg " + t.role, t.text)); }
+    else { foldSteps(); if (t.role === "user") said(t.text); else add(t.role === "assistant" ? rich(t.text) : el("div", "msg " + t.role, t.text)); }
   });
   for (const p of s.pending) askCard(p);
   sidModel = s.model;
@@ -399,8 +399,15 @@ async function send(ev) {
   const images = photos, to = who;
   t.value = ""; photos = []; showPhotos();      // gone from the field at once: what you type or attach meanwhile is the next message
   try {
+    if (room && ticking) {
+      const at = visit;
+      await ticking;
+      if (at !== visit) throw new Error("Not sent: you opened another chat.");
+    }
+    const other = creating?.at === visit ? "" : both, form = other && cloudForm();
     const id = await ensureSession();
     await api("POST", `/api/sessions/${id}/send`, images.length ? { text, images } : { text });
+    if (other) await alsoAsk(id, text, images, other, form);
   } catch (e) {                                 // not sent: back to where it was, before anything newer
     const now = to === who ? { text: t.value, photos } : drafts[to] || { text: "", photos: [] };
     const back = { text: [text, now.text].filter(Boolean).join("\n"), photos: [...images, ...now.photos] };
@@ -420,7 +427,13 @@ async function init() {
   $("mic").onclick = speak;
   window.speechSynthesis?.getVoices();  // Chrome populates the local list asynchronously.
   $("bypass").onclick = async () => {
-    try { const id = await ensureSession(); setBypass((await api("POST", `/api/sessions/${id}/bypass`, { on: $("bypass").getAttribute("aria-pressed") !== "true" })).bypass); }
+    try {
+      const on = $("bypass").getAttribute("aria-pressed") !== "true";
+      if (room && !sid) return setBypass(on);
+      const id = await ensureSession();
+      const result = await api("POST", `/api/sessions/${id}/bypass`, { on });
+      if (id === sid) setBypass(result.bypass);
+    }
     catch (e) { toast(e.message); }
   };
   $("voice").onclick = () => {

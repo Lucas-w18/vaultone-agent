@@ -62,6 +62,7 @@ TOOL_CSP = ("sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inlin
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 STATIC = {"/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/home.js": ("home.js", "text/javascript; charset=utf-8"),
+          "/md.js": ("md.js", "text/javascript; charset=utf-8"),
           "/cloud.js": ("cloud.js", "text/javascript; charset=utf-8"),
           "/login.js": ("login.js", "text/javascript; charset=utf-8"),
           "/voice.js": ("voice.js", "text/javascript; charset=utf-8"),
@@ -464,10 +465,12 @@ ROUTES: dict[tuple[str, str], _Endpoint] = {
     ("GET", "/api/sessions/<id>/media/<dir>/<file...>"): _Handler._session_media,
     ("POST", "/api/sessions"): _Handler._create,
     ("GET", "/api/projects"): lambda r: cloud_chat.projects(r.gw),
+    ("GET", "/api/tasks"): lambda r: cloud_chat.tasks(r.gw, urllib.parse.parse_qs(r.query).get("path", [""])[0]),
     ("GET", "/api/folders"): lambda r: cloud_chat.folders(r.gw, urllib.parse.parse_qs(r.query).get("path", [""])[0]),
     ("GET", "/api/sessions/<id>/changes"): lambda r, sid: cloud_chat.action(r.gw, sid, "changes"),
+    ("GET", "/api/sessions/<id>/feedback"): lambda r, sid: cloud_chat.action(r.gw, sid, "feedback"),
     **{("POST", f"/api/sessions/<id>/{name}"): (lambda r, sid, key=name: cloud_chat.action(r.gw, sid, key, r.data))
-       for name in ("keep", "drop", "stop", "see", "hide", "permission", "brain")},
+       for name in ("keep", "drop", "stop", "see", "hide", "permission", "brain", "pair", "commit", "pr", "repeat")},
     ("POST", "/api/sessions/<id>/send"): _Handler._message,
     ("POST", "/api/sessions/<id>/mode"): _Handler._mode,
     ("POST", "/api/sessions/<id>/bypass"): _Handler._bypass,

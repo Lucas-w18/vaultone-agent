@@ -180,7 +180,8 @@ def _git(path, *args, data=None, **env):
     result = sp.run(["git", "-c", "core.quotePath=false", *args], cwd=path, input=data,
                     capture_output=True, env={**os.environ, **env}, timeout=120)
     if result.returncode:
-        raise ValueError(result.stderr.decode("utf-8", "replace").strip())
+        # "nothing to commit" comes on the other stream: without it the person sees an empty error
+        raise ValueError((result.stderr.strip() or result.stdout.strip()).decode("utf-8", "replace") or f"git {args[0]} failed.")
     return result.stdout
 
 
@@ -207,7 +208,7 @@ def _changes(folder, job, keep=False):
     return summary
 
 
-def changes(folder, copy, project, base, *, keep=False, preview=0, index=None, hidden=()):
+def changes(folder, copy, project, base, *, keep=False, preview=0, index=None, hidden=(), shared=None):
     _check_copy(copy)
     # Use a fresh index and the project's objects. Do not run Git with the clone's config or hooks.
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
@@ -217,11 +218,16 @@ def changes(folder, copy, project, base, *, keep=False, preview=0, index=None, h
         _git(copy, "read-tree", base, **env)
         omitted = [":(exclude,literal)" + p.relative_to(copy).as_posix()
                    for p in map(Path, hidden) if p.is_relative_to(copy)]
-        _git(copy, "add", "-A", "--", *omitted, **env)
+        selected = []
+        if shared is not None and not any(copy.is_relative_to(p) for p in shared):
+            selected = [":(literal)" + p.relative_to(copy).as_posix() for p in map(Path, shared) if p.is_relative_to(copy)]
+            if not selected:
+                return [], b""
+        _git(copy, "add", "-A", "--", *selected, *omitted, **env)
         # A committed fixture can match .gitignore. Consult the clone index only for names.
         index = index or copy / ".git/index"
         if not _linked(index.parent) and not _linked(index) and index.is_file():
-            ignored = _git(copy, "ls-files", "-ciz", "--exclude-standard", GIT_INDEX_FILE=str(index), **env)
+            ignored = _git(copy, "ls-files", "-ciz", "--exclude-standard", "--", *selected, GIT_INDEX_FILE=str(index), **env)
             files = [p for p in ignored.decode().split("\0") if p and (copy / p).is_file()
                      and not any((copy / p).is_relative_to(h) for h in hidden)]
             if files:

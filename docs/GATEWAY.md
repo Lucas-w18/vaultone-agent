@@ -55,6 +55,15 @@ In agent mode:
 ## Claude and Codex chats
 
 The gateway checks for installed programs at startup. Sign in with the apps themselves.
+In the app: open Claude or Codex in the list, pick a project, and tick what it may see under *Can see*.
+*From GitHub* lists the project's open issues and pull requests; the one you tap becomes the first message.
+Photos go along with a message. Behind the name, *Every day at* sends the chat the same message every day.
+*Ask Codex too* gives one task to both, each in its own copy. *Changes* shows the files while they change:
+tap a line to comment on it, commit only what you tick, or push it to a new branch and open a pull request
+(with GitHub's `gh` signed in; without it you get the link). *What came back* puts failed checks and review
+comments in the message box for you to read before you send them. Behind the name stands how much of the
+subscription is used, as the app itself last said.
+
 Look for `provider: "cloud"` in `GET /api/contacts` and `GET /api/state`. The contact's
 `who` and the model's `name` are `claude` or `codex`. Each task has its own conversation.
 These routes use the same login and CSRF header as other chats.
@@ -64,18 +73,23 @@ These routes use the same login and CSRF header as other chats.
 | `GET /api/projects` | Returns `{"projects":[{"name":"demo","path":"C:/src/demo"}]}` with recent projects first, then nearby Git projects. |
 | `POST /api/sessions` | Send `{"model":"claude","folder":"C:/src/demo","copy":false,"see":["C:/src/demo"],"hide":["private"],"permission":"edits"}`. Only model and folder are required. Returns the session view. |
 | `GET /api/sessions/<id>` | The usual transcript, busy flag, pending cards and event cursor, plus `queued` (array of waiting texts) and `cloud` (the five project settings, actual `cwd`, and `branch`, `kept` or `dropped` when applicable). |
-| `POST /api/sessions/<id>/send` | Send `{"text":"Run the tests"}`. Returns `{"started":true,"queued":false}` or the reverse. Waiting messages emit `queued` with `text` and one-based `position`, then `user` at the start of each turn. |
+| `POST /api/sessions/<id>/send` | Send `{"text":"Run the tests"}`, with `images` (base64 JPEG or PNG) if you like. Returns `{"started":true,"queued":false}` or the reverse. Waiting messages emit `queued` with `text` and one-based `position`, then `user` at the start of each turn. |
 | `GET /api/sessions/<id>/events` | Usual event stream including `thinking`, `assistant`, `tool`, `ask`, `notice` and `done`. The last includes `stop`, `reason`, `text` and app-reported `usage`. |
 | `POST /api/approvals/<id>` | Send `{"approve":true}` or `{"approve":false,"words":"Leave this one alone"}` for the card's ID. |
 | `POST /api/sessions/<id>/stop` | Send `{}` to stop the current process tree. Returns `{"ok":true}`. Queued turns still run. |
 | `POST /api/sessions/<id>/permission`, `/see`, `/hide` | Send the matching field, e.g. `{"permission":"ask"}`, `{"see":["C:/src/demo","C:/spec.txt"]}` or `{"hide":["private"]}`. Lists replace the previous selection. Returns `cloud` and `queued`. |
 | `GET /api/sessions/<id>/changes` | Returns `{"files":["M main.py"],"diff":"…","truncated":false}`. Unified diff up to 256,000 bytes against the worktree branch point, project HEAD or last non-Git checkpoint. |
+| `POST /api/sessions/<id>/commit`, `/pr` | Send `{"message":"Fix it","files":["main.py"]}`. Commits these files only. `/pr` leaves the main branch alone: it makes `vaultone/<message>`, pushes, and returns the pull request's `url`. |
+| `GET /api/sessions/<id>/feedback` | The pull request's `state`, `checks` and a `text` with what failed and what was said. |
+| `POST /api/sessions/<id>/repeat` | Send `{"at":"09:30","text":"Run the tests"}` for every day at that local time, `{}` to stop. Needs the schedule of `vaultone serve`. |
+| `GET /api/tasks?path=` | Open issues and pull requests of a project, through `gh`. |
+| `GET /api/folders?path=` | Names in one folder, without private places. Empty path: where to start. |
 | `POST /api/sessions/<id>/keep` | Send `{}` to apply a copy's changes uncommitted. A conflict leaves the project untouched. Returns `{"ok":true,"files":[...]}`. Protected paths are left out. A kept copy is read-only. |
 | `POST /api/sessions/<id>/drop` | Send `{}` to remove the worktree and its branch. Returns `{"ok":true}`. The transcript stays. |
 
 Use a Git root with a commit for `copy:true`. The worktree starts at HEAD on
 `vaultone/<id>`. Paths inside the project refer to their counterparts in the copy.
-Change settings, inspect changes and keep or drop while the chat is idle.
+`/permission`, `/brain`, Chat/Agent and Bypass count from the next message. What it may see, keep, drop and commit wait until the chat is idle.
 Send `/undo` to restore files or `/new` to start another chat with the same settings
 and receive `{"started":false,"id":"…"}`. Cloud chats accept text only.
 
@@ -88,6 +102,27 @@ the project hides Git history too. Commands use Codex filesystem permissions wit
 network access and read access to program directories. If Claude cannot use the
 command sandbox, it warns once and asks for each command in every mode.
 **Approving an unsandboxed command allows access beyond the shared files.**
+
+### Other coding agents (ACP)
+
+Sign in with the agent first. Add a trusted [ACP v1](https://agentclientprotocol.com/protocol/v1/overview)
+stdio command to `<home>/agents.json`, then restart the gateway.
+
+```json
+{"gemini": {"name": "Gemini", "command": ["gemini", "--acp"], "needs": ["~/.gemini"]}}
+```
+
+Each ID adds a cloud chat. The chat list shows configuration errors. Model choices
+appear after the agent reports them. Each turn starts a process and loads the previous
+session if the agent supports it. Otherwise the agent starts fresh.
+
+VaultOne checks file requests and permission requests against the chat settings and
+delegation rules. It offers no terminal. **An agent can act without asking.** The
+sandbox covers the whole process, with network access and the optional login folders
+in `needs`. List only existing folders the agent may read and change. Keep credentials out of
+the command. VaultOne passes a restricted environment without API keys. If the sandbox
+cannot run the agent, the chat asks before starting it outside the sandbox. A yes
+applies to that command in that chat, including later turns.
 
 ## Work until done
 

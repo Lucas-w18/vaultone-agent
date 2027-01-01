@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .instructions import FALLBACKS, MAX_FILE_CHARS, Loaded, expand_imports, instruction_file_for, read_text
+
 
 def _env(path):
     return any(re.match(r"^\.env(?:[.:]|$)", p.rstrip(" "), re.I) for p in path.parts)
@@ -59,8 +61,10 @@ def validate(home, chat):
             raise ValueError("Choose an existing file or folder.")
     if chat["permission"] not in ("ask", "edits", "full"):
         raise ValueError("Choose ask, edits or full.")
-    if type(chat.get("talk", False)) is not bool or not re.fullmatch(r"[\w.-]{0,60}", chat.get("brain", "")):
-        raise ValueError("talk is true or false, brain is a model's name.")
+    brain = r"[^\x00-\x1f]{0,256}" if chat.get("acp") else r"[\w.-]{0,60}"
+    if (type(chat.get("talk", False)) is not bool or not re.fullmatch(brain, chat.get("brain", ""))
+            or not re.fullmatch(r"[\w.-]{0,60}", chat.get("pair", ""))):
+        raise ValueError("talk is true or false, brain is a model's name, pair is a chat's id.")
     return blocked
 
 
@@ -124,6 +128,28 @@ def check(policy, name, args):
     return real
 
 
+def instructions(policy):
+    """What the folder says about itself (AGENTS.md, CLAUDE.md ...), from files this chat may see and nothing above the folder."""
+    path, loaded = instruction_file_for(policy["cwd"]), Loaded()
+    try:
+        if not path:
+            return ""
+        check(policy, "read_file", {"path": path})
+        text = expand_imports(path, out=loaded) if Path(path).name == "CLAUDE.md" else read_text(path)
+        for source in loaded.sources:
+            check(policy, "read_file", {"path": source})
+        return text[:MAX_FILE_CHARS]
+    except (OSError, ValueError):
+        return ""
+
+
+def codex_docs(policy):
+    # Codex reads these files itself, outside the wall: one folder only, and none when the chat may not see its file.
+    found = instruction_file_for(policy["cwd"])
+    line = ["-c", "project_root_markers=[]", "-c", "project_doc_fallback_filenames=" + json.dumps(FALLBACKS)]
+    return [*line, "-c", "project_doc_max_bytes=0"] if found and not instructions(policy) else line
+
+
 def settings(policy, home):
     access = {":minimal": "read"}
     paths = [Path(sys.base_prefix), Path(sys.executable).parent]
@@ -160,10 +186,16 @@ def launcher():
     return f"{word(sys.executable)} -I {word(__file__)}"
 
 
+_held = set()                                   # what this program held back with these very settings; another version or folder is tested anew
+
+
 def sandbox(codex, policy, home, folder):
     if not codex or codex.lower().endswith((".cmd", ".bat")):
         return []
     line = [codex, "sandbox", *settings(policy, home), "--"]
+    key = (*line, os.path.getmtime(codex) if os.path.exists(codex) else 0, policy["cwd"])
+    if key in _held:
+        return line
     # A successful exit alone cannot tell us that this version enforces the deny list.
     test = folder / "probe"
     test.touch()
@@ -172,7 +204,10 @@ def sandbox(codex, policy, home, folder):
         launcher()
         out = subprocess.check_output([*line, getattr(sys, "_base_executable", sys.executable), "-I", "-c", script, str(test)],
                                       cwd=policy["cwd"], env=environment(), stderr=subprocess.DEVNULL, timeout=15)
-        return line if out.strip() == b"denied" else []
+        if out.strip() != b"denied":
+            return []
+        _held.add(key)
+        return line
     except (ValueError, OSError, subprocess.SubprocessError):
         return []
 

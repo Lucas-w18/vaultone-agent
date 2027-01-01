@@ -2,7 +2,10 @@
 
 ## 0.5.0 (not released yet)
 
-- **Claude Code and Codex in your chat list**, on the subscriptions you have. Pick a project, tick what they may see, watch the steps, answer questions in the chat, look at the changes. On Windows the limit on what they see is held by the system (Codex's own sandbox), not by asking them nicely.
+- **Any other coding agent that speaks [ACP](docs/GATEWAY.md#other-coding-agents-acp)** can be a chat too: one entry in `agents.json`.
+- Answers in the app are formatted: code with a copy button, lists, tables, links. Claude's words appear while it writes them.
+- **Claude Code and Codex in your chat list**, on the subscriptions you have. Pick a project, tick what they may see, watch the steps, answer questions in the chat.
+  Start from a GitHub issue or pull request, or send a photo. Comment on a changed line, commit, open a pull request and send failed checks back. Let a chat do the same job every day at a time you pick. Give one task to both and keep the better one. The folder's own AGENTS.md or CLAUDE.md counts for all of them. See what is left of your limits. On Windows the limit on what they see is held by the system (Codex's own sandbox), not by asking them nicely.
 - `vaultone helper "task"` runs Codex by default or Claude Code with `--with claude` in a disposable Git clone. Both show their steps and pause for Ask rules. Review the changes and keep them uncommitted or drop the copy.
 - **Fixed: `vaultone-gate on codex` could hold nothing back on Windows.** When the gate was written with its full path, Codex never started it and said nothing.
   Run `vaultone-gate on codex` again in each project and accept the hook under `/hooks`. Claude Code was not affected.

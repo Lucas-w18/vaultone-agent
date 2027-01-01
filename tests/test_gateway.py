@@ -653,7 +653,7 @@ def _phone(code, **data):
       getElementById:id=>dom[id]??=node(id),body:node("body"),addEventListener(){}};
     const window = {matchMedia:()=>({matches:false}),addEventListener(){}}, history={state:null};
     """
-    for name in ("home.js", "cloud.js", "app.js"):
+    for name in ("md.js", "home.js", "cloud.js", "app.js"):
         src += (root / name).read_text(encoding="utf8").split("\ninitTabs();")[0] + "\n"
     src += "const input=" + json.dumps(data) + ";(async()=>{" + code + "})().then(v=>console.log(JSON.stringify(v)))"
     return json.loads(subprocess.check_output(["node", "-"], input=src, encoding="utf8", timeout=10))

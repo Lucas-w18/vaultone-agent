@@ -30,7 +30,7 @@ from pathlib import Path
 
 from delegation import paths as P
 
-from .. import HARNESS_DIR, board, digest, gpu, inbox, live, notify
+from .. import HARNESS_DIR, acp_client, board, digest, gpu, inbox, live, notify
 from ..app import Project
 from ..checkpoints import checkpoint
 from ..goals import Goal
@@ -152,7 +152,8 @@ class Gateway:
         self.scheduler = scheduler                      # the gateway's own scheduled-agent loop, if running
         self.project = project
         self.registry = project.registry()
-        self.apps = cloud_chat.installed()
+        self.apps = cloud_chat.installed().copy()
+        self.acp_warnings = acp_client.register(Path(project.home), self.apps, self.registry.models)
         self.skills = project.skills()
         self.agents, self.agent_warnings = project.agents()
         self.approval_timeout = approval_timeout
@@ -165,6 +166,8 @@ class Gateway:
         self.teacher = Teacher() if sys.platform == "win32" else None
         self._busy = threading.Lock()         # one turn at a time
         self._card: LongTurn | None = None    # foreground turn only
+        if scheduler and (own := scheduler.reload):
+            scheduler.reload = lambda: [*own(), *cloud_chat.jobs(self)]
         self._restart = False                 # asked for by the main chat after it changed VaultOne's code
         self.studio = studio.Studio(project.home, self._ws)
         self.terminal = terminal.Terminal(project.home)
@@ -540,9 +543,9 @@ class Gateway:
         if not text:
             raise GatewayError("empty message")
         if live.cloud:
-            if images or voice:
-                raise GatewayError("Cloud chats take text messages.")
-            return live.cloud.send(text, wait)
+            if voice:
+                raise GatewayError("Hands-free is for your own models.")
+            return live.cloud.send(text, wait, images)
         goal = live.session.goal
         command = not voice and text.partition(" ")[0] == "/goal"
         with goal.lock:

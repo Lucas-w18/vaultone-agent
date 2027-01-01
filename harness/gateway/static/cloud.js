@@ -9,8 +9,9 @@ const under = (path, root) => path === root || path.startsWith(root.replace(/[\\
 const sees = (path) => room.see.some((r) => under(path, r)) && !room.hide.some((r) => under(path, r));
 
 function cloudRoom(s) {                         // s: the chat as the server tells it, or null for a new one
+  both = "";
   const last = JSON.parse(load("vo-room-" + who) || "null");
-  room = !isCloud(who) ? null : s ? { ...s.cloud, fixed: true } : last ? { ...last, kept: false, fixed: false } : { folder: "", copy: false, see: [], hide: [], brain: "" };
+  room = !isCloud(who) ? null : s ? { ...s.cloud, repeat: s.repeat, fixed: true } : last ? { ...last, kept: false, fixed: false } : { folder: "", copy: false, see: [], hide: [], brain: "" };
   drawRoom();
 }
 function remember() {
@@ -21,10 +22,12 @@ function cloudForm() {
   if (!room) return {};
   if (!room.folder) { pickFolder(); throw new Error("Pick a project first."); }
   remember();
-  return { folder: room.folder, copy: room.copy, see: room.see, hide: room.hide, brain: room.brain || "", permission: $("bypass").getAttribute("aria-pressed") === "true" ? "full" : "edits" };
+  return { folder: room.folder, copy: room.copy || !!both, see: room.see, hide: room.hide, brain: room.brain || "", talk: $("mode-chat").classList.contains("on"), permission: $("bypass").getAttribute("aria-pressed") === "true" ? "full" : "edits" };
 }
 async function setRoom(name, value) {
+  const at = visit;
   if (sid) await api("POST", `/api/sessions/${sid}/${name}`, { [name]: value });
+  if (at !== visit) return;
   room[name] = value;
   remember(); drawRoom();
 }
@@ -34,13 +37,15 @@ function drawRoom() {
   let bar = $("room");
   if (!bar) { bar = el("div", "room"); bar.id = "room"; $("composer").before(bar); }
   bar.hidden = !room;
-  document.body.classList.toggle("in-room", !!room);      // no photos and no hands-free with these two yet
+  document.body.classList.toggle("in-room", !!room);      // hands-free is for your own models
   if (!room) return;
   const inside = room.hide.length, folder = btn(room.folder ? leaf(room.folder) + (room.copy ? ", a copy" : "") : "Pick a project", "chip" + (room.folder ? "" : " on"), () => room.fixed ? openProfile().catch((e) => toast(e.message)) : pickFolder());
   const seen = btn(inside ? `${inside} hidden` : "Sees the whole project", "chip", () => pickSeen());
   const changes = btn("Changes", "chip", () => showChanges().catch((e) => toast(e.message)));
+  const also = room.folder && !sid ? others().map((p) => btn(`Ask ${p.name} too`, "chip" + (both === p.who ? " on" : ""), () => { both = both === p.who ? "" : p.who; drawRoom(); })) : [];
   halt = btn("Stop", "chip stop", () => api("POST", `/api/sessions/${sid}/stop`, {}).catch((e) => toast(e.message)));
-  bar.replaceChildren(folder, ...(room.folder ? [seen] : []), ...(sid ? [changes] : []), halt);
+  const todo = room.folder && !sid ? [btn("From GitHub", "chip", () => pickTask())] : [];
+  bar.replaceChildren(folder, ...(room.folder ? [seen] : []), ...todo, ...also, ...(sid ? [changes] : []), halt);
   halt.hidden = !busy;
 }
 
@@ -48,15 +53,18 @@ function drawRoom() {
 const page = (title, box) => openViewer(title, (body) => body.append(box));
 
 async function pickFolder(path) {
+  const at = visit;
   try {
     const box = el("div", "folders");
     if (path === undefined) {
       const { projects } = await api("GET", "/api/projects");
+      if (at !== visit) return;
       for (const p of projects) box.appendChild(line(p.name, p.path, () => useFolder(p.path)));
       if (projects.length) box.append(btn("Another folder", "wide", () => pickFolder("")));
       else return pickFolder("");
     } else {
       const d = await api("GET", "/api/folders?path=" + encodeURIComponent(path));
+      if (at !== visit) return;
       if (d.path) box.append(btn(`Work in ${leaf(d.path)}`, "wide primary", () => useFolder(d.path)));
       if (d.up !== null) box.append(line("‹ Up", d.up, () => pickFolder(d.up)));
       for (const f of d.folders) box.append(line(f.name, f.git ? "project" : "", () => pickFolder(f.path)));
@@ -78,8 +86,10 @@ function useFolder(path) {
 }
 
 async function pickSeen(path = room.folder) {
+  const at = visit;
   try {
     const d = await api("GET", "/api/folders?path=" + encodeURIComponent(path)), box = el("div", "folders");
+    if (at !== visit) return;
     box.append(el("p", "muted", "Ticked is what it may open. What it opens goes to the company behind it. Your VaultOne chats, notes and keys are never on this list."));
     if (path !== room.folder) box.append(line("‹ " + leaf(room.folder), "", () => pickSeen()));
     for (const [f, isFolder] of [...d.folders.map((x) => [x, true]), ...d.files.map((x) => [x, false])]) {
@@ -93,32 +103,144 @@ async function pickSeen(path = room.folder) {
     page("Can see", box);
   } catch (e) { toast(e.message); }
 }
-async function tick(path, on) {
+let ticking = null;
+function tick(path, on) {
+  const at = visit;
+  const saved = (ticking || Promise.resolve()).then(() => { if (visit === at) return updateTick(path, on); })
+    .finally(() => { if (ticking === saved) ticking = null; });
+  ticking = saved;
+  return saved;
+}
+async function updateTick(path, on) {
   const hide = room.hide.filter((h) => !under(h, path));
   if (!on) hide.push(path);
   else if (hide.some((h) => under(path, h))) throw new Error("The folder above it is not ticked. Tick that one first.");
   await setRoom("hide", hide);
 }
 
-async function showChanges() {
-  const id = sid, c = await api("GET", `/api/sessions/${id}/changes`), box = el("div", "changes");
-  if (!c.files.length) box.append(el("p", "muted", "Nothing changed."));
-  for (const part of c.diff.split(/^(?=diff --git )/m).filter(Boolean)) {
-    const d = el("details"), rows = part.split("\n"), pre = el("pre", "diff");
-    const body = rows.slice(Math.max(0, rows.findIndex((r) => r.startsWith("@@")))), count = (c) => body.filter((r) => r.startsWith(c)).length;
-    d.append(el("summary", null, `${(rows[0].match(/ b\/(.*)$/) || [0, rows[0]])[1]}  +${count("+")} −${count("-")}`), pre);
-    for (const r of body) pre.append(el("span", r[0] === "+" ? "plus" : r[0] === "-" ? "minus" : r.startsWith("@@") ? "at" : "", r + "\n"));
-    d.open = c.files.length < 4;
-    box.append(d);
+// an issue or a pull request becomes the first message: you read it before it is sent
+async function pickTask() {
+  const at = visit;
+  try {
+    const { tasks } = await api("GET", "/api/tasks?path=" + encodeURIComponent(room.folder)), box = el("div", "folders");
+    if (at !== visit) return;
+    if (!tasks.length) box.append(el("p", "muted", "No open issues or pull requests."));
+    for (const t of tasks) {
+      const issue = t.kind === "issue";
+      box.append(line(`#${t.number} ${t.title}`, `${issue ? "Issue" : "Pull request"} by ${t.by}`, () =>
+        putInBox(`${issue ? "Work on this issue" : `Review this pull request (branch ${t.branch})`}: #${t.number} ${t.title}\n${t.url}\n\n${t.body}`.trim())));
+    }
+    page("Open on GitHub", box);
+  } catch (e) { toast(e.message); }
+}
+
+// ── what changed: comment on a line, commit it, make a pull request ──────
+function notesText(notes) {
+  return notes.map((n) => `${n.file}:${n.at}\n> ${n.line}\n${n.text}`).join("\n\n");
+}
+function putInBox(text) {                       // you read it before it is sent
+  const t = $("text");
+  t.value = [t.value.trim(), text].filter(Boolean).join("\n\n");
+  t.dispatchEvent(new Event("input"));
+  closeViewer(); closeProfile(); t.focus();
+}
+function diffFile(part, file, notes, redraw) {
+  const rows = part.split("\n"), first = rows.findIndex((r) => r.startsWith("@@"));
+  const body = first < 0 ? [] : rows.slice(first).filter((r, i, all) => r || i < all.length - 1), count = (c) => body.filter((r) => r[0] === c).length;
+  const d = el("details"), sum = el("summary"), tickBox = el("input"), pre = el("div", "diff");
+  tickBox.type = "checkbox"; tickBox.checked = true; tickBox.value = file; tickBox.setAttribute("aria-label", "Commit " + file);
+  tickBox.onclick = (e) => e.stopPropagation();
+  sum.append(tickBox, el("b", null, file), el("span", "muted", ` +${count("+")} −${count("-")}`));
+  let was = 0, now = 0;
+  for (const r of body) {
+    const at = r.match(/^@@ -(\d+)\S* \+(\d+)/);
+    if (at) { was = +at[1]; now = +at[2]; pre.append(el("span", "at", r)); continue; }
+    if (r[0] === "\\") { pre.append(el("span", "at", r)); continue; }
+    const nr = r[0] === "-" ? was++ : (r[0] === "+" || was++, now++), one = el("span", r[0] === "+" ? "plus" : r[0] === "-" ? "minus" : "", r);
+    one.dataset.nr = nr; one.tabIndex = 0; one.setAttribute("role", "button");
+    one.onclick = () => {
+      if (one.nextSibling?.className === "note") return one.nextSibling.querySelector("textarea").focus();
+      const box = el("div", "note"), words = el("textarea"), note = { file, at: nr, line: r.slice(1).trim().slice(0, 200), text: "" };
+      words.placeholder = `What should change in line ${nr}?`; words.rows = 2;
+      words.oninput = () => { note.text = words.value.trim(); const i = notes.indexOf(note); if (note.text && i < 0) notes.push(note); if (!note.text && i >= 0) notes.splice(i, 1); redraw(); };
+      box.append(words); one.after(box); words.focus();
+    };
+    one.onkeydown = (e) => { if (e.key === "Enter") one.click(); };
+    pre.append(one);
   }
-  if (c.truncated) box.append(el("p", "muted", "There is more than fits here."));
-  const act = (name, label, cls, done) => btn(label, "wide " + cls, async () => {
-    try { await api("POST", `/api/sessions/${id}/${name}`, {}); closeViewer(); toast(done); } catch (e) { toast(e.message); }
+  d.append(sum, pre);
+  return d;
+}
+
+async function showChanges(id = sid) {
+  const at = visit;
+  const s = await api("GET", "/api/sessions/" + id), chat = s.cloud, c = await api("GET", `/api/sessions/${id}/changes`), box = el("div", "changes"), notes = [];
+  const name = person(s.model).name, mine = id === sid;
+  const act = (path, label, cls, body, done) => btn(label, "wide " + cls, async (b) => {
+    b.disabled = true;
+    try { const result = await api("POST", `/api/sessions/${id}/${path}`, body()); if (at === visit) done(result); } catch (e) { toast(e.message); } finally { b.disabled = false; }
   });
-  if (room.copy && c.files.length && !room.kept) box.append(act("keep", "Keep: put it in the project", "primary", "It is in your project now, not committed."));
-  if (room.copy) box.append(act("drop", "Throw the copy away", "", "The copy is gone."));
-  else if (c.files.length) box.append(btn("Undo its last message", "wide", () => { closeViewer(); api("POST", `/api/sessions/${id}/send`, { text: "/undo" }).catch((e) => toast(e.message)); }));
+  if (chat.pair) {                              // the same task, two answers
+    const other = await api("GET", "/api/sessions/" + chat.pair).catch(() => null);
+    if (other) {
+      const tabs = el("div", "modes pair");
+      for (const [who2, sid2] of [[s.model, id], [other.model, other.id]].sort()) tabs.append(btn(person(who2).name + (sid2 === other.id && other.busy ? ", working" : ""), sid2 === id ? "on" : "", () => showChanges(sid2)));
+      box.append(tabs);
+    }
+  }
+  if (at !== visit) return;
+  const send = btn("", "wide primary", () => putInBox(notesText(notes))), redraw = () => { send.hidden = !notes.length || !mine; send.textContent = `Send ${notes.length} comment${notes.length > 1 ? "s" : ""} to ${name}`; };
+  const parts = c.diff.split(/^(?=diff --git )/m).filter(Boolean);
+  if (!parts.length) box.append(el("p", "muted", s.busy ? "Nothing changed yet." : "Nothing changed."));
+  else if (mine) box.append(el("p", "muted", "Tap a line to comment on it."));
+  const names = c.files.filter((x) => !x.startsWith("left out ")).map((x) => x.slice(2));
+  for (const [i, part] of parts.entries()) { const d = diffFile(part, names[i], notes, redraw); d.open = parts.length < 4; box.append(d); }
+  if (c.truncated) box.append(el("p", "muted", "There is more than fits here."));
+  for (const f of c.files.filter((x) => x.startsWith("left out "))) box.append(el("p", "muted small", f.replace("left out", "Not shown:")));
+  redraw(); box.append(send);
+
+  if (c.branch && !chat.kept) {
+    const words = el("input"), field = el("label", "field"), files = () => [...box.querySelectorAll("summary input:checked")].map((x) => x.value);
+    words.value = (s.transcript.find((t) => t.role === "user") || { text: "" }).text.split("\n")[0].slice(0, 72);
+    field.append(el("span", null, "What changed"), words);
+    const body = () => ({ message: words.value, files: files() });
+    if (parts.length) box.append(field, act("commit", `Commit on ${c.branch}`, "", body, (r) => { toast(`Committed ${r.commit} on ${r.branch}.`); showChanges(id).catch((e) => toast(e.message)); }));
+    if (c.origin) {
+      if (!parts.length) box.append(field);
+      const where = el("p", "muted small");
+      box.append(act("pr", "Push and open a pull request", "", body, (r) => {
+        where.replaceChildren(el("span", null, `Pushed to ${r.branch}. `));
+        if (/^https:\/\//.test(r.url)) { const a = el("a", null, "Open the pull request"); a.href = r.url; a.target = "_blank"; a.rel = "noopener"; where.append(a); }
+      }), where, btn("What came back: checks and comments", "wide", async () => {
+        const f = await api("GET", `/api/sessions/${id}/feedback`);
+        if (at !== visit) return;
+        if (f.text && mine) return putInBox(f.text);
+        const open = f.checks.filter((x) => !["success", "skipped", "neutral"].includes(x.state)).length;
+        toast(open ? `${open} of ${f.checks.length} checks still running.` : `Nothing to fix: ${f.checks.length} checks passed, no comments.`);
+      }));
+    }
+  }
+  if (chat.copy && parts.length && !chat.kept) box.append(act("keep", `Keep ${name}'s: put it in the project`, "primary", () => ({}), () => { closeViewer(); toast("It is in your project now, not committed."); }));
+  if (chat.copy) box.append(act("drop", "Throw this copy away", "", () => ({}), () => { closeViewer(); toast("The copy is gone."); }));
+  else if (parts.length && mine) box.append(btn("Undo its last message", "wide", () => { closeViewer(); api("POST", `/api/sessions/${id}/send`, { text: "/undo" }).catch((e) => toast(e.message)); }));
   page("Changes", box);
+}
+
+// one task to both, each in its own copy: the better answer is kept
+let both = "";
+const others = () => people.filter((p) => p.provider === "cloud" && p.who !== who);
+async function alsoAsk(id, text, images, other, { folder, see, hide, permission, talk }) {
+  try {                                         // the first one is on its way: a failure here is not a message that was not sent
+    const twin = await api("POST", "/api/sessions", { model: other, mode: "agent", folder, see, hide, copy: true, permission, talk, pair: id });
+    await api("POST", `/api/sessions/${id}/pair`, { pair: twin.id });
+    await api("POST", `/api/sessions/${twin.id}/send`, images.length ? { text, images } : { text });
+    toast(`${person(other).name} works on it too. Changes shows both.`);
+  } catch (e) { toast(`${person(other).name} did not start: ${e.message}`); }
+}
+
+function limitsLine(p) {
+  const now = Date.now() / 1000;
+  return (p.limits || []).filter((l) => l.resets > now).map((l) => `${l.name}: ${Math.round(l.used * 100)}% used, full again ${when(l.resets)}`).join(" · ");
 }
 
 // behind the name: the same page as everybody, with these three in place of a schedule
@@ -139,8 +261,17 @@ function cloudProfile() {
   copy.append(box, el("span", null, "In a copy, so you can keep or throw away"));
   const seen = el("div", "field");
   seen.append(el("span", null, "Can see"), line(room.hide.length ? `The project without ${room.hide.map(leaf).join(", ")}` : "The whole project", "Change ›", () => room.folder ? pickSeen() : pickFolder()));
+  const left = limitsLine(p);
+  const daily = el("div", "field");
+  if (sid) {
+    const at = el("input"), words = el("textarea"), now = room.repeat || {}, save = (body, said) => async () => { room.repeat = (await api("POST", `/api/sessions/${sid}/repeat`, body())).repeat; toast(said); cloudProfile(); };
+    at.type = "time"; at.value = (now.at || "").padStart(5, now.at ? "0" : ""); at.setAttribute("aria-label", "Time");
+    words.rows = 2; words.value = now.text || ""; words.placeholder = "What it should do then, for example: update the dependencies and run the tests";
+    daily.append(el("span", null, "Every day at"), at, words, btn(now.at ? "Save" : "Start", "wide", save(() => ({ at: at.value, text: words.value }), "It will do that every day.")),
+      ...(now.at ? [btn("Stop doing that", "wide", save(() => ({}), "Stopped."))] : []));
+  }
   pane.hidden = false;
-  pane.replaceChildren(brain, where, copy, seen, ...(sid ? [btn("Changes", "wide", () => showChanges().catch((e) => toast(e.message)))] : []),
+  pane.replaceChildren(...(left ? [el("p", "muted small", left)] : []), brain, where, copy, seen, ...(sid ? [daily, btn("Changes", "wide", () => showChanges().catch((e) => toast(e.message)))] : []),
     el("p", "muted small", "It works on your own subscription, in the app you already have on this computer."));
   return true;
 }

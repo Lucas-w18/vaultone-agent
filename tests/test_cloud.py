@@ -129,7 +129,7 @@ def test_queue_stop_parallel(apps, project, repo, tmp_path):
         assert gw.describe(first)["queued"] == ["A", "B"]
         for live in (first, second):
             cloud_chat.action(gw, live.session.id, "stop")
-        until(lambda: not first.working and not second.working)
+        until(lambda: len(ev(first, "done")) == 3 and not first.working and not second.working)     # between two messages nothing works for a moment
         assert local_chat.working and gw._busy.locked()
     finally:
         release.set()
@@ -271,6 +271,8 @@ def test_sandbox_probe_and_wrapper(repo, temp_home, monkeypatch):
     command = "printf '%s' 'hello world'"
     payload = wall.wrap(temp_home, "bash", command).split()[-1]
     assert wall.main(payload) == [*line, "bash", "-c", command]
+    assert wall.sandbox("stand-in", policy, temp_home, temp_home) == line and len(runs) == 1      # held once with these settings
+    wall._held.clear()
     monkeypatch.setattr(wall.subprocess, "check_output", lambda *a, **kw: b"")
     assert not wall.sandbox("stand-in", policy, temp_home, temp_home)
 
@@ -337,6 +339,15 @@ def test_reading_in_powershell_is_reading(command, reads):
     assert only_reads(command) is reads
 
 
+def test_the_words_come_while_they_are_written(gw, repo):
+    live, seen = gw.create("claude", "agent", folder=str(repo)), []
+    turn = cloud.Turn(live.session, lambda k, d: seen.append((k, d)))
+    turn.observe(dict(type="stream_event", event=dict(type="content_block_delta", delta=dict(type="text_delta", text="Rain"))))
+    turn.observe(dict(type="stream_event", event=dict(type="message_stop")))
+    turn.observe(dict(type="stream_event", parent_tool_use_id="x", event=dict(delta=dict(text="a helper of its own"))))
+    assert seen == [("delta", {"text": "Rain"})]
+
+
 def test_claude_may_look_up_its_tools():
     from harness import helper_hook
     assert "toolsearch" in helper_hook.TOOLS
@@ -350,6 +361,7 @@ def test_a_switch_during_an_answer_counts_from_the_next_message(gw, repo):
         gw.set_bypass(live, True)
         gw.set_mode(live, "chat")
         cloud_chat.action(gw, live.session.id, "brain", {"brain": "gpt-x"})
+        assert cloud_chat.action(gw, live.session.id, "changes")["files"] == []
         with pytest.raises(GatewayError):
             cloud_chat.action(gw, live.session.id, "hide", {"hide": []})      # what it may see never changes under a running answer
     chat = live.session.cloud
@@ -361,3 +373,174 @@ def test_claude_gets_a_shell_that_starts_behind_the_wall(tmp_path):
     app = Claude(tmp_path, tmp_path)
     if sys.platform == "win32":                 # read before the arguments are made, as the process is started
         assert app.env == {"CLAUDE_CODE_USE_POWERSHELL_TOOL": "1"} and "Bash" in app.argv("x", resume="")
+
+
+def test_the_phone_hears_of_a_question_and_the_end(gw, repo, monkeypatch):
+    told = []
+    monkeypatch.setattr(cloud_chat.notify, "send", lambda home, title, text, **kw: told.append(title))
+    live = gw.create("claude", "agent", folder=str(repo))
+    monkeypatch.setattr(gw, "_ask", lambda *a: True)
+    live.cloud.ask(dict(tool="Bash", target="git push", reason="Ask"))
+    gw.send(live, "hello", wait=True)
+    until(lambda: len(told) == 2)
+    assert told == ["Claude needs your OK", "Claude is done"]
+    monkeypatch.setattr(live, "listeners", lambda: 1)
+    live.cloud.ask(dict(tool="Bash", target="git push", reason="Ask"))
+    assert len(told) == 2
+
+
+def test_the_folders_own_instructions_reach_the_app_and_hidden_ones_do_not(repo, temp_home, tmp_path):
+    from harness.helper_apps import Claude
+    temp_home.mkdir(exist_ok=True)
+    (tmp_path / "AGENTS.md").write_text("above the folder")
+    (repo / "CLAUDE.md").write_text("Prices are in prices.csv\n" + "@more.md\n")
+    (repo / "more.md").write_text("word: bluebell")
+
+    def room(*hide):
+        return wall.room(temp_home, dict(folder=str(repo), cwd=str(repo), see=[str(repo)], hide=list(hide), permission="edits"))
+    assert "bluebell" in wall.instructions(room()) and "above" not in wall.instructions(room())
+    assert wall.instructions(room("more.md")) == wall.instructions(room("CLAUDE.md")) == ""
+    assert "project_doc_max_bytes=0" in wall.codex_docs(room("CLAUDE.md")) and "project_doc_max_bytes=0" not in wall.codex_docs(room())
+    app = Claude(tmp_path, repo)
+    assert "--append-system-prompt-file" not in app.argv("x", resume="")
+    (tmp_path / "instructions.md").write_text("x")
+    assert "--append-system-prompt-file" in app.argv("x", resume="")
+
+
+@pytest.mark.parametrize("failure", ["limits", "notification"])
+def test_failed_bookkeeping_releases_chat_and_waiters(gw, repo, monkeypatch, failure):
+    live = gw.create("codex", None, folder=str(repo))
+    chat = live.cloud
+
+    def fail(*args):
+        raise OSError("unavailable")
+
+    def run(self, home, apps, text, ask):
+        self.limits = [1]
+        return dict(stop="done", text=text)
+
+    monkeypatch.setattr(cloud.Turn, "run", run)
+    if failure == "limits":
+        monkeypatch.setattr(cloud_chat, "save_limits", fail)
+    else:
+        monkeypatch.setattr(chat, "tell", fail)
+    first, second = threading.Event(), threading.Event()
+    assert chat.lock.acquire(False)
+    chat.start("first")
+    chat.queue.append(("second", second, None))
+    chat.drain("first", first)
+    assert [d["text"] for d in ev(live, "done")] == ["first", "second"]
+    assert first.is_set() and second.is_set() and not live.working and not chat.lock.locked()
+
+
+def test_limit_file_unavailable_after_answer(gw, repo, tmp_path, monkeypatch):
+    live = gw.create("codex", None, folder=str(repo))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    (tmp_path / "sessions/y/m/d/rollout-x-abc.jsonl").mkdir(parents=True)
+    cloud.save(live.session, resume="abc")
+    monkeypatch.setattr(cloud.Turn, "start", lambda self, *args: self.say("answer"))
+    assert turn(gw, live, "one")["stop"] == "done"
+
+
+def test_switch_before_checkpoint_finishes_waits_for_next_turn(gw, repo, monkeypatch):
+    live = gw.create("codex", None, folder=str(repo))
+    seen = []
+
+    def checkpoint(*args):
+        gw.set_bypass(live, True)
+        cloud_chat.action(gw, live.session.id, "brain", {"brain": "other"})
+        return ""
+
+    monkeypatch.setattr(cloud, "checkpoint", checkpoint)
+    monkeypatch.setattr(cloud.Turn, "attempt", lambda self, home, apps, text, ask, resume, policy: seen.append(policy["permission"]))
+    turn(gw, live, "one")
+    turn(gw, live, "two")
+    assert seen == ["edits", "full"]
+
+
+def test_reconnect_gets_answer_once_across_transcript_and_events(gw, repo, monkeypatch):
+    live = gw.create("codex", None, folder=str(repo))
+    live.cloud.start("question")
+    ready, sent = threading.Event(), threading.Event()
+    transcript = gw.transcript
+
+    def reply():
+        ready.wait(2)
+        live.cloud.turn.say("answer")
+        sent.set()
+
+    def snapshot(chat):
+        rows = transcript(chat)
+        ready.set()
+        sent.wait(.3)
+        return rows
+
+    monkeypatch.setattr(gw, "transcript", snapshot)
+    worker = threading.Thread(target=reply)
+    worker.start()
+    view = gw.describe(live)
+    worker.join(2)
+    words = [m["text"] for m in view["transcript"]]
+    words.extend(e["data"]["text"] for e in live.wait_events(view["next_event"], 0) if e["kind"] == "assistant")
+    assert words.count("answer") == 1
+
+
+def test_interrupted_claude_keeps_streamed_words(gw, repo, apps):
+    script = Path(apps["claude"])
+    script.write_text(CLAUDE.replace('emit("system", session_id="session-1")',
+                                    'emit("stream_event", event=dict(delta=dict(text="so far")))\nsys.exit(1)'), encoding="utf-8")
+    live = gw.create("claude", None, folder=str(repo))
+    assert turn(gw, live, "one")["stop"] == "error"
+    assert ev(live, "delta") == [{"text": "so far"}]
+    assert [m["text"] for m in gw.transcript(live)].count("so far") == 1
+
+
+def test_failed_worker_start_releases_chat(gw, repo, monkeypatch):
+    live = gw.create("codex", None, folder=str(repo))
+
+    def fail(self):
+        raise RuntimeError("thread unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", fail)
+        with pytest.raises(GatewayError, match="thread unavailable"):
+            gw.send(live, "one")
+    assert not live.working and not live.cloud.lock.locked()
+    assert not ev(live, "user") and turn(gw, live, "two")["stop"] == "done"
+
+
+PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
+
+
+def test_a_photo_goes_to_the_app_and_not_through_the_wall(tmp_path, gw, repo, monkeypatch):
+    from harness.helper_apps import Claude, Codex
+    live = gw.create("codex", None, folder=str(repo))
+    seen = []
+    monkeypatch.setattr(cloud.Turn, "attempt", lambda self, *a: seen.append([p.suffix for p in self.photos(tmp_path)]))
+    gw.send(live, "", images=[PNG], wait=True)
+    assert seen == [[".png"]] and ev(live, "user") == [{"text": "(photo)", "images": 1}]
+    assert "--image=x.png" in Codex(tmp_path, tmp_path).argv("x", resume="r", photos=["x.png"])
+    app = Claude(tmp_path, tmp_path)
+    assert "--input-format" in app.argv("x", resume="", photos=["x.png"]) and "--input-format" not in app.argv("x", resume="")
+    said = json.loads(app.say("what is this", [PNG]))["message"]["content"]
+    assert said[0]["source"] == dict(type="base64", media_type="image/png", data=PNG) and said[1]["text"] == "what is this" and app.say("hi") == "hi"
+
+
+def test_a_chat_works_every_day_at_its_time(apps, project, repo, tmp_path):
+    from harness.scheduler import Scheduler
+    clock = [time.mktime((2026, 12, 31, 18, 0, 0, 0, 0, -1))]
+    sch = Scheduler([], str(tmp_path / "state.json"), clock=lambda: clock[0], reload=list)
+    gw = Gateway(project, scheduler=sch)
+    live = gw.create("codex", None, folder=str(repo))
+    view = cloud_chat.action(gw, live.session.id, "repeat", {"at": "9:30", "text": "hello"})
+    assert view["repeat"] == {"at": "9:30", "text": "hello"}
+    sch.jobs = sch.reload()
+    assert sch.tick() == [] and time.localtime(gw._next(f"chat {live.session.id}"))[:5] == (2027, 1, 1, 9, 30)
+    clock[0] += 16 * 3600
+    assert [r["ok"] for r in sch.tick()] == [True]
+    until(lambda: len(ev(live, "done")) == 1)
+    assert ev(live, "user") == [{"text": "hello"}]
+    for bad in ({"at": "25:00", "text": "x"}, {"at": "9:30", "text": " "}):
+        with pytest.raises(GatewayError):
+            cloud_chat.action(gw, live.session.id, "repeat", bad)
+    assert cloud_chat.action(gw, live.session.id, "repeat", {})["repeat"] is None and sch.reload() == []

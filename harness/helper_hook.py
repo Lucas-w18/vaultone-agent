@@ -58,7 +58,7 @@ def _judge(copy, rules, tool, given, calls):
     return "", questions, explicit
 
 
-def _cloud(folder, policy, app, calls, given, questions):
+def automatic(policy, calls):
     copy, mode = Path(policy["cwd"]), policy["permission"]
     edits = True
     for name, args in calls:
@@ -67,7 +67,11 @@ def _cloud(folder, policy, app, calls, given, questions):
             if name in ("edit_file", "write_file") and path.is_relative_to(copy):
                 continue
         edits = False
-    if mode == "full" or (mode == "edits" and edits):
+    return mode == "full" or (mode == "edits" and edits)
+
+
+def _cloud(folder, policy, app, calls, given, questions):
+    if automatic(policy, calls):
         questions = []
     name = calls[0][0]
     updated = None

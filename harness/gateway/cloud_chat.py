@@ -1,20 +1,24 @@
 """Phone controls, per-chat queue and project worktrees for installed coding apps."""
 import contextlib
+import json
 import os
 import subprocess
 import threading
 import uuid
 from pathlib import Path
 
-from .. import cloud, helper, wall
+from .. import acp_client, cloud, helper, notify, wall
+from ..agents import clock_time
 from ..checkpoints import Checkpoints
 from ..helper_apps import APPS, program
 from ..models.types import ToolCall
+from ..scheduler import DAY, Job
 from ..sessions import Session
-from . import core
+from ..state import _atomic_write
+from . import core, ship
 
 DIFF_BYTES = 256_000
-FIELDS = ("folder", "copy", "see", "hide", "permission", "talk", "brain")
+FIELDS = ("folder", "copy", "see", "hide", "permission", "talk", "brain", "pair")
 LABELS = {"claude": "Claude", "codex": "Codex"}
 
 
@@ -22,8 +26,12 @@ def installed():
     return {name: exe for name in APPS if (exe := program(name))}
 
 
+def label(apps, name):
+    return LABELS[name] if name in APPS else apps.get(name, {}).get("name", name)
+
+
 def models(apps):
-    return [dict(name=name, model=LABELS[name], provider="cloud", default=False, mode="agent")
+    return [dict(name=name, model=label(apps, name), provider="cloud", default=False, mode="agent")
             for name in apps]
 
 
@@ -82,7 +90,9 @@ def create(gw, model, form):
         project = Path(folder).resolve()
         chat = dict(folder=str(project), cwd=str(project), copy=form.get("copy", False),
                     see=form.get("see", [str(project)]), hide=form.get("hide", []),
-                    permission=form.get("permission", "edits"), talk=form.get("talk", False), brain=form.get("brain", ""))
+                    permission=form.get("permission", "edits"), talk=form.get("talk", False), brain=form.get("brain", ""), pair=form.get("pair", ""))
+        if model not in APPS:
+            chat["acp"] = True
         wall.validate(home, chat)
         if chat["copy"]:
             if not (project / ".git").exists():
@@ -114,7 +124,7 @@ def _changes(home, session, keep):
         return dict(files=[], diff="", truncated=False)
     summary, patch = helper.changes(home, cwd, project, base, keep=keep, preview=0 if keep else DIFF_BYTES,
                                     index=Path(chat["index"]) if chat.get("index") else None,
-                                    hidden=policy["hide"])
+                                    hidden=policy["hide"], shared=policy["see"])
     if keep:
         cloud.save(session, kept=True)
         return {"ok": True, "files": summary}
@@ -138,18 +148,29 @@ def action(gw, sid, name, form=None):
         raise core.GatewayError("This is not a cloud chat.")
     if name == "stop":
         return live.cloud.stop()
-    if name in ("permission", "brain"):
+    if name == "repeat":
+        return repeat(gw, live, form or {})
+    if name in ("permission", "brain", "pair"):
         switch(live, None, None, **{name: (form or {}).get(name)})
         return live.cloud.view()
+    s, home = live.session, Path(gw.project.home)
+    if name == "changes" and not s.cloud.get("dropped"):       # it only reads: you can watch the files change while it works
+        with errors():
+            return {**_changes(home, s, False), **ship.about(s.cloud["cwd"])}
     with errors(), live.cloud.control():
-        s, home = live.session, Path(gw.project.home)
         if name in ("keep", "drop") and not s.cloud["copy"]:
             raise core.GatewayError("This chat has no copy.")
         if name == "drop":
             return _drop(s)
-        if name == "changes":
-            return _changes(home, s, False)
+        if name == "feedback":
+            return ship.feedback(s.cloud["cwd"])
         live.cloud.writable()
+        if name in ("commit", "pr"):
+            if not (Path(s.cloud["cwd"]) / ".git").exists():
+                raise core.GatewayError("This folder is not a Git project.")
+            allowed = ship.names(_changes(home, s, False)["files"])
+            args = s.cloud["cwd"], form.get("message"), form.get("files"), allowed
+            return ship.commit(*args) if name == "commit" else ship.pull_request(*args, base=s.cloud.get("base"))
         if name == "keep":
             return _changes(home, s, True)
         if name == "undo":
@@ -160,6 +181,60 @@ def action(gw, sid, name, form=None):
         wall.validate(home, chat)
         cloud.save(s, **{name: chat[name]})
         return live.cloud.view()
+
+
+def repeats(gw):
+    try:
+        return json.loads((Path(gw.project.home) / "cloud_repeats.json").read_bytes())
+    except (OSError, ValueError):
+        return {}
+
+
+def repeat(gw, live, form):
+    """One message this chat gets every day at a time; without a time it stops."""
+    sid, rows = live.session.id, repeats(gw)
+    rows.pop(sid, None)
+    if form.get("at"):
+        if not gw.scheduler:
+            raise core.GatewayError("This needs the schedule of `vaultone serve`.")
+        if not isinstance(form.get("text"), str) or not form["text"].strip():
+            raise core.GatewayError("Say what it should do.")
+        with errors():
+            rows[sid] = dict(at=clock_time({"at": form["at"]}), text=form["text"].strip())
+    _atomic_write(str(Path(gw.project.home) / "cloud_repeats.json"), json.dumps(rows))
+    if sid in rows:
+        gw.scheduler.from_now(f"chat {sid}")
+    return live.cloud.view()
+
+
+def jobs(gw):
+    """For the gateway's own schedule. A job only hands the message over: an app that works for an hour keeps nobody else waiting."""
+    def run(sid, text):
+        gw.send(gw.get(sid), text)
+        return "sent"
+    return [Job(f"chat {sid}", DAY, lambda sid=sid, text=row["text"]: run(sid, text), at=row["at"], details=row["text"])
+            for sid, row in repeats(gw).items() if gw._session_path(sid)]
+
+
+def tasks(gw, where):
+    """Open issues and pull requests of a project, to start a chat from."""
+    with errors():
+        path = Path(where)
+        if not path.is_absolute() or not wall.selectable(path.resolve(), wall.private(Path(gw.project.home))) or not path.is_dir():
+            raise ValueError("That folder can't be opened here.")
+        return ship.tasks(path)
+
+
+def limits(gw):
+    """What each subscription had left when it was last used: {app: [{name, used, resets}]}. The apps say it; nobody is asked."""
+    try:
+        return json.loads((Path(gw.project.home) / "cloud_limits.json").read_bytes())
+    except (OSError, ValueError):
+        return {}
+
+
+def save_limits(gw, name, rows):
+    _atomic_write(str(Path(gw.project.home) / "cloud_limits.json"), json.dumps({**limits(gw), name: rows}))
 
 
 def switch(live, kind, said, **changes):
@@ -184,7 +259,7 @@ class Chat:
     def view(self):
         chat = self.live.session.cloud
         return {"cloud": {k: chat[k] for k in (*FIELDS, "cwd", "branch", "kept", "dropped") if k in chat},
-                "queued": [text for text, _ in self.queue]}
+                "queued": [text for text, *_ in self.queue], "repeat": repeats(self.gw).get(self.live.session.id)}
 
     def writable(self):
         if self.live.session.cloud.get("kept"):
@@ -204,7 +279,7 @@ class Chat:
     def stop(self, *, shutdown=False):
         with self.gw._lock:
             if shutdown:
-                for _, done in self.queue:
+                for _, done, _ in self.queue:
                     done.set()
                 self.queue.clear()
             turn = self.turn
@@ -217,19 +292,25 @@ class Chat:
             turn.stop()
         return {"ok": True}
 
+    def tell(self, title, text):
+        if not self.live.listeners():               # nobody has the chat open: the phone hears of it
+            name = label(self.gw.apps, self.live.session.model)
+            threading.Thread(target=notify.send, args=(self.gw.project.home, f"{name} {title}", text[:300]), daemon=True).start()
+
     def ask(self, question):
         tool, target = question["tool"], question["target"]
         field = {"bash": "command", "powershell": "command", "webfetch": "url", "websearch": "query"}.get(tool.lower(), "path")
         action = cloud.call(tool, {field: target})
+        self.tell("needs your OK", f"{question['target']}\n{question['reason']}")
         answer = self.gw._ask(self.live, ToolCall(**action), question["reason"])
         return "y" if answer else "n " + answer.words
 
-    def send(self, text, wait):
+    def send(self, text, wait, images=None):
         s = self.live.session
         if text in ("/undo", "/stop"):
             return action(self.gw, s.id, text[1:])
         if text == "/new":
-            new = self.gw.create(s.model, "agent", **{k: s.cloud[k] for k in FIELDS})
+            new = self.gw.create(s.model, "agent", **{k: s.cloud[k] for k in FIELDS if k in s.cloud and k != "pair"})
             return {"started": False, "id": new.session.id}
         if text.startswith("/"):
             raise core.GatewayError("Cloud commands are /undo, /new and /stop.")
@@ -237,38 +318,52 @@ class Chat:
         with self.gw._lock:
             queued = self.live.working
             if queued:
-                self.queue.append((text, done))
+                self.queue.append((text, done, images))
                 self.live.emit("queued", {"text": text, "position": len(self.queue)})
             else:
                 self.writable()
                 if s.cloud.get("dropped") or not self.lock.acquire(blocking=False):
                     raise core.GatewayError("Copy dropped or chat busy.", 409)
-                self.start(text)
-                threading.Thread(target=self.drain, args=(text, done), daemon=True, name=f"cloud-{s.id}").start()
+                try:
+                    threading.Thread(target=self.drain, args=(text, done), daemon=True, name=f"cloud-{s.id}").start()
+                except RuntimeError as exc:
+                    self.lock.release()
+                    raise core.GatewayError(str(exc)) from None
+                self.start(text, images)
         if wait:
             done.wait()
         return {"started": not queued, "queued": queued}
 
-    def start(self, text):
+    def start(self, text, images=None):
         live = self.live
-        self.turn = cloud.Turn(live.session, lambda k, d: self.gw._event(live, k, d))
+        turn = acp_client.Turn if live.session.cloud.get("acp") else cloud.Turn
+        self.turn = turn(live.session, lambda k, d: self.gw._event(live, k, d), self.gw._lock)
+        self.turn.images = images or []
         live.working, live.queued = True, (len(live.session.messages), text)
-        live.emit("user", {"text": text})
+        live.emit("user", {"text": text, **({"images": len(images)} if images else {})})
 
     def drain(self, text, done):
         while True:
+            with self.gw._lock:                  # send publishes the turn only after the worker starts
+                turn = self.turn
             try:
-                result = self.turn.run(Path(self.gw.project.home), self.gw.apps, text, self.ask)
+                result = turn.run(Path(self.gw.project.home), self.gw.apps, text, self.ask)
             except Exception as exc:
                 result = dict(stop="error", reason=str(exc), text="")
                 self.live.emit("error", {"error": str(exc)})
             with self.gw._lock:
+                if self.turn.limits:
+                    with contextlib.suppress(OSError, ValueError, TypeError):
+                        save_limits(self.gw, self.live.session.model, self.turn.limits)
                 self.gw._finish(self.live, result)
                 if not self.queue:
+                    if result["stop"] != "stopped":
+                        with contextlib.suppress(OSError, RuntimeError):
+                            self.tell("is done" if result["stop"] == "done" else "could not finish", result["text"] or result["reason"])
                     self.turn = None
                     self.lock.release()
                     done.set()
                     return
                 done.set()
-                text, done = self.queue.pop(0)
-                self.start(text)
+                text, done, images = self.queue.pop(0)
+                self.start(text, images)

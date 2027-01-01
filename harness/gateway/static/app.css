@@ -110,6 +110,7 @@ body.login { justify-content: center; align-items: center; padding: 16px; }
 .card.current { border-color: var(--accent); }
 
 .field { display: block; margin: 12px 0; }
+.field input + textarea { margin-top: 8px; }
 .field > span { display: block; font-weight: 600; margin-bottom: 6px; }
 .field input, .field textarea, .field select, #a-every {
   width: 100%; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--panel); }
@@ -408,7 +409,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 /* Claude and Codex: where they work, what they see, what they changed */
 .room { display: flex; gap: 6px; overflow-x: auto; padding: 6px 12px 0; }
 .room .stop { margin-left: auto; color: var(--bad); border-color: var(--bad); }
-.in-room #voice, .in-room label:has(> #photo) { display: none; }
+.in-room #voice { display: none; }
 .folders .row-btn, .field .row-btn { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; min-height: 48px; }
 .folders .row-btn span, .field .row-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tick { display: flex; align-items: center; border-top: 1px solid var(--line); min-height: 48px; }
@@ -416,7 +417,23 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .tick input { width: 22px; height: 22px; flex: none; }
 .tick .link { min-width: 48px; min-height: 48px; font-size: 22px; }
 .diff { font-family: var(--mono); font-size: 12px; line-height: 1.5; overflow-x: auto; margin: 6px 0; }
-.diff span { display: block; white-space: pre; }
+.diff span { display: block; white-space: pre; width: max-content; min-width: 100%; }
+.diff span[role=button] { cursor: pointer; }
+.diff span[role=button]::before { content: attr(data-nr); display: inline-block; width: 4ch; margin-right: 1ch; text-align: right; color: var(--muted); }
+.note { position: sticky; left: 0; padding: 4px 0 8px; } .note textarea { width: 100%; font-size: 16px; padding: 8px; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+.changes summary input { width: 20px; height: 20px; vertical-align: middle; margin: 0 8px; }
+.changes .pair { margin-bottom: 8px; } .pair button { flex: 1; } .pair button.on { background: var(--accent); color: #fff; }
+.changes .field input { width: 100%; }
 .diff .plus { background: color-mix(in srgb, var(--ok, #3fb950) 18%, transparent); }
 .diff .minus { background: color-mix(in srgb, var(--bad) 18%, transparent); }
 .diff .at { color: var(--muted); }
+
+/* an answer's markdown */
+.msg.assistant a, .changes a { color: var(--accent); }
+.msg.assistant > :first-child { margin-top: 0; } .msg.assistant > :last-child { margin-bottom: 0; }
+.msg p, .msg h4 { margin: 8px 0; } .msg h4 { font-size: 1.05em; }
+.msg code { font-family: var(--mono); font-size: .88em; background: color-mix(in srgb, var(--text) 10%, transparent); padding: 1px 5px; border-radius: 5px; }
+.msg .li { display: flex; gap: 8px; margin: 3px 0; } .msg .li > :last-child { min-width: 0; } .msg .mark { color: var(--muted); flex: none; }
+.msg .code { position: relative; margin: 8px 0; } .msg .code pre { margin: 0; padding: 10px 12px; padding-right: 60px; font-family: var(--mono); font-size: 12.5px; white-space: pre; overflow-x: auto; background: var(--bg); border-radius: 10px; }
+.msg .code button { position: absolute; top: 2px; right: 6px; min-height: 32px; }
+.msg .table { overflow-x: auto; margin: 8px 0; } .msg table { border-collapse: collapse; font-size: 14px; } .msg th, .msg td { border: 1px solid color-mix(in srgb, var(--text) 18%, transparent); padding: 4px 8px; text-align: left; white-space: normal; }

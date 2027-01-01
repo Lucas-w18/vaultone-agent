@@ -128,6 +128,13 @@ class Scheduler:
             self._save()
         self._wake.set()
 
+    def from_now(self, name: str) -> None:
+        """A job somebody just made or moved waits for its time; one without a past would run at once."""
+        with self._state_lock:
+            self.state[name] = {"last": self.clock(), "ok": True}
+            self._save()
+        self._wake.set()
+
     def wake(self) -> None:
         """Look at the schedule now instead of after the current sleep."""
         self._wake.set()
