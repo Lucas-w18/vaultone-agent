@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (not released yet)
+## 0.5.0
 
 - **Claude Code or Codex on the computer is enough to start.** One question, and the app opens in your browser, logged in, with both as chats. `vaultone app` opens it again. No model and no key needed.
 - **Setup is careful with what is there.** Running it again keeps your other models, and a download that breaks off changes no settings. A file that arrives with the wrong size is not accepted.
