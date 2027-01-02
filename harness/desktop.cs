@@ -237,7 +237,7 @@ public static partial class Desktop {
         // Recheck the original, including its own process, after the rest of the walk.
         if (Short(target.Check(r.window.Verify()).name) != r.label) return new {error=Stale};
         var e = target.element;
-        // A busy program answers late, and Windows then calls its controls disabled: a button that was fine was given up (12-31).
+        // Many programs disable a button for a moment while they work: wait up to a second before giving it up.
         var usable = target.enabled;
         for (var i = 0; !usable && i < 10; i++) { System.Threading.Thread.Sleep(100); usable = e.Current.IsEnabled; }
         if (!usable) return new {error="Control is disabled"};

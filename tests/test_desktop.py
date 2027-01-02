@@ -44,6 +44,7 @@ public class Paperwork : Form {
         get { var p = base.CreateParams; p.ExStyle |= 0x08000080; return p; }
     }
     public Paperwork() {
+        Application.ThreadException += (_, e) => File.AppendAllText("broke", e.Exception.ToString());      // said by the test, not by a dialog
         Text = "Paperwork";
         StartPosition = FormStartPosition.Manual;
         Location = new Point(-12000, -12000);
@@ -67,7 +68,9 @@ public class Paperwork : Form {
         timer.Tick += delegate {
             var path = TopLevel ? "change" : "child";
             if (!File.Exists(path)) return;
-            var command = File.ReadAllText(path);
+            // The file can still be open in the test or a virus scanner. An error here opens a dialog, which disables the whole window (01-01).
+            string command;
+            try { command = File.ReadAllText(path); } catch (IOException) { return; } catch (UnauthorizedAccessException) { return; }
             if (command == "change") field.Text = "Changed";
             else if (command == "move") { Left += 30; Width += 50; }
             else if (command == "blink") {
@@ -93,7 +96,11 @@ public class Paperwork : Form {
                 for (var i=0; i<300; i++) Controls.Add(new Label {Text="Extra"});
             }
             else return;
-            File.Delete(path);
+            for (;;) {
+                try { File.Delete(path); return; }
+                catch (IOException) { } catch (UnauthorizedAccessException) { }
+                System.Threading.Thread.Sleep(20);
+            }
         };
         timer.Start();
         Shown += delegate {File.WriteAllText(TopLevel ? "handle" : "ready", Handle.ToInt64().ToString());};
@@ -133,6 +140,7 @@ def form(tmp_path, monkeypatch):
         hwnd = int(path.read_text())
         monkeypatch.setattr(desktop, "_handles", lambda: [hwnd] if child.poll() is None else [])
         yield d
+        assert not (tmp_path / "broke").exists(), (tmp_path / "broke").read_text()
     finally:
         if d._desktop:
             d._desktop.close()
